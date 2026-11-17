@@ -6,6 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "api:dev": "pnpm --filter @fieldnotes/api start:dev",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",
     "infra:ps": "docker compose ps",
