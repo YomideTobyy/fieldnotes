@@ -1,0 +1,22 @@
+# FieldNotes
+
+Offline-first survey and fieldwork collection platform.
+
+## Stack
+
+Monorepo (pnpm workspaces): apps/api (NestJS), apps/worker (BullMQ),
+apps/web (Next.js admin), apps/mobile (Expo), packages/shared (Zod).
+Postgres + Prisma, Redis, Docker Compose.
+
+## Rules
+
+- Build in small phases. Stop after each phase and explain what you built.
+- Explain every new concept in plain language. I am a learner.
+- Never commit secrets. Use .env and .env.example.
+- Submissions are append-only. Client-generated UUIDs make sync idempotent.
+- Form versions are immutable once published.
+- Roles: ADMIN and ENUMERATOR.
+
+## Current phase
+
+Phase 1: monorepo, Docker Compose (Postgres + Redis), Prisma schema, auth.
