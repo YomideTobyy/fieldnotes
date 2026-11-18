@@ -118,10 +118,13 @@ Send the token as `Authorization: Bearer <accessToken>`. Tokens expire after `JW
 ### Running the tests
 
 ```powershell
-pnpm test
+pnpm test              # everything: shared unit tests, then API end-to-end tests
+pnpm test:shared       # only the shared package (fast, no database needed)
 ```
 
-The end-to-end tests (Vitest + supertest) start the whole API in memory and call it over HTTP.
+The **shared unit tests** (Vitest) check the Zod schemas and `validateAnswers` in `packages/shared`.
+
+The **API end-to-end tests** (Vitest + supertest) start the whole API in memory and call it over HTTP.
 
 **They never touch your dev database.** Each run:
 1. creates a separate database on the same Postgres server, named after your dev database plus `_test` (e.g. `fieldnotes_test`),

@@ -19,4 +19,6 @@ Postgres + Prisma, Redis, Docker Compose.
 
 ## Current phase
 
-Phase 1: monorepo, Docker Compose (Postgres + Redis), Prisma schema, auth.
+Phase 1 complete (monorepo, Docker, Prisma schema, auth, guards, tests).
+Phase 2: form definitions, forms API, sync API, submissions API.
+Work in sub-steps 2a to 2d. Stop after each and explain.
