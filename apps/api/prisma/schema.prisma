@@ -1,0 +1,84 @@
+// Prisma schema: the single source of truth for the database structure.
+// Docs: https://www.prisma.io/docs/orm/v7/prisma-schema/overview
+
+generator client {
+  provider            = "prisma-client"
+  // Generated inside src/ so the Nest build compiles it into dist/ with the app.
+  output              = "../src/generated/prisma"
+  // This app is ES modules with "nodenext" resolution: relative imports need ".js".
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // The connection URL lives in prisma7.config.ts (Prisma 7 no longer allows it here).
+}
+
+enum Role {
+  ADMIN
+  ENUMERATOR
+}
+
+// Database CHECK (integrity_checks migration): email must be stored trimmed and
+// lower-case, so "Alice@x.com" and "alice@x.com" cannot both exist.
+model User {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         Role     @default(ENUMERATOR)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  formsCreated Form[]
+  submissions  Submission[]
+}
+
+model Form {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  title       String
+  description String?
+  createdById String   @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  createdBy User          @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  versions  FormVersion[]
+
+  @@index([createdById])
+}
+
+// Immutable once published: a database trigger (see the init migration) rejects
+// any UPDATE or DELETE of a row whose publishedAt is set.
+// Database CHECKs (integrity_checks migration): version >= 1, schemaJson is a JSON object.
+model FormVersion {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  formId      String    @db.Uuid
+  version     Int
+  schemaJson  Json
+  publishedAt DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  form        Form         @relation(fields: [formId], references: [id], onDelete: Restrict)
+  submissions Submission[]
+
+  // Also serves lookups by formId alone (it is the leading column).
+  @@unique([formId, version])
+}
+
+// Append-only: a database trigger (see the init migration) rejects UPDATE and DELETE.
+// id has no default on purpose: the mobile client generates it, which makes sync retries idempotent.
+// Database CHECK (integrity_checks migration): answersJson is a JSON object.
+model Submission {
+  id            String   @id @db.Uuid
+  formVersionId String   @db.Uuid
+  enumeratorId  String   @db.Uuid
+  answersJson   Json
+  collectedAt   DateTime @db.Timestamptz(3)
+  receivedAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  formVersion FormVersion @relation(fields: [formVersionId], references: [id], onDelete: Restrict)
+  enumerator  User        @relation(fields: [enumeratorId], references: [id], onDelete: Restrict)
+
+  @@index([formVersionId, collectedAt])
+  @@index([enumeratorId, collectedAt])
+}

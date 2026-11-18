@@ -15,6 +15,9 @@ build/
 coverage/
 *.tsbuildinfo
 
+# Prisma Client (regenerate with: pnpm db:generate)
+apps/api/src/generated/
+
 # Logs
 *.log
 logs/

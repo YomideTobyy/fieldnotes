@@ -5,6 +5,8 @@ import { AppModule } from './app.module.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  // On Ctrl+C / shutdown, run onModuleDestroy hooks (e.g. close DB connections).
+  app.enableShutdownHooks();
 
   const config = app.get(ConfigService);
   // Values from .env are always strings, so convert explicitly.

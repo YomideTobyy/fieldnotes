@@ -5,8 +5,17 @@
   "engines": {
     "node": ">=22"
   },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/engines",
+      "prisma"
+    ]
+  },
   "scripts": {
     "api:dev": "pnpm --filter @fieldnotes/api start:dev",
+    "db:migrate": "pnpm --filter @fieldnotes/api db:migrate",
+    "db:generate": "pnpm --filter @fieldnotes/api db:generate",
+    "db:studio": "pnpm --filter @fieldnotes/api db:studio",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",
     "infra:ps": "docker compose ps",
