@@ -1,8 +1,12 @@
 import { join } from 'node:path';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_FILTER } from '@nestjs/core';
+import { AuthModule } from './auth/auth.module.js';
+import { MalformedJsonFilter } from './common/malformed-json.filter.js';
 import { HealthModule } from './health/health.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { UsersModule } from './users/users.module.js';
 
 @Module({
   imports: [
@@ -15,6 +19,10 @@ import { PrismaModule } from './prisma/prisma.module.js';
     }),
     PrismaModule,
     HealthModule,
+    AuthModule,
+    UsersModule,
   ],
+  // Registered here (not in main.ts) so Nest can inject its dependencies.
+  providers: [{ provide: APP_FILTER, useClass: MalformedJsonFilter }],
 })
 export class AppModule {}
