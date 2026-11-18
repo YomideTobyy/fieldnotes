@@ -1,0 +1,178 @@
+# FieldNotes
+
+Offline-first survey and fieldwork collection platform.
+
+| Part | Path | Status |
+|---|---|---|
+| API (NestJS 12, Prisma 7, Postgres) | `apps/api` | Phase 1 done: auth, users, roles |
+| Shared Zod schemas + types | `packages/shared` | Auth schemas |
+| Worker (BullMQ) | `apps/worker` | Planned |
+| Web admin (Next.js) | `apps/web` | Planned |
+| Mobile (Expo) | `apps/mobile` | Planned |
+
+## Running locally
+
+### Prerequisites
+
+- **Node.js 22.12+ or 24** (the LTS lines; check with `node --version`)
+- **Docker Desktop**, running
+- **pnpm 10**, through Corepack (ships with Node):
+
+  ```powershell
+  corepack enable        # once per machine; if it fails with a permissions error: npm install -g pnpm@10.12.1
+  pnpm --version         # 10.12.1, pinned in package.json
+  ```
+
+### First-time setup
+
+Run from the repo root. The commands are PowerShell; on macOS/Linux use `cp` instead of `Copy-Item`.
+
+1. **Create your `.env`** from the template:
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+   Then edit `.env`:
+   - Set `POSTGRES_PASSWORD`, and put the same password inside `DATABASE_URL`.
+     Use only letters, digits, `-` and `_` in this password. Characters such as `#`, `/`, `%` or `?` break the URL.
+   - Set `JWT_SECRET` to a long random value (at least 32 characters).
+
+   This command prints a random value that is safe for both:
+
+   ```powershell
+   node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+   ```
+
+   `.env` is git-ignored. Never commit it.
+
+2. **Start Postgres and Redis** in Docker:
+
+   ```powershell
+   pnpm infra:up
+   pnpm infra:ps          # wait until both show "(healthy)"
+   ```
+
+3. **Install dependencies.** This also builds `packages/shared` and generates the Prisma Client:
+
+   ```powershell
+   pnpm install
+   ```
+
+4. **Create the database tables** by applying the migrations:
+
+   ```powershell
+   pnpm db:migrate
+   ```
+
+### Day to day
+
+```powershell
+pnpm infra:up          # if the containers are not running
+pnpm api:dev           # API on http://localhost:3000; restarts on changes in apps/api and packages/shared
+```
+
+Check it is up: open http://localhost:3000/health; it should show `{"status":"ok"}`.
+
+### Trying the API
+
+The first registration creates the **first ADMIN**. After that, `/auth/register` is closed, and admins create other users through `POST /users`.
+
+```powershell
+$base = "http://localhost:3000"
+
+# 1a. Fresh database: register the first admin
+$auth = Invoke-RestMethod -Method Post "$base/auth/register" -ContentType 'application/json' `
+  -Body '{"email":"admin@example.com","password":"choose-a-long-password","name":"Admin"}'
+
+# 1b. An admin already exists (register answers 403 "Registration is closed"): log in instead
+$auth = Invoke-RestMethod -Method Post "$base/auth/login" -ContentType 'application/json' `
+  -Body '{"email":"<admin email>","password":"<admin password>"}'
+
+# Either way, $auth now holds a token. Send it with every request below.
+$headers = @{ Authorization = "Bearer $($auth.accessToken)" }
+
+# 2. Who am I?
+Invoke-RestMethod "$base/me" -Headers $headers
+
+# 3. Create an enumerator (admin only)
+Invoke-RestMethod -Method Post "$base/users" -Headers $headers -ContentType 'application/json' `
+  -Body '{"email":"enumerator@example.com","password":"another-long-password","name":"Field Worker","role":"ENUMERATOR"}'
+
+# 4. Log in (returns a fresh token)
+Invoke-RestMethod -Method Post "$base/auth/login" -ContentType 'application/json' `
+  -Body '{"email":"enumerator@example.com","password":"another-long-password"}'
+```
+
+| Method & path | Who can call it | Returns |
+|---|---|---|
+| `GET /health` | anyone | `{ "status": "ok" }` |
+| `POST /auth/register` | anyone, only while there are no users | 201 + token, then 403 |
+| `POST /auth/login` | anyone | 200 + token, or a generic 401 |
+| `GET /me` | any logged-in user | the current user |
+| `POST /users` | ADMIN | 201 + the new user |
+| `GET /admin/ping` | ADMIN | `{ "status": "ok", "message": "pong" }` |
+
+Send the token as `Authorization: Bearer <accessToken>`. Tokens expire after `JWT_EXPIRES_IN_SECONDS` (default 1 hour).
+
+### Running the tests
+
+```powershell
+pnpm test
+```
+
+The end-to-end tests (Vitest + supertest) start the whole API in memory and call it over HTTP.
+
+**They never touch your dev database.** Each run:
+1. creates a separate database on the same Postgres server, named after your dev database plus `_test` (e.g. `fieldnotes_test`),
+2. applies the migrations to it,
+3. runs the tests against it,
+4. drops it afterwards.
+
+The run refuses to start if the target name does not end in `_test` or matches the dev database. To use a different server or name, set `TEST_DATABASE_URL`. Postgres must be running (`pnpm infra:up`).
+
+`pnpm --filter @fieldnotes/api test:watch` re-runs the tests as you edit. Each re-run starts from a fresh test database.
+
+### Changing the database schema
+
+1. Edit `apps/api/prisma/schema.prisma`.
+2. Create and apply a migration:
+
+   ```powershell
+   pnpm db:migrate --name describe_your_change
+   ```
+
+3. Commit the new folder under `apps/api/prisma/migrations/`. Never edit a migration that has already been applied; make a new one.
+
+Restarting `pnpm api:dev` regenerates the Prisma Client. Run `pnpm db:generate` to do it by hand.
+
+Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
+- submissions are append-only,
+- published form versions are immutable,
+- emails are stored lower-case,
+- JSON columns must hold objects.
+
+### Command reference
+
+| Command | What it does |
+|---|---|
+| `pnpm infra:up` / `infra:down` | Start / stop Postgres + Redis (data is kept in Docker volumes) |
+| `pnpm infra:ps` / `infra:logs` | Container status / follow logs |
+| `pnpm api:dev` | Run the API with auto-restart |
+| `pnpm build` | Build every package in dependency order |
+| `pnpm test` | Run the API's end-to-end tests on a throwaway database |
+| `pnpm db:migrate` | Create + apply migrations (dev database) |
+| `pnpm db:generate` | Regenerate the Prisma Client |
+| `pnpm db:studio` | Browse the database in your browser |
+| `docker compose down -v` | Stop the containers **and delete all data** |
+
+### Troubleshooting
+
+- **`JWT_SECRET must be at least 32 characters`**: generate one (see setup step 1).
+- **`pnpm test` says `No test files found`, or `Cannot reach Postgres`**: Postgres is not running. Run `pnpm infra:up` and wait for `(healthy)`. The test files are there; the setup failed before Vitest could load them.
+- **`Invalid URL` at startup**: the password inside `DATABASE_URL` contains a character such as `#`, `/`, `%` or `?`. Use a password made of letters, digits, `-` and `_` (see setup step 1).
+- **`password authentication failed`** at startup: the password in `DATABASE_URL` does not match `POSTGRES_PASSWORD`. If you changed `POSTGRES_PASSWORD` after the first `infra:up`, the old password is still stored in the Docker volume. Either change it back, or wipe the data with `docker compose down -v` and start again.
+- **The API connects to the wrong database**: a `DATABASE_URL` set in your shell or Windows environment overrides `.env`. The API logs the database it connected to at startup.
+- **`Registration is closed`**: a user already exists. Log in as an admin and use `POST /users` instead.
+- **Port 3000 or 5432 already in use**: change `API_PORT` / `POSTGRES_PORT` in `.env`. If you change `POSTGRES_PORT`, update `DATABASE_URL` to match.
+- **Prisma suggests updating to 8.x**: ignore it for now. Prisma 8 is a pre-release; this project pins the stable 7.10.1.

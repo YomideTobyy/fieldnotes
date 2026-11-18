@@ -73,6 +73,14 @@ export class UsersService {
     }
   }
 
+  async findById(id: string): Promise<PublicUser | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: publicUserSelect,
+    });
+    return user ? toPublicUser(user) : null;
+  }
+
   /** Includes passwordHash, for checking a login only. Never return this object. */
   findForLogin(email: string) {
     return this.prisma.user.findUnique({

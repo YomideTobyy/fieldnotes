@@ -8,7 +8,10 @@ import {
 } from '@fieldnotes/shared';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 import { AuthService } from './auth.service.js';
+import { Public } from './decorators.js';
 
+// You cannot have a token before registering or logging in.
+@Public()
 @Controller('auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
