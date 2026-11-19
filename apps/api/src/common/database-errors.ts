@@ -21,6 +21,29 @@ interface DriverErrorCause {
 }
 
 /**
+ * If `error` is one of our database rules refusing a change, returns the rule's
+ * message (never Postgres's "detail" field, which would echo the whole row).
+ * Returns null for any other error.
+ */
+export function databaseRuleMessage(error: unknown): string | null {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
+    return null;
+  }
+  const cause = (error.meta as { driverAdapterError?: { cause?: DriverErrorCause } } | undefined)
+    ?.driverAdapterError?.cause;
+  const pgCode = cause?.originalCode ?? cause?.code;
+
+  if (pgCode && RULE_CODES.has(pgCode)) {
+    return cause?.originalMessage ?? cause?.message ?? 'rule violated';
+  }
+  const index = cause?.constraint?.index;
+  if (pgCode === '23505' && index && Object.hasOwn(RULE_INDEXES, index)) {
+    return RULE_INDEXES[index];
+  }
+  return null;
+}
+
+/**
  * Turns database errors the client should understand into clear HTTP errors,
  * and rethrows everything else unchanged:
  *
@@ -31,27 +54,14 @@ interface DriverErrorCause {
  *   requests queueing for the same form -> 503 "try again"
  */
 export function rethrowDatabaseRule(error: unknown): never {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    if (error.code === 'P2028') {
-      throw new ServiceUnavailableException(
-        'The server is busy with other changes to the same data. Please try again.',
-      );
-    }
-
-    const cause = (error.meta as { driverAdapterError?: { cause?: DriverErrorCause } } | undefined)
-      ?.driverAdapterError?.cause;
-    const pgCode = cause?.originalCode ?? cause?.code;
-
-    if (pgCode && RULE_CODES.has(pgCode)) {
-      // Only the message: Postgres's "detail" field would echo the whole row.
-      const message = cause?.originalMessage ?? cause?.message ?? 'rule violated';
-      throw new ConflictException(`The database refused this change: ${message}`);
-    }
-
-    const index = cause?.constraint?.index;
-    if (pgCode === '23505' && index && Object.hasOwn(RULE_INDEXES, index)) {
-      throw new ConflictException(`The database refused this change: ${RULE_INDEXES[index]}`);
-    }
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2028') {
+    throw new ServiceUnavailableException(
+      'The server is busy with other changes to the same data. Please try again.',
+    );
+  }
+  const rule = databaseRuleMessage(error);
+  if (rule) {
+    throw new ConflictException(`The database refused this change: ${rule}`);
   }
   throw error;
 }

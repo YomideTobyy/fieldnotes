@@ -9,6 +9,7 @@ import { FormsModule } from './forms/forms.module.js';
 import { HealthModule } from './health/health.module.js';
 import { MeModule } from './me/me.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { SyncModule } from './sync/sync.module.js';
 import { UsersModule } from './users/users.module.js';
 
 @Module({
@@ -27,6 +28,7 @@ import { UsersModule } from './users/users.module.js';
     MeModule,
     AdminModule,
     FormsModule,
+    SyncModule,
   ],
   // Registered here (not in main.ts) so Nest can inject its dependencies.
   providers: [{ provide: APP_FILTER, useClass: MalformedJsonFilter }],

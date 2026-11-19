@@ -167,10 +167,13 @@ export class FormsService {
         );
       }
 
-      const published = await tx.formVersion.update({
-        where: { id: existing.id },
-        data: { publishedAt: new Date() },
-      });
+      // The database clock, not this server's: GET /sync/forms compares publishedAt
+      // with a serverTime from the same clock, so API servers whose clocks
+      // disagree cannot make phones miss a version.
+      await tx.$executeRaw`
+        UPDATE "FormVersion" SET "publishedAt" = clock_timestamp()
+        WHERE "id" = ${existing.id}::uuid`;
+      const published = await tx.formVersion.findUniqueOrThrow({ where: { id: existing.id } });
       return toFormVersion(published);
     });
   }

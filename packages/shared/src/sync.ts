@@ -1,0 +1,106 @@
+import { z } from 'zod';
+import type { AnswerErrorCode } from './answers.js';
+import { storedFormDefinitionSchema } from './forms.js';
+
+// Request and response shapes for the enumerator sync API (used by the phone).
+
+// ---------------------------------------------------------------------------
+// GET /sync/forms?since=<serverTime from the previous call>
+// ---------------------------------------------------------------------------
+
+/**
+ * How far before `since` each query reaches back. A version's publishedAt is
+ * stamped a moment before its transaction commits, so a sync running in that
+ * moment cannot see it yet. Reaching back covers that gap; it must be longer
+ * than any publish transaction can take (Prisma's default limit is 5 s).
+ * As a result a version can be sent more than once: store versions by id.
+ */
+export const SYNC_OVERLAP_MS = 60_000;
+
+export const syncFormsQuerySchema = z.object({
+  /** The serverTime from the previous response. Omit it on first sync. */
+  since: z.iso
+    .datetime({ offset: true, error: 'Must be the serverTime from a previous sync' })
+    .optional(),
+});
+export type SyncFormsQuery = z.infer<typeof syncFormsQuerySchema>;
+
+export const syncFormVersionSchema = z.object({
+  /** The FormVersion id: send it as formVersionId with each submission. */
+  id: z.uuid(),
+  formId: z.uuid(),
+  title: z.string(),
+  version: z.number().int().positive(),
+  schemaJson: storedFormDefinitionSchema,
+  publishedAt: z.iso.datetime(),
+});
+export type SyncFormVersion = z.infer<typeof syncFormVersionSchema>;
+
+export const syncFormsResponseSchema = z.object({
+  /** Store this and send it as `since` next time. Taken from the server's clock. */
+  serverTime: z.iso.datetime(),
+  /** Oldest first. May repeat versions from the previous sync (see SYNC_OVERLAP_MS). */
+  versions: z.array(syncFormVersionSchema),
+});
+export type SyncFormsResponse = z.infer<typeof syncFormsResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// POST /sync/submissions
+// ---------------------------------------------------------------------------
+
+export const MAX_SYNC_BATCH = 100;
+
+/**
+ * The batch itself. Items are checked one by one (syncSubmissionItemSchema), so
+ * that one malformed item is rejected on its own instead of failing the batch.
+ */
+export const syncSubmissionsRequestSchema = z.strictObject({
+  submissions: z
+    .array(z.unknown())
+    .min(1, 'Send at least one submission')
+    .max(MAX_SYNC_BATCH, `Send at most ${MAX_SYNC_BATCH} submissions per batch`),
+});
+export type SyncSubmissionsRequest = z.infer<typeof syncSubmissionsRequestSchema>;
+
+/**
+ * One submission. Strict: an "enumeratorId" (or any other extra key) is
+ * rejected, because the enumerator always comes from the access token.
+ */
+export const syncSubmissionItemSchema = z.strictObject({
+  /** Generated on the phone when the interview is saved. Retries reuse it. */
+  id: z.uuid(),
+  formVersionId: z.uuid(),
+  /** { questionId: value }; checked against the form version with validateAnswers. */
+  answers: z.unknown(),
+  /** When the interview happened, by the phone's clock. Must include a time zone. */
+  collectedAt: z.iso.datetime({ offset: true }),
+});
+export type SyncSubmissionItem = z.infer<typeof syncSubmissionItemSchema>;
+
+export type SyncItemErrorCode =
+  | AnswerErrorCode
+  | 'invalid_item' // the item itself is malformed (missing field, bad UUID, extra key, ...)
+  | 'unknown_form_version' // formVersionId does not exist
+  | 'form_version_not_published' // formVersionId is still a draft
+  | 'id_conflict' // this id is already stored with other content or for another enumerator
+  | 'refused_by_database'; // passed the API's checks but broke a database rule (should not happen)
+
+export interface SyncItemError {
+  questionId: string | null;
+  code: SyncItemErrorCode;
+  message: string;
+}
+
+export type SyncSubmissionResult =
+  /** Stored now. */
+  | { index: number; id: string; status: 'created' }
+  /** Already stored, identical: a retry. Nothing was stored twice. */
+  | { index: number; id: string; status: 'duplicate' }
+  /** Not stored. Sending it again unchanged gives the same result. */
+  | { index: number; id: string | null; status: 'rejected'; errors: SyncItemError[] };
+
+export interface SyncSubmissionsResponse {
+  /** One result per submitted item, in the same order (`index` = position in the batch). */
+  results: SyncSubmissionResult[];
+  summary: { created: number; duplicate: number; rejected: number };
+}
