@@ -5,6 +5,7 @@ import { APP_FILTER } from '@nestjs/core';
 import { AdminModule } from './admin/admin.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { MalformedJsonFilter } from './common/malformed-json.filter.js';
+import { FormsModule } from './forms/forms.module.js';
 import { HealthModule } from './health/health.module.js';
 import { MeModule } from './me/me.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
@@ -25,6 +26,7 @@ import { UsersModule } from './users/users.module.js';
     UsersModule,
     MeModule,
     AdminModule,
+    FormsModule,
   ],
   // Registered here (not in main.ts) so Nest can inject its dependencies.
   providers: [{ provide: APP_FILTER, useClass: MalformedJsonFilter }],

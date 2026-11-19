@@ -112,8 +112,23 @@ Invoke-RestMethod -Method Post "$base/auth/login" -ContentType 'application/json
 | `GET /me` | any logged-in user | the current user |
 | `POST /users` | ADMIN | 201 + the new user |
 | `GET /admin/ping` | ADMIN | `{ "status": "ok", "message": "pong" }` |
+| `POST /forms` | ADMIN | 201 + the form, with an empty draft version 1 |
+| `GET /forms` | ADMIN | every form with its latest version number and whether it is published |
+| `GET /forms/:id` | ADMIN | the form with all its versions |
+| `PUT /forms/:id/versions/:version` | ADMIN | replaces a draft's `schemaJson`; 409 if published |
+| `POST /forms/:id/versions` | ADMIN | 201 + a new draft copied from the latest version; 409 if a draft exists |
+| `POST /forms/:id/versions/:version/publish` | ADMIN | freezes the draft; 422 if its definition is empty or invalid |
 
-Send the token as `Authorization: Bearer <accessToken>`. Tokens expire after `JWT_EXPIRES_IN_SECONDS` (default 1 hour).
+Send the token as `Authorization: Bearer <accessToken>`. Tokens expire after `JWT_EXPIRES_IN_SECONDS` (default 1 hour). Request bodies can be up to 1 MB.
+
+**Form lifecycle:**
+1. `POST /forms` creates version 1 as an empty draft.
+2. `PUT` the questions into the draft (the body is `{ "schemaJson": { "questions": [...] } }`).
+3. `.../publish` freezes the draft.
+4. To change a published form, `POST /forms/:id/versions` starts version 2 as a copy, which you edit and publish in turn.
+5. A form has at most one draft at a time.
+
+A question id used in a published version must keep its question type in later versions.
 
 ### Running the tests
 
@@ -127,14 +142,18 @@ The **shared unit tests** (Vitest) check the Zod schemas and `validateAnswers` i
 The **API end-to-end tests** (Vitest + supertest) start the whole API in memory and call it over HTTP.
 
 **They never touch your dev database.** Each run:
-1. creates a separate database on the same Postgres server, named after your dev database plus `_test` (e.g. `fieldnotes_test`),
-2. applies the migrations to it,
-3. runs the tests against it,
-4. drops it afterwards.
+1. creates a template database on the same Postgres server, named after your dev database plus `_test` (e.g. `fieldnotes_test`), and applies the migrations to it;
+2. gives **each test file its own copy** of that template (e.g. `fieldnotes_test_k3x9q2ab`), so no file sees another file's data;
+3. drops each copy when its file finishes, and the template at the end.
 
-The run refuses to start if the target name does not end in `_test` or matches the dev database. To use a different server or name, set `TEST_DATABASE_URL`. Postgres must be running (`pnpm infra:up`).
+Some safety rules:
+- The run refuses to start if the template name does not end in `_test` or matches the dev database.
+- Cleanup only drops copies that the tests created and marked; other databases are never touched.
+- Don't run two test runs at the same time: they share the template.
 
-`pnpm --filter @fieldnotes/api test:watch` re-runs the tests as you edit. Each re-run starts from a fresh test database.
+To use a different server or name, set `TEST_DATABASE_URL` to a database ending in `_test`. Postgres must be running (`pnpm infra:up`).
+
+`pnpm --filter @fieldnotes/api test:watch` re-runs the tests as you edit. Each re-run starts from a fresh template.
 
 ### Changing the database schema
 

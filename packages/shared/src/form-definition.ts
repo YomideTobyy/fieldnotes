@@ -36,9 +36,15 @@ export const choiceSchema = z.strictObject({
 });
 export type Choice = z.infer<typeof choiceSchema>;
 
+// Generous upper bounds, so a form's size is a deliberate limit and not an
+// accident of the HTTP body limit (1 MB, see apps/api/src/configure-app.ts).
+export const MAX_QUESTIONS = 500;
+export const MAX_CHOICES = 500;
+
 const choicesSchema = z
   .array(choiceSchema)
   .min(2, 'Choice questions need at least two choices')
+  .max(MAX_CHOICES, `Choice questions can have at most ${MAX_CHOICES} choices`)
   .superRefine((choices, ctx) => {
     const seen = new Set<string>();
     choices.forEach((choice, index) => {
@@ -130,7 +136,10 @@ export type QuestionType = Question['type'];
 export const formDefinitionSchema = z
   .strictObject({
     /** Shown in this order. */
-    questions: z.array(questionSchema).min(1, 'A form needs at least one question'),
+    questions: z
+      .array(questionSchema)
+      .min(1, 'A form needs at least one question')
+      .max(MAX_QUESTIONS, `A form can have at most ${MAX_QUESTIONS} questions`),
   })
   .superRefine((form, ctx) => {
     const seen = new Set<string>();

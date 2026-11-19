@@ -1,49 +1,54 @@
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { config } from 'dotenv';
-import pg from 'pg';
 import type { TestProject } from 'vitest/node';
-import { databaseName, testDatabaseUrl } from './test-database.js';
+import {
+  adminQuery,
+  COPY_MARKER,
+  databaseName,
+  dropDatabase,
+  isCopyName,
+  testDatabaseUrl,
+} from './test-database.js';
 
 const apiDir = resolve(import.meta.dirname, '..');
 config({ path: resolve(apiDir, '../../.env'), quiet: true });
 
 declare module 'vitest' {
   export interface ProvidedContext {
+    /** The migrated template database each test file copies. */
     testDatabaseUrl: string;
   }
 }
 
-/** Runs SQL against the server's built-in "postgres" database. */
-async function admin(url: URL, sql: string) {
-  const adminUrl = new URL(url);
-  adminUrl.pathname = '/postgres';
-  const client = new pg.Client({ connectionString: adminUrl.href });
-  try {
-    await client.connect();
-  } catch (error) {
-    throw new Error(
-      `Cannot reach Postgres at ${url.host}. Is it running? Try: pnpm infra:up`,
-      { cause: error },
-    );
-  }
-  try {
-    await client.query(sql);
-  } finally {
-    await client.end();
+/**
+ * Drops per-file copies left behind by an aborted run. Only databases that have
+ * both a copy name for this template and our marker comment are dropped.
+ * (Running two test runs at the same time against one template is not supported.)
+ */
+async function dropLeftoverCopies(template: URL) {
+  const rows = await adminQuery<{ datname: string }>(
+    template,
+    `SELECT datname FROM pg_database
+     WHERE shobj_description(oid, 'pg_database') = '${COPY_MARKER}'`,
+  );
+  for (const { datname } of rows) {
+    if (isCopyName(template, datname)) {
+      await dropDatabase(template, datname);
+    }
   }
 }
 
-/** Drops and recreates the test database, then applies all migrations. */
-async function resetDatabase(url: URL) {
-  const name = databaseName(url);
-  // WITH (FORCE) closes connections left behind by an earlier, aborted run.
-  await admin(url, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-  await admin(url, `CREATE DATABASE "${name}"`);
+/** Recreates the template database and applies all migrations to it. */
+async function resetTemplate(template: URL) {
+  const name = databaseName(template);
+  await dropLeftoverCopies(template);
+  await dropDatabase(template, name);
+  await adminQuery(template, `CREATE DATABASE "${name}"`);
 
   const migrate = spawnSync('pnpm exec prisma migrate deploy', {
     cwd: apiDir,
-    env: { ...process.env, DATABASE_URL: url.href },
+    env: { ...process.env, DATABASE_URL: template.href },
     shell: true,
     encoding: 'utf8',
   });
@@ -53,15 +58,15 @@ async function resetDatabase(url: URL) {
 }
 
 export default async function setup(project: TestProject) {
-  const url = testDatabaseUrl(process.env);
-  await resetDatabase(url);
-  project.provide('testDatabaseUrl', url.href);
+  const template = testDatabaseUrl(process.env);
+  await resetTemplate(template);
+  project.provide('testDatabaseUrl', template.href);
 
-  // In watch mode this setup runs once, but the tests re-run on every save:
-  // start each re-run from an empty database too.
-  project.onTestsRerun(() => resetDatabase(url));
+  // Watch mode runs this setup once; pick up new migrations on every re-run too.
+  project.onTestsRerun(() => resetTemplate(template));
 
   return async () => {
-    await admin(url, `DROP DATABASE IF EXISTS "${databaseName(url)}" WITH (FORCE)`);
+    await dropLeftoverCopies(template);
+    await dropDatabase(template, databaseName(template));
   };
 }

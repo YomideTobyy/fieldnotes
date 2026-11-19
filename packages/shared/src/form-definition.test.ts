@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formDefinitionSchema } from './form-definition.js';
+import { formDefinitionSchema, MAX_CHOICES, MAX_QUESTIONS } from './form-definition.js';
 import { householdForm } from './test-support/household-form.js';
 
 /** Parses and returns the issues as "path: message" strings, for readable assertions. */
@@ -237,6 +237,21 @@ describe('formDefinitionSchema', () => {
       expect(issues(withQuestion(0, ok))).toEqual([]);
       const long = { ...ok, label: 'a'.repeat(501) };
       expect(issues(withQuestion(0, long))).toHaveLength(1);
+    });
+
+    it('caps the number of questions and of choices', () => {
+      const yesNo = (i: number) => ({ id: `q${i}`, type: 'yes_no', label: 'Q', required: false });
+      const atLimit = { questions: Array.from({ length: MAX_QUESTIONS }, (_, i) => yesNo(i)) };
+      expect(issues(atLimit)).toEqual([]);
+      expect(issues({ questions: [...atLimit.questions, yesNo(MAX_QUESTIONS)] })).toEqual([
+        `questions: A form can have at most ${MAX_QUESTIONS} questions`,
+      ]);
+
+      const choices = Array.from({ length: MAX_CHOICES + 1 }, (_, i) => ({ id: `c${i}`, label: 'C' }));
+      const tooMany = { id: 'q', type: 'single_choice', label: 'Q', required: false, choices };
+      expect(issues({ questions: [tooMany] })).toEqual([
+        `questions.0.choices: Choice questions can have at most ${MAX_CHOICES} choices`,
+      ]);
     });
 
     it('rejects a form with no questions', () => {

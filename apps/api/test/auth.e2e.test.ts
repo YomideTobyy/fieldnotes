@@ -1,12 +1,10 @@
-import type { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Test } from '@nestjs/testing';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
-import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { authResponseSchema, publicUserSchema } from '@fieldnotes/shared';
-import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { startApp } from './helpers.js';
 
 // The tests in this file run in order and build on each other:
 // register an admin -> log in -> create an enumerator -> check what each may do.
@@ -30,17 +28,13 @@ function expectNoPasswordHash(body: unknown) {
 }
 
 describe('auth (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestExpressApplication;
   let adminId: string;
   let adminToken: string;
   let enumeratorToken: string;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-    app = moduleRef.createNestApplication();
-    await app.init();
+    app = await startApp();
   });
 
   afterAll(async () => {
