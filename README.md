@@ -120,6 +120,9 @@ Invoke-RestMethod -Method Post "$base/auth/login" -ContentType 'application/json
 | `POST /forms/:id/versions/:version/publish` | ADMIN | freezes the draft; 422 if its definition is empty or invalid |
 | `GET /sync/forms?since=...` | ENUMERATOR, ADMIN | published versions to download, plus a `serverTime` to send as `since` next time |
 | `POST /sync/submissions` | ENUMERATOR, ADMIN | 200 + one result per item: `created`, `duplicate` or `rejected` (with errors) |
+| `GET /submissions` | ADMIN | newest first, 50 per page (`limit` up to 200); filters `formId`, `formVersionId`, `enumeratorId`, `collectedFrom`, `collectedTo`; next page with `?cursor=<nextCursor>` |
+| `GET /submissions/:id` | ADMIN | one submission, with enumerator name and form title |
+| `GET /submissions/export.csv?formId=...` | ADMIN | CSV download of every submission of a form |
 
 Send the token as `Authorization: Bearer <accessToken>`. Tokens expire after `JWT_EXPIRES_IN_SECONDS` (default 1 hour). Request bodies can be up to 1 MB.
 
@@ -194,7 +197,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm infra:ps` / `infra:logs` | Container status / follow logs |
 | `pnpm api:dev` | Run the API with auto-restart |
 | `pnpm build` | Build every package in dependency order |
-| `pnpm test` | Run the API's end-to-end tests on a throwaway database |
+| `pnpm test` | Run all tests: shared unit tests, then the API's end-to-end tests on throwaway databases |
 | `pnpm db:migrate` | Create + apply migrations (dev database) |
 | `pnpm db:generate` | Regenerate the Prisma Client |
 | `pnpm db:studio` | Browse the database in your browser |
@@ -210,3 +213,36 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 - **`Registration is closed`**: a user already exists. Log in as an admin and use `POST /users` instead.
 - **Port 3000 or 5432 already in use**: change `API_PORT` / `POSTGRES_PORT` in `.env`. If you change `POSTGRES_PORT`, update `DATABASE_URL` to match.
 - **Prisma suggests updating to 8.x**: ignore it for now. Prisma 8 is a pre-release; this project pins the stable 7.10.1.
+
+## Decisions
+
+Choices made where the requirements left room. Each one names the safer option, and why.
+
+### Data and versioning
+- **Database rules back up the API.** These rules are enforced by Postgres itself as well as by the API, so no bug or script can break them:
+  - published form versions never change;
+  - submissions are append-only;
+  - a form has at most one draft;
+  - a published version has at least one question.
+- **A question id keeps its type across versions.** Publishing a version that changes the type of an id used by an earlier published version is refused (422). Its answers would otherwise mix two kinds of data under one id.
+- **Timestamps:**
+  - Database sessions run in UTC (the Postgres driver drops time-zone offsets).
+  - `publishedAt` and the sync `serverTime` come from the database clock.
+  - Client timestamps must include a time zone and fall within years 1–9999.
+
+### Sync (Phase 2c)
+- **The download cursor reaches back 60 seconds** before `since`. That covers versions whose publish committed just after the previous sync. The phone stores versions by id, so a repeat is harmless and a miss can't happen.
+- **Client UUIDs are lowercased.** iOS generates them in uppercase.
+- **A wrong phone clock doesn't block data.** Far-future `collectedAt` values are stored, not rejected; only impossible years are rejected.
+- **Retry rules:** a `rejected` item is final, so don't resend it unchanged. A 5xx response means retry the whole batch, which is safe because the upload is idempotent.
+
+### Submissions (Phase 2d)
+- **"Newest first" means interview time** (`collectedAt`), with the id as tie-breaker. That's the order the existing indexes `(formVersionId, collectedAt)` and `(enumeratorId, collectedAt)` support. An unfiltered list has no matching index, so Postgres sorts it; add an index on `collectedAt` if the table grows large.
+- **Keyset pagination with an opaque cursor** (the last row's time and id). Rows arriving meanwhile never shift or repeat pages.
+- **CSV export:**
+  - **Columns:** submission id, version, enumerator, collected and received times, then one column per question of the **latest published version**, labelled with that version's labels. Answers are matched by question id. A question that no longer exists in the latest version gets no column.
+  - **Choice answers** are exported as their labels in the latest version, or the raw id if that version no longer has the choice. Several choices are separated by `; `, and yes/no as `yes`/`no`.
+  - **Order:** oldest first.
+  - **Format:** every cell is quoted, and the file starts with a UTF-8 BOM so Excel shows accents and non-Latin scripts correctly.
+  - **Formula injection:** a text cell starting with `=`, `+`, `-`, `@`, tab or carriage return gets a leading `'`. Answers to number questions stay plain numbers (e.g. `-3`), because a number can't be a formula.
+  - **A form with no published version** returns 409.
