@@ -5,7 +5,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { AuthResponse, PublicUser } from '@fieldnotes/shared';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { publicUserSelect, toPublicUser } from '../users/users.service.js';
+import { publicUserSelect, toPublicUser } from '../users/public-user.js';
 import {
   accessTokenTtlSeconds,
   refreshTokenTtlSeconds,
@@ -65,7 +65,7 @@ export class SessionsService {
         session: { select: { revokedAt: true, user: { select: publicUserSelect } } },
       },
     });
-    if (!found || found.session.revokedAt) {
+    if (!found || found.session.revokedAt || !found.session.user.isActive) {
       throw invalidRefreshToken();
     }
     if (found.usedAt) {
@@ -133,7 +133,9 @@ export class SessionsService {
       where: { id: sessionId },
       select: { userId: true, revokedAt: true, user: { select: publicUserSelect } },
     });
-    if (!session || session.revokedAt || session.userId !== userId) {
+    // Deactivation revokes sessions too; checking isActive here as well means a
+    // deactivated user is locked out even if a revocation were ever missed.
+    if (!session || session.revokedAt || session.userId !== userId || !session.user.isActive) {
       return null;
     }
     return toPublicUser(session.user);

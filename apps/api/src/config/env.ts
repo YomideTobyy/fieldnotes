@@ -1,0 +1,86 @@
+import { z } from 'zod';
+
+// Every environment variable the API reads, checked once at startup.
+// A missing or malformed value stops the app with a clear message instead of
+// failing later, deep inside a request.
+
+/** Unset or empty -> the default; otherwise a whole number within the range. */
+function whole(fallback: number, min = 1, max = Number.MAX_SAFE_INTEGER) {
+  return z.preprocess(
+    (value) => (value === '' || value === undefined ? undefined : value),
+    z.coerce
+      .number({ error: 'Must be a whole number' })
+      .int('Must be a whole number')
+      .min(min, `Must be at least ${min}`)
+      .max(max, `Must be at most ${max}`)
+      .default(fallback),
+  );
+}
+
+const origin = z.string().refine((value) => {
+  try {
+    return new URL(value).origin === value;
+  } catch {
+    return false;
+  }
+}, 'Each origin must look like https://example.org or http://localhost:5173 (no path, no trailing slash)');
+
+export const envSchema = z.looseObject({
+  DATABASE_URL: z
+    .string({ error: 'Required (see .env.example)' })
+    .refine((value) => {
+      try {
+        return ['postgres:', 'postgresql:'].includes(new URL(value).protocol);
+      } catch {
+        return false;
+      }
+    }, 'Must be a postgresql:// URL. Use only letters, digits, "-" and "_" in the password'),
+  JWT_SECRET: z
+    .string({ error: 'Required (see .env.example)' })
+    .min(32, 'Must be at least 32 characters (see .env.example)'),
+  API_PORT: whole(3000, 1, 65535),
+  ACCESS_TOKEN_TTL_SECONDS: whole(15 * 60),
+  REFRESH_TOKEN_TTL_DAYS: whole(30),
+
+  /** Comma-separated browser origins allowed to call the API (e.g. the web dashboard). */
+  CORS_ORIGINS: z
+    .string()
+    .default('')
+    .transform((value) => value.split(',').map((part) => part.trim()).filter(Boolean))
+    .pipe(z.array(origin)),
+
+  /**
+   * Behind a reverse proxy, set this so the API sees the real client IP (used
+   * for rate limiting): "true", a number of proxy hops, or an address/subnet.
+   */
+  TRUST_PROXY: z
+    .string()
+    .default('false')
+    .transform((value): boolean | number | string =>
+      value === '' || value === 'false' ? false : value === 'true' ? true : /^\d+$/.test(value) ? Number(value) : value,
+    ),
+
+  // Rate limits (per window).
+  RATE_LIMIT_WINDOW_MINUTES: whole(15),
+  LOGIN_LIMIT_PER_IP: whole(30),
+  LOGIN_FAILURES_PER_EMAIL: whole(10),
+  REFRESH_LIMIT_PER_IP: whole(60),
+});
+export type Env = z.output<typeof envSchema>;
+
+/**
+ * Used by ConfigModule at startup. Messages name the variable and the problem,
+ * never the value (DATABASE_URL contains the database password).
+ */
+export function validateEnv(raw: Record<string, unknown>): Env {
+  const result = envSchema.safeParse(raw);
+  if (!result.success) {
+    const problems = result.error.issues.map(
+      (issue) => `  - ${issue.path.map(String).join('.') || '(environment)'}: ${issue.message}`,
+    );
+    throw new Error(
+      ['Invalid environment configuration (check your .env file):', ...problems].join('\n'),
+    );
+  }
+  return result.data;
+}

@@ -111,6 +111,11 @@ Invoke-RestMethod -Method Post "$base/auth/login" -ContentType 'application/json
 | `POST /auth/login` | anyone | 200 + token, or a generic 401 |
 | `GET /me` | any logged-in user | the current user |
 | `POST /users` | ADMIN | 201 + the new user |
+| `GET /users` | ADMIN | every user, with `isActive` |
+| `PATCH /users/:id` | ADMIN | change `name` and/or `role`; you cannot remove your own ADMIN role |
+| `POST /users/:id/deactivate` | ADMIN | the user can no longer log in; all their sessions end immediately; not yourself |
+| `POST /users/:id/reactivate` | ADMIN | the user can log in again |
+| `POST /users/:id/reset-password` | ADMIN | sets the `password` you send; all the user's sessions end |
 | `GET /admin/ping` | ADMIN | `{ "status": "ok", "message": "pong" }` |
 | `POST /forms` | ADMIN | 201 + the form, with an empty draft version 1 |
 | `GET /forms` | ADMIN | every form with its latest version number and whether it is published |
@@ -277,3 +282,22 @@ Choices made where the requirements left room. Each one names the safer option, 
 - **Access tokens carry their session id (`sid`),** and every request checks that the session is still active. Logout and revocation therefore take effect immediately, not up to 15 minutes later.
 - **`POST /auth/logout` uses the refresh token as its credential** (so it works even after the access token has expired), and always answers 204. It never reveals whether a token was valid.
 - **All refresh failures return the same 401 message.** Reuse is logged on the server.
+
+### Hardening and user management (Phase 2f)
+- **Rate limits** are fixed windows of `RATE_LIMIT_WINDOW_MINUTES` (default 15):
+  - **`/auth/login`:** at most `LOGIN_LIMIT_PER_IP` attempts per IP (default 30) and `LOGIN_FAILURES_PER_EMAIL` **failed** attempts per email (default 10).
+    - The email limit is checked **before** the password, so a locked account doesn't answer even to the right password.
+    - It works the same for emails that don't exist, so it reveals nothing.
+    - Successful logins don't count, so a busy enumerator isn't locked out.
+  - **`/auth/refresh`:** at most `REFRESH_LIMIT_PER_IP` per IP (default 60). There's no per-email limit, because a refresh request carries no email, and reuse detection already protects the tokens.
+  - **When limited:** the response is 429, with a `Retry-After` header and a message saying how long to wait.
+- **The counters live in the API process's memory.** That's enough for one server. With several API servers behind a load balancer, move them to Redis.
+- **Behind a reverse proxy,** set `TRUST_PROXY` so per-IP limits see the real client address. Otherwise every request appears to come from the proxy.
+- **A deactivated user's login gets the same 401 as a wrong password,** so the response doesn't reveal the account state. Admins see `isActive` in `GET /users`.
+- **Deactivation and password reset end every session at once.** The guard and the refresh check also look at `isActive`, as a second line of defence. Reactivating doesn't bring old sessions back.
+- **Password reset:** the admin chooses the new password and tells the user in person. There's no email-based reset, because field workers may have no email access.
+- **At least one active ADMIN, always:**
+  - An admin can't demote or deactivate themselves.
+  - Changes to users run under a database lock, and the acting admin's role is checked again inside it. Two admins demoting each other at the same moment can't leave zero admins: the second request is refused because its sender is no longer an admin.
+- **Environment variables are validated at startup with Zod.** A wrong or missing value stops the API with a list of problems. The messages name the variable but never print its value, because `DATABASE_URL` contains a password. Unknown variables, such as the old `JWT_EXPIRES_IN_SECONDS`, are ignored.
+- **CORS:** only the origins listed in `CORS_ORIGINS` (exact `scheme://host[:port]`) get browser access. With none listed, no other website can call the API from a browser. The mobile app isn't a browser and doesn't need CORS. `*` isn't supported, on purpose.

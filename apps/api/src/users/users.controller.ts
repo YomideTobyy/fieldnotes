@@ -1,23 +1,73 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post } from '@nestjs/common';
 import {
   createUserSchema,
+  resetPasswordSchema,
+  updateUserSchema,
   type CreateUserInput,
   type PublicUser,
+  type ResetPasswordInput,
+  type UpdateUserInput,
 } from '@fieldnotes/shared';
-import { Roles } from '../auth/decorators.js';
+import { CurrentUser, Roles } from '../auth/decorators.js';
+import { uuidParam } from '../common/params.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 import { UsersService } from './users.service.js';
 
+// User management: admin only.
 @Controller('users')
+@Roles('ADMIN')
 export class UsersController {
   constructor(private readonly users: UsersService) {}
 
-  /** Admin only: creates an ENUMERATOR or ADMIN user. */
+  /** Creates an ENUMERATOR or ADMIN user. */
   @Post()
-  @Roles('ADMIN')
   create(
     @Body(new ZodValidationPipe(createUserSchema)) body: CreateUserInput,
   ): Promise<PublicUser> {
     return this.users.create(body);
+  }
+
+  @Get()
+  list(): Promise<PublicUser[]> {
+    return this.users.list();
+  }
+
+  /** Changes name and/or role. You cannot remove your own ADMIN role. */
+  @Patch(':id')
+  update(
+    @CurrentUser() actor: PublicUser,
+    @Param('id', uuidParam) id: string,
+    @Body(new ZodValidationPipe(updateUserSchema)) body: UpdateUserInput,
+  ): Promise<PublicUser> {
+    return this.users.update(actor.id, id.toLowerCase(), body);
+  }
+
+  /** The user can no longer log in; all their sessions end immediately. */
+  @Post(':id/deactivate')
+  @HttpCode(HttpStatus.OK)
+  deactivate(
+    @CurrentUser() actor: PublicUser,
+    @Param('id', uuidParam) id: string,
+  ): Promise<PublicUser> {
+    return this.users.setActive(actor.id, id.toLowerCase(), false);
+  }
+
+  @Post(':id/reactivate')
+  @HttpCode(HttpStatus.OK)
+  reactivate(
+    @CurrentUser() actor: PublicUser,
+    @Param('id', uuidParam) id: string,
+  ): Promise<PublicUser> {
+    return this.users.setActive(actor.id, id.toLowerCase(), true);
+  }
+
+  /** Sets a new password (tell the user in person); all their sessions end. */
+  @Post(':id/reset-password')
+  @HttpCode(HttpStatus.OK)
+  resetPassword(
+    @Param('id', uuidParam) id: string,
+    @Body(new ZodValidationPipe(resetPasswordSchema)) body: ResetPasswordInput,
+  ): Promise<PublicUser> {
+    return this.users.resetPassword(id.toLowerCase(), body.password);
   }
 }

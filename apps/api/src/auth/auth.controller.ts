@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Body, Controller, HttpCode, HttpStatus, Ip, Post } from '@nestjs/common';
 import {
   loginSchema,
   refreshTokenRequestSchema,
@@ -34,18 +34,20 @@ export class AuthController {
   @Post('login')
   @HttpCode(HttpStatus.OK)
   login(
+    @Ip() ip: string | undefined,
     @Body(new ZodValidationPipe(loginSchema)) body: LoginInput,
   ): Promise<AuthResponse> {
-    return this.auth.login(body);
+    return this.auth.login(body, ip ?? 'unknown');
   }
 
   /** Exchanges a refresh token for a new access token AND a new refresh token. */
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   refresh(
+    @Ip() ip: string | undefined,
     @Body(new ZodValidationPipe(refreshTokenRequestSchema)) body: RefreshTokenRequest,
   ): Promise<AuthResponse> {
-    return this.sessions.refresh(body.refreshToken);
+    return this.auth.refresh(body.refreshToken, ip ?? 'unknown');
   }
 
   /** Ends the session. Always 204, so it reveals nothing about the token. */

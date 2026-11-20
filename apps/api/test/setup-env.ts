@@ -28,6 +28,9 @@ process.env.DATABASE_URL = withDatabase(template, copyName).href;
 // Lets the tests run where no .env exists (e.g. CI). A real .env value wins.
 process.env.JWT_SECRET ??= 'test-only-secret-that-is-at-least-32-characters-long';
 
+// One browser origin allowed, so the CORS tests have something to check.
+process.env.CORS_ORIGINS = 'http://localhost:5173';
+
 // Registered first, so it runs after the test file's own afterAll (which closes the app).
 afterAll(async () => {
   await dropDatabase(template, copyName);

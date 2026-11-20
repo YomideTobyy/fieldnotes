@@ -69,6 +69,23 @@ export const createUserSchema = z.object({
 });
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 
+/** PATCH /users/:id (admin only). Send the fields to change. */
+export const updateUserSchema = z
+  .strictObject({
+    name: nameSchema.optional(),
+    role: roleSchema.optional(),
+  })
+  .refine((body) => body.name !== undefined || body.role !== undefined, {
+    message: 'Send name and/or role',
+  });
+export type UpdateUserInput = z.infer<typeof updateUserSchema>;
+
+/** POST /users/:id/reset-password (admin only): the user's new password. */
+export const resetPasswordSchema = z.strictObject({
+  password: newPasswordSchema,
+});
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+
 /** POST /auth/refresh and POST /auth/logout. */
 export const refreshTokenRequestSchema = z.strictObject({
   refreshToken: z.string().min(1, 'Required').max(200),
@@ -85,6 +102,8 @@ export const publicUserSchema = z.object({
   email: z.email(),
   name: z.string(),
   role: roleSchema,
+  /** false after an admin deactivates the account: it cannot log in. */
+  isActive: z.boolean(),
   createdAt: z.iso.datetime(),
 });
 export type PublicUser = z.infer<typeof publicUserSchema>;

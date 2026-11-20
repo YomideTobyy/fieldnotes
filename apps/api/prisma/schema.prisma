@@ -30,6 +30,8 @@ model User {
   passwordHash String
   name         String
   role         Role     @default(ENUMERATOR)
+  // Deactivated users cannot log in, and all their sessions are revoked.
+  isActive     Boolean  @default(true)
   createdAt    DateTime @default(now()) @db.Timestamptz(3)
 
   formsCreated Form[]

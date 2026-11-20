@@ -5,6 +5,8 @@ import { APP_FILTER } from '@nestjs/core';
 import { AdminModule } from './admin/admin.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { MalformedJsonFilter } from './common/malformed-json.filter.js';
+import { TooManyRequestsFilter } from './common/too-many-requests.filter.js';
+import { validateEnv } from './config/env.js';
 import { FormsModule } from './forms/forms.module.js';
 import { HealthModule } from './health/health.module.js';
 import { MeModule } from './me/me.module.js';
@@ -21,6 +23,8 @@ import { UsersModule } from './users/users.module.js';
       // The .env lives at the repo root. This file runs from apps/api/src or
       // apps/api/dist, both three levels below the root.
       envFilePath: join(import.meta.dirname, '../../../.env'),
+      // Check every variable at startup and stop with a clear message if one is wrong.
+      validate: validateEnv,
     }),
     PrismaModule,
     HealthModule,
@@ -32,7 +36,10 @@ import { UsersModule } from './users/users.module.js';
     SyncModule,
     SubmissionsModule,
   ],
-  // Registered here (not in main.ts) so Nest can inject its dependencies.
-  providers: [{ provide: APP_FILTER, useClass: MalformedJsonFilter }],
+  // Registered here (not in main.ts) so Nest can inject their dependencies.
+  providers: [
+    { provide: APP_FILTER, useClass: MalformedJsonFilter },
+    { provide: APP_FILTER, useClass: TooManyRequestsFilter },
+  ],
 })
 export class AppModule {}
