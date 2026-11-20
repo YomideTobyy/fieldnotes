@@ -6,6 +6,8 @@ export interface AccessTokenPayload {
   /** "subject": the user id. */
   sub: string;
   role: Role;
+  /** The session this token belongs to: revoking the session ends the token too. */
+  sid: string;
 }
 
 export function jwtSecret(config: ConfigService): string {
@@ -16,10 +18,20 @@ export function jwtSecret(config: ConfigService): string {
   return secret;
 }
 
+/** Access tokens are short-lived: 15 minutes unless ACCESS_TOKEN_TTL_SECONDS says otherwise. */
 export function accessTokenTtlSeconds(config: ConfigService): number {
-  const seconds = Number(config.get<string>('JWT_EXPIRES_IN_SECONDS') ?? 3600);
-  if (!Number.isInteger(seconds) || seconds <= 0) {
-    throw new Error('JWT_EXPIRES_IN_SECONDS must be a positive whole number');
+  return positiveInteger(config, 'ACCESS_TOKEN_TTL_SECONDS', 15 * 60);
+}
+
+/** Refresh tokens last 30 days unless REFRESH_TOKEN_TTL_DAYS says otherwise. */
+export function refreshTokenTtlSeconds(config: ConfigService): number {
+  return positiveInteger(config, 'REFRESH_TOKEN_TTL_DAYS', 30) * 24 * 60 * 60;
+}
+
+function positiveInteger(config: ConfigService, name: string, fallback: number): number {
+  const value = Number(config.get<string>(name) ?? fallback);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive whole number`);
   }
-  return seconds;
+  return value;
 }

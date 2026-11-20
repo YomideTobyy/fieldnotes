@@ -69,6 +69,12 @@ export const createUserSchema = z.object({
 });
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 
+/** POST /auth/refresh and POST /auth/logout. */
+export const refreshTokenRequestSchema = z.strictObject({
+  refreshToken: z.string().min(1, 'Required').max(200),
+});
+export type RefreshTokenRequest = z.infer<typeof refreshTokenRequestSchema>;
+
 // ---------------------------------------------------------------------------
 // Responses
 // ---------------------------------------------------------------------------
@@ -83,12 +89,21 @@ export const publicUserSchema = z.object({
 });
 export type PublicUser = z.infer<typeof publicUserSchema>;
 
-/** Returned by POST /auth/register and POST /auth/login. */
+/** Returned by POST /auth/register, /auth/login and /auth/refresh. */
 export const authResponseSchema = z.object({
+  /** Short-lived (15 min by default). Send as "Authorization: Bearer <accessToken>". */
   accessToken: z.string(),
   tokenType: z.literal('Bearer'),
   /** Seconds until accessToken expires. */
   expiresIn: z.number().int().positive(),
+  /**
+   * Long-lived (30 days by default). Store it securely; exchange it at
+   * POST /auth/refresh for a new pair. Each one works ONCE: always keep the
+   * newest one, because sending an old one again ends the session.
+   */
+  refreshToken: z.string(),
+  /** Seconds until refreshToken expires (if it is not used before then). */
+  refreshExpiresIn: z.number().int().positive(),
   user: publicUserSchema,
 });
 export type AuthResponse = z.infer<typeof authResponseSchema>;

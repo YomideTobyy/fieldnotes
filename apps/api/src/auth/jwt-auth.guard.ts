@@ -7,12 +7,12 @@ import {
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { z } from 'zod';
-import { UsersService } from '../users/users.service.js';
 import type { AccessTokenPayload } from './access-token.js';
 import type { AuthenticatedRequest } from './authenticated-request.js';
 import { IS_PUBLIC_KEY } from './decorators.js';
+import { SessionsService } from './sessions.service.js';
 
-const userId = z.uuid();
+const tokenIds = z.object({ sub: z.uuid(), sid: z.uuid() });
 
 /**
  * Registered globally: every route needs "Authorization: Bearer <token>" unless
@@ -23,7 +23,7 @@ export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly jwt: JwtService,
-    private readonly users: UsersService,
+    private readonly sessions: SessionsService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -49,10 +49,12 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException();
     }
 
-    // Load the user fresh from the database instead of trusting the token alone:
-    // a deleted user is locked out immediately, and RolesGuard sees the current role.
-    const user = userId.safeParse(payload.sub).success
-      ? await this.users.findById(payload.sub)
+    // Load the session and its user fresh from the database instead of trusting
+    // the token alone: logout, a revoked session or a deleted user lock the token
+    // out immediately, and RolesGuard sees the current role.
+    const ids = tokenIds.safeParse(payload);
+    const user = ids.success
+      ? await this.sessions.activeSessionUser(ids.data.sid, ids.data.sub)
       : null;
     if (!user) {
       throw new UnauthorizedException();

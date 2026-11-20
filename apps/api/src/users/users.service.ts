@@ -9,7 +9,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { PasswordService } from './password.service.js';
 
 // The only User columns that may leave the API. passwordHash is not in this list.
-const publicUserSelect = {
+export const publicUserSelect = {
   id: true,
   email: true,
   name: true,

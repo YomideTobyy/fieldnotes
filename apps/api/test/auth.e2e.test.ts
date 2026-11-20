@@ -190,9 +190,11 @@ describe('auth (e2e)', () => {
     });
 
     it('rejects an expired token', async () => {
+      // A real, active session: expiry is the only thing wrong with this token.
+      const { sid } = JSON.parse(Buffer.from(adminToken.split('.')[1], 'base64url').toString());
       const expired = await app
         .get(JwtService)
-        .signAsync({ sub: adminId, role: 'ADMIN' }, { expiresIn: -10 });
+        .signAsync({ sub: adminId, role: 'ADMIN', sid }, { expiresIn: -10 });
 
       await api().get('/me').set('Authorization', `Bearer ${expired}`).expect(401);
     });

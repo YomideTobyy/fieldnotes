@@ -3,37 +3,22 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
-import type {
-  AuthResponse,
-  LoginInput,
-  PublicUser,
-  RegisterInput,
-} from '@fieldnotes/shared';
+import type { AuthResponse, LoginInput, RegisterInput } from '@fieldnotes/shared';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PasswordService } from '../users/password.service.js';
 import { toPublicUser, UsersService } from '../users/users.service.js';
-import {
-  accessTokenTtlSeconds,
-  type AccessTokenPayload,
-} from './access-token.js';
+import { SessionsService } from './sessions.service.js';
 
 const FIRST_ADMIN_LOCK = 'fieldnotes:register-first-admin';
 
 @Injectable()
 export class AuthService {
-  private readonly expiresIn: number;
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly users: UsersService,
     private readonly passwords: PasswordService,
-    private readonly jwt: JwtService,
-    config: ConfigService,
-  ) {
-    this.expiresIn = accessTokenTtlSeconds(config);
-  }
+    private readonly sessions: SessionsService,
+  ) {}
 
   /** Creates the first ADMIN. Refused once any user exists. */
   async register(input: RegisterInput): Promise<AuthResponse> {
@@ -54,7 +39,7 @@ export class AuthService {
       }
       return this.users.insert({ ...rest, role: 'ADMIN', passwordHash }, tx);
     });
-    return this.issueToken(user);
+    return this.sessions.start(user);
   }
 
   async login(input: LoginInput): Promise<AuthResponse> {
@@ -67,16 +52,6 @@ export class AuthService {
     if (!user || !valid) {
       throw new UnauthorizedException('Invalid email or password');
     }
-    return this.issueToken(toPublicUser(user));
-  }
-
-  private async issueToken(user: PublicUser): Promise<AuthResponse> {
-    const payload: AccessTokenPayload = { sub: user.id, role: user.role };
-    return {
-      accessToken: await this.jwt.signAsync(payload),
-      tokenType: 'Bearer',
-      expiresIn: this.expiresIn,
-      user,
-    };
+    return this.sessions.start(toPublicUser(user));
   }
 }

@@ -34,6 +34,38 @@ model User {
 
   formsCreated Form[]
   submissions  Submission[]
+  sessions     Session[]
+}
+
+// One login on one device. Revoking it ends every token it issued: logout,
+// reuse of an old refresh token, or (later) deactivating the user.
+model Session {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  userId        String    @db.Uuid
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  revokedAt     DateTime? @db.Timestamptz(3)
+  // "logout", "reuse_detected", ...: kept for auditing.
+  revokedReason String?
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([userId])
+}
+
+// A refresh token, stored only as a SHA-256 hash. Each one can be used once:
+// using it marks it used and issues the next one in the same session.
+model RefreshToken {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  sessionId String    @db.Uuid
+  tokenHash String    @unique
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
 }
 
 model Form {

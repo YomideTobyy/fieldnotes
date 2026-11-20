@@ -124,7 +124,27 @@ Invoke-RestMethod -Method Post "$base/auth/login" -ContentType 'application/json
 | `GET /submissions/:id` | ADMIN | one submission, with enumerator name and form title |
 | `GET /submissions/export.csv?formId=...` | ADMIN | CSV download of every submission of a form |
 
-Send the token as `Authorization: Bearer <accessToken>`. Tokens expire after `JWT_EXPIRES_IN_SECONDS` (default 1 hour). Request bodies can be up to 1 MB.
+Send the token as `Authorization: Bearer <accessToken>`. Access tokens expire after 15 minutes (`ACCESS_TOKEN_TTL_SECONDS`); get new ones with the refresh token, as described below. Request bodies can be up to 1 MB.
+
+| Method & path | Who can call it | Returns |
+|---|---|---|
+| `POST /auth/refresh` | anyone with a refresh token | 200 + a **new** access token **and a new** refresh token; 401 if the token is unknown, expired, already used or its session ended |
+| `POST /auth/logout` | anyone with a refresh token | 204; ends that session (its access tokens stop working immediately) |
+
+**Sessions: exactly what the mobile app must do**
+
+1. **Log in once** with `POST /auth/login`. Keep both tokens:
+   - `accessToken` in memory;
+   - `refreshToken` in the phone's secure storage (Keychain on iOS, Keystore / EncryptedSharedPreferences on Android, `expo-secure-store` in Expo). Never put it in plain files or logs.
+2. **Send the access token** on every API call as `Authorization: Bearer <accessToken>`.
+3. **When the access token is about to expire** (after `expiresIn` seconds), or a call returns 401, call `POST /auth/refresh` with `{ "refreshToken": "<current refresh token>" }`.
+   - The response holds a new access token **and a new refresh token**.
+   - Save the new refresh token immediately, **replacing** the old one. Each refresh token works exactly once.
+   - Then retry the failed call once.
+4. **Only one refresh at a time.** If several calls fail together, let one of them refresh and make the others wait for its result. Two refreshes with the same token count as token theft, and the session ends.
+5. **If `/auth/refresh` returns 401**, the session is over: expired, revoked, logged out, or ended because an old token was reused. Clear both tokens and show the login screen. **Interviews saved on the phone stay queued**: upload them after logging in again.
+6. **Staying logged in offline:** the refresh token lasts 30 days from its last use (`refreshExpiresIn`). An enumerator who opens the app at least once a month with some connectivity stays logged in.
+7. **Logging out:** call `POST /auth/logout` with the refresh token, then delete both tokens from the phone.
 
 **Form lifecycle:**
 1. `POST /forms` creates version 1 as an empty draft.
@@ -246,3 +266,14 @@ Choices made where the requirements left room. Each one names the safer option, 
   - **Format:** every cell is quoted, and the file starts with a UTF-8 BOM so Excel shows accents and non-Latin scripts correctly.
   - **Formula injection:** a text cell starting with `=`, `+`, `-`, `@`, tab or carriage return gets a leading `'`. Answers to number questions stay plain numbers (e.g. `-3`), because a number can't be a formula.
   - **A form with no published version** returns 409.
+
+### Sessions and refresh tokens (Phase 2e)
+- **Token lifetimes:**
+  - access tokens: 15 minutes (`ACCESS_TOKEN_TTL_SECONDS`, default 900);
+  - refresh tokens: 30 days from their last use (`REFRESH_TOKEN_TTL_DAYS`). It's a sliding window, so a phone in regular use is never logged out by expiry.
+- **The old `JWT_EXPIRES_IN_SECONDS` setting is no longer read.** It was renamed so an existing `.env` that still says 3600 can't silently keep 1-hour access tokens. You can delete that line from your `.env`.
+- **Refresh tokens are 32 random bytes, stored as SHA-256 hashes.** A slow hash like argon2 protects passwords that people choose and attackers can guess; a random token can't be guessed, so a fast hash is enough.
+- **Strict reuse detection:** any second use of a refresh token revokes its whole session. That includes two simultaneous refreshes from the same phone, and a retry after a lost response. There's no grace period, which is the safest choice. The cost is that a refresh whose reply was lost means logging in again; the queued interviews are kept.
+- **Access tokens carry their session id (`sid`),** and every request checks that the session is still active. Logout and revocation therefore take effect immediately, not up to 15 minutes later.
+- **`POST /auth/logout` uses the refresh token as its credential** (so it works even after the access token has expired), and always answers 204. It never reveals whether a token was valid.
+- **All refresh failures return the same 401 message.** Reuse is logged on the server.
