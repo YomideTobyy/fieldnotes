@@ -17,11 +17,27 @@ import { storedFormDefinitionSchema } from './forms.js';
  */
 export const SYNC_OVERLAP_MS = 60_000;
 
+/** Timestamps outside years 1-9999 (UTC) cannot be stored, so they are rejected up front. */
+export const EARLIEST_TIMESTAMP_MS = Date.parse('0001-01-01T00:00:00Z');
+export const LATEST_TIMESTAMP_MS = Date.parse('9999-12-31T23:59:59.999Z');
+
+/** An ISO 8601 timestamp with a time zone (Z or +hh:mm), within years 1-9999 UTC. */
+function timestampSchema(error: string) {
+  return z.iso.datetime({ offset: true, error }).refine((value) => {
+    const ms = Date.parse(value);
+    return ms >= EARLIEST_TIMESTAMP_MS && ms <= LATEST_TIMESTAMP_MS;
+  }, 'Must be between the years 1 and 9999 (UTC)');
+}
+
+/**
+ * A UUID in lower case. Postgres stores UUIDs lower-case, and some platforms
+ * (e.g. iOS) generate them upper-case; normalizing keeps every comparison exact.
+ */
+const uuidSchema = z.uuid().transform((value) => value.toLowerCase());
+
 export const syncFormsQuerySchema = z.object({
   /** The serverTime from the previous response. Omit it on first sync. */
-  since: z.iso
-    .datetime({ offset: true, error: 'Must be the serverTime from a previous sync' })
-    .optional(),
+  since: timestampSchema('Must be the serverTime from a previous sync').optional(),
 });
 export type SyncFormsQuery = z.infer<typeof syncFormsQuerySchema>;
 
@@ -51,6 +67,14 @@ export type SyncFormsResponse = z.infer<typeof syncFormsResponseSchema>;
 export const MAX_SYNC_BATCH = 100;
 
 /**
+ * The request body limit (the API rejects larger bodies with 413 Payload Too
+ * Large). Long text answers make items large, so the phone must split batches
+ * by size as well as by count: at most MAX_SYNC_BATCH items AND at most this
+ * many bytes of JSON.
+ */
+export const MAX_SYNC_REQUEST_BYTES = 1_000_000;
+
+/**
  * The batch itself. Items are checked one by one (syncSubmissionItemSchema), so
  * that one malformed item is rejected on its own instead of failing the batch.
  */
@@ -68,12 +92,16 @@ export type SyncSubmissionsRequest = z.infer<typeof syncSubmissionsRequestSchema
  */
 export const syncSubmissionItemSchema = z.strictObject({
   /** Generated on the phone when the interview is saved. Retries reuse it. */
-  id: z.uuid(),
-  formVersionId: z.uuid(),
+  id: uuidSchema,
+  formVersionId: uuidSchema,
   /** { questionId: value }; checked against the form version with validateAnswers. */
   answers: z.unknown(),
-  /** When the interview happened, by the phone's clock. Must include a time zone. */
-  collectedAt: z.iso.datetime({ offset: true }),
+  /**
+   * When the interview happened, by the phone's clock. Must include a time zone.
+   * Not compared with the server's clock: a phone with a wrong clock still gets
+   * its data stored rather than stuck.
+   */
+  collectedAt: timestampSchema('Must be an ISO 8601 timestamp with a time zone'),
 });
 export type SyncSubmissionItem = z.infer<typeof syncSubmissionItemSchema>;
 
@@ -82,7 +110,7 @@ export type SyncItemErrorCode =
   | 'invalid_item' // the item itself is malformed (missing field, bad UUID, extra key, ...)
   | 'unknown_form_version' // formVersionId does not exist
   | 'form_version_not_published' // formVersionId is still a draft
-  | 'id_conflict' // this id is already stored with other content or for another enumerator
+  | 'id_conflict' // this id is already stored with other content, or for another enumerator
   | 'refused_by_database'; // passed the API's checks but broke a database rule (should not happen)
 
 export interface SyncItemError {

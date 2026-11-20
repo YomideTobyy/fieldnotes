@@ -118,6 +118,8 @@ Invoke-RestMethod -Method Post "$base/auth/login" -ContentType 'application/json
 | `PUT /forms/:id/versions/:version` | ADMIN | replaces a draft's `schemaJson`; 409 if published |
 | `POST /forms/:id/versions` | ADMIN | 201 + a new draft copied from the latest version; 409 if a draft exists |
 | `POST /forms/:id/versions/:version/publish` | ADMIN | freezes the draft; 422 if its definition is empty or invalid |
+| `GET /sync/forms?since=...` | ENUMERATOR, ADMIN | published versions to download, plus a `serverTime` to send as `since` next time |
+| `POST /sync/submissions` | ENUMERATOR, ADMIN | 200 + one result per item: `created`, `duplicate` or `rejected` (with errors) |
 
 Send the token as `Authorization: Bearer <accessToken>`. Tokens expire after `JWT_EXPIRES_IN_SECONDS` (default 1 hour). Request bodies can be up to 1 MB.
 
@@ -129,6 +131,16 @@ Send the token as `Authorization: Bearer <accessToken>`. Tokens expire after `JW
 5. A form has at most one draft at a time.
 
 A question id used in a published version must keep its question type in later versions.
+
+**Syncing (what the mobile app does):**
+- **Download forms:** call `GET /sync/forms`, store the returned versions by `id`, and keep `serverTime`. Next time, send it back as `?since=<serverTime>`. Versions published in the last minute before `since` are sent again on purpose (this protects against clock and timing gaps), so store them by id and ignore repeats.
+- **Upload interviews:** send `POST /sync/submissions` with `{ "submissions": [ { "id", "formVersionId", "answers", "collectedAt" } ] }`.
+  - Generate `id` (a UUID) on the phone when the interview is saved, and reuse it on every retry.
+  - Keep each batch to at most 100 items and 1 MB.
+- **Reading the results:**
+  - `created` or `duplicate`: the interview is safely stored, so mark it as synced.
+  - `rejected`: sending it again unchanged won't help; show the errors.
+  - A 5xx response or a network error: retry the whole batch. That's always safe, because nothing is ever stored twice.
 
 ### Running the tests
 

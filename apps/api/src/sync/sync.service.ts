@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  EARLIEST_TIMESTAMP_MS,
   syncSubmissionItemSchema,
   SYNC_OVERLAP_MS,
   validateAnswers,
@@ -21,11 +22,14 @@ interface Candidate {
   formVersionId: string;
   answers: Prisma.InputJsonObject;
   collectedAt: Date;
-  /** Later items in the same batch with the same id and identical content. */
-  repeats: number[];
 }
 
-type StoredRow = { enumeratorId: string; formVersionId: string; answersJson: unknown; collectedAt: Date };
+interface StoredRow {
+  enumeratorId: string;
+  formVersionId: string;
+  answersJson: unknown;
+  collectedAt: Date;
+}
 
 @Injectable()
 export class SyncService {
@@ -46,7 +50,9 @@ export class SyncService {
     // stamped just before the previous sync but committed just after it, and
     // versions with exactly the same timestamp. The phone stores versions by id,
     // so receiving one twice is harmless; missing one would not be.
-    const from = since ? new Date(new Date(since).getTime() - SYNC_OVERLAP_MS) : undefined;
+    const from = since
+      ? new Date(Math.max(Date.parse(since) - SYNC_OVERLAP_MS, EARLIEST_TIMESTAMP_MS))
+      : undefined;
 
     const versions = await this.prisma.formVersion.findMany({
       where: { publishedAt: from ? { gte: from } : { not: null } },
@@ -83,7 +89,7 @@ export class SyncService {
       results[index] = { index, id, status: 'rejected', errors };
     };
 
-    // 1. Is each item well-formed?
+    // 1. Is each item well-formed? (Ids come out lower-case.)
     const parsed = items.flatMap((raw, index) => {
       const result = syncSubmissionItemSchema.safeParse(raw);
       if (result.success) {
@@ -112,8 +118,8 @@ export class SyncService {
       ).map((v) => [v.id, v]),
     );
 
-    const candidates: Candidate[] = [];
-    const firstWithId = new Map<string, Candidate>();
+    // Valid items, grouped by id (in batch order), so repeats of one id are handled together.
+    const byId = new Map<string, Candidate[]>();
     for (const { index, item } of parsed) {
       const version = versions.get(item.formVersionId);
       if (!version) {
@@ -149,73 +155,68 @@ export class SyncService {
         formVersionId: item.formVersionId,
         // validateAnswers only accepts a plain object of JSON values.
         answers: item.answers as Prisma.InputJsonObject,
-        // Converted once, here: stored and compared at millisecond precision.
+        // Converted once, here: stored and compared at the same (millisecond) precision.
         collectedAt: new Date(item.collectedAt),
-        repeats: [],
       };
+      byId.set(item.id, [...(byId.get(item.id) ?? []), candidate]);
+    }
 
-      // The same id twice in one batch: identical is a repeat, different is a conflict.
-      const first = firstWithId.get(item.id);
-      if (first) {
-        if (sameContent(first, candidate)) {
-          first.repeats.push(index);
-        } else {
-          reject(index, item.id, [idConflict('appears earlier in this batch with different content')]);
+    // 3. Ids already stored: every copy is compared with what is stored.
+    //    New ids: the first copy will be stored; later copies must match it.
+    const stored = await this.storedRows([...byId.keys()]);
+    const toInsert: Candidate[] = [];
+    const repeatsOf = new Map<Candidate, Candidate[]>();
+    for (const [id, copies] of byId) {
+      const row = stored.get(id);
+      if (row) {
+        for (const copy of copies) {
+          results[copy.index] = compareWithStored(copy, row, enumeratorId);
         }
         continue;
       }
-      firstWithId.set(item.id, candidate);
-      candidates.push(candidate);
-    }
-
-    // 3. Ids already stored (an earlier upload, or someone else's id).
-    const stored = await this.storedRows(candidates.map((c) => c.id));
-    const fresh: Candidate[] = [];
-    for (const candidate of candidates) {
-      const row = stored.get(candidate.id);
-      if (row) {
-        results[candidate.index] = compareWithStored(candidate, row, enumeratorId);
-      } else {
-        fresh.push(candidate);
+      const [first, ...rest] = copies;
+      toInsert.push(first);
+      repeatsOf.set(first, []);
+      for (const copy of rest) {
+        if (sameContent(first, copy)) {
+          repeatsOf.get(first)!.push(copy);
+        } else {
+          reject(copy.index, id, [idConflict('appears earlier in this batch with different content')]);
+        }
       }
     }
 
-    // 4. Insert the rest. skipDuplicates (ON CONFLICT DO NOTHING) makes a
-    //    concurrent upload of the same id harmless; we then compare with what it stored.
-    const inserted = await this.insert(enumeratorId, fresh, reject);
-    const skipped = fresh.filter((c) => !inserted.has(c.id) && !results[c.index]);
-    const storedMeanwhile = await this.storedRows(skipped.map((c) => c.id));
-    for (const candidate of fresh) {
+    // 4. Insert. skipDuplicates (ON CONFLICT DO NOTHING) makes a concurrent upload
+    //    of the same id harmless: we then compare with what that upload stored.
+    const inserted = await this.insert(enumeratorId, toInsert, reject);
+    const storedMeanwhile = await this.storedRows(
+      toInsert.filter((c) => !inserted.has(c.id) && !results[c.index]).map((c) => c.id),
+    );
+    for (const candidate of toInsert) {
+      if (results[candidate.index]) {
+        continue; // refused by a database rule in insert()
+      }
       if (inserted.has(candidate.id)) {
         results[candidate.index] = { index: candidate.index, id: candidate.id, status: 'created' };
-      } else if (!results[candidate.index]) {
-        const row = storedMeanwhile.get(candidate.id);
-        results[candidate.index] = row
-          ? compareWithStored(candidate, row, enumeratorId)
-          : // Neither inserted nor found: should not happen. Report it rather than claim success.
-            {
-              index: candidate.index,
-              id: candidate.id,
-              status: 'rejected',
-              errors: [
-                {
-                  questionId: null,
-                  code: 'refused_by_database',
-                  message: 'The submission could not be stored; please send it again',
-                },
-              ],
-            };
+        continue;
       }
+      const row = storedMeanwhile.get(candidate.id);
+      if (!row) {
+        // Neither inserted nor stored: should be impossible. Fail the request
+        // (5xx) so the phone retries, rather than claim a result we cannot back.
+        throw new Error(`Submission ${candidate.id} was neither inserted nor found`);
+      }
+      results[candidate.index] = compareWithStored(candidate, row, enumeratorId);
     }
 
-    // 5. Repeats within the batch share the outcome of their first copy.
-    for (const candidate of candidates) {
-      const outcome = results[candidate.index];
-      for (const index of candidate.repeats) {
-        results[index] =
+    // 5. Identical repeats within the batch share the first copy's outcome.
+    for (const [first, repeats] of repeatsOf) {
+      const outcome = results[first.index];
+      for (const repeat of repeats) {
+        results[repeat.index] =
           outcome.status === 'rejected'
-            ? { ...outcome, index }
-            : { index, id: candidate.id, status: 'duplicate' };
+            ? { ...outcome, index: repeat.index }
+            : { index: repeat.index, id: repeat.id, status: 'duplicate' };
       }
     }
 
@@ -353,5 +354,5 @@ function canonicalJson(value: unknown): string {
 /** The id of a malformed item, if it has a usable one, for its result. */
 function rawId(raw: unknown): string | null {
   const id = (raw as { id?: unknown } | null)?.id;
-  return typeof id === 'string' && id.length <= 64 ? id : null;
+  return typeof id === 'string' && id.length <= 64 ? id.toLowerCase() : null;
 }

@@ -10,6 +10,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { createUserAndLogin, startApp } from './helpers.js';
+import { adminQuery, databaseName } from './test-database.js';
 
 const definition: FormDefinition = {
   questions: [
@@ -36,7 +37,9 @@ describe('sync API (e2e)', () => {
   let admin: { id: string; token: string };
   let enumerator: { id: string; token: string };
   let otherEnumerator: { id: string; token: string };
+  let publishedFormId: string;
   let publishedVersionId: string;
+  let secondPublishedVersionId: string;
   let draftVersionId: string;
 
   const api = () => request(app.getHttpServer());
@@ -73,12 +76,19 @@ describe('sync API (e2e)', () => {
   }
 
   beforeAll(async () => {
+    // Give this file's database a non-UTC default time zone, as a server
+    // configured for local time would have. The API pins its sessions to UTC;
+    // without that, every timestamp in these tests would be off by two hours.
+    const url = new URL(process.env.DATABASE_URL!);
+    await adminQuery(url, `ALTER DATABASE "${databaseName(url)}" SET timezone TO 'Africa/Johannesburg'`);
+
     app = await startApp();
     prisma = app.get(PrismaService);
     admin = await createUserAndLogin(app, 'ADMIN');
     enumerator = await createUserAndLogin(app, 'ENUMERATOR');
     otherEnumerator = await createUserAndLogin(app, 'ENUMERATOR', 'other@example.com');
-    publishedVersionId = (await makeForm(true)).versionId;
+    ({ formId: publishedFormId, versionId: publishedVersionId } = await makeForm(true));
+    secondPublishedVersionId = (await makeForm(true)).versionId;
     draftVersionId = (await makeForm(false)).versionId;
   });
 
@@ -93,9 +103,21 @@ describe('sync API (e2e)', () => {
       await api().post('/sync/submissions').send({ submissions: [submission()] }).expect(401);
     });
 
-    it('both ENUMERATOR and ADMIN may sync', async () => {
+    it('both ENUMERATOR and ADMIN may use both routes', async () => {
       await api().get('/sync/forms').set(bearer(enumerator)).expect(200);
       await api().get('/sync/forms').set(bearer(admin)).expect(200);
+
+      const item = submission();
+      const body = await upload(admin, [item]);
+      expect(body.results).toEqual([{ index: 0, id: item.id, status: 'created' }]);
+      const row = await prisma.submission.findUniqueOrThrow({ where: { id: item.id } });
+      expect(row.enumeratorId).toBe(admin.id);
+    });
+
+    it('sessions run in UTC even though the database default is not', async () => {
+      const [{ zone }] = await prisma.$queryRaw<{ zone: string }[]>`
+        SELECT current_setting('TimeZone') AS zone`;
+      expect(zone).toBe('UTC');
     });
   });
 
@@ -105,9 +127,17 @@ describe('sync API (e2e)', () => {
       const res = await api().get('/sync/forms').set(bearer(enumerator)).expect(200);
       const body = syncFormsResponseSchema.parse(res.body);
 
-      const version = body.versions.find((v) => v.id === publishedVersionId);
-      expect(version).toMatchObject({ title: 'Household survey', version: 1, schemaJson: definition });
+      const stored = await prisma.formVersion.findUniqueOrThrow({ where: { id: publishedVersionId } });
+      expect(res.body.versions.find((v: { id: string }) => v.id === publishedVersionId)).toEqual({
+        id: publishedVersionId,
+        formId: publishedFormId,
+        title: 'Household survey',
+        version: 1,
+        schemaJson: definition,
+        publishedAt: stored.publishedAt!.toISOString(),
+      });
       expect(body.versions.some((v) => v.id === draftVersionId)).toBe(false);
+      // Real time, not shifted by a time zone.
       expect(Math.abs(Date.parse(body.serverTime) - Date.now())).toBeLessThan(60_000);
     });
 
@@ -163,8 +193,8 @@ describe('sync API (e2e)', () => {
       expect(next.body.versions.map((v: { id: string }) => v.id)).toContain(versionId);
     });
 
-    it('rejects a since that is not a timestamp with a time zone (400)', async () => {
-      for (const since of ['yesterday', '2026-11-19T10:00:00']) {
+    it('rejects a since that is not a usable timestamp with a time zone (400)', async () => {
+      for (const since of ['yesterday', '2026-11-19T10:00:00', '0000-01-01T00:00:00Z']) {
         const res = await api().get(`/sync/forms?since=${since}`).set(bearer(enumerator)).expect(400);
         expect(res.body.issues[0].path).toBe('since');
       }
@@ -195,8 +225,13 @@ describe('sync API (e2e)', () => {
       await upload(enumerator, batch);
 
       const retry = await upload(enumerator, batch);
-      expect(retry.results.map((r) => r.status)).toEqual(['duplicate', 'duplicate']);
-      expect(retry.summary).toEqual({ created: 0, duplicate: 2, rejected: 0 });
+      expect(retry).toEqual({
+        results: [
+          { index: 0, id: batch[0].id, status: 'duplicate' },
+          { index: 1, id: batch[1].id, status: 'duplicate' },
+        ],
+        summary: { created: 0, duplicate: 2, rejected: 0 },
+      });
       expect(await prisma.submission.count({ where: { id: { in: batch.map((s) => s.id) } } })).toBe(2);
     });
 
@@ -213,14 +248,30 @@ describe('sync API (e2e)', () => {
       expect(retry.results[0].status).toBe('duplicate');
     });
 
+    it('accepts upper-case UUIDs (as iOS generates them) and recognises their retries', async () => {
+      const lower = randomUUID();
+      const item = submission({ id: lower.toUpperCase(), formVersionId: publishedVersionId.toUpperCase() });
+
+      const first = await upload(enumerator, [item]);
+      expect(first.results).toEqual([{ index: 0, id: lower, status: 'created' }]);
+      const retry = await upload(enumerator, [item]);
+      expect(retry.results).toEqual([{ index: 0, id: lower, status: 'duplicate' }]);
+      const other = await upload(otherEnumerator, [item]);
+      expect(other.results[0]).toMatchObject({ status: 'rejected', errors: [{ code: 'id_conflict' }] });
+      expect(await prisma.submission.count({ where: { id: lower } })).toBe(1);
+    });
+
     it('handles a mixed batch: good items are stored, each bad item is rejected on its own', async () => {
       const good1 = submission();
       const badAnswers = submission({ answers: { household_size: 0, water_source: 'river' } });
       const { collectedAt: _dropped, ...malformed } = submission();
       const withEnumeratorId = { ...submission(), enumeratorId: otherEnumerator.id };
       const good2 = submission();
+      // A phone with a broken clock: Postgres cannot store year 0, so this must
+      // be rejected on its own instead of failing the whole insert.
+      const yearZero = submission({ collectedAt: '0000-06-01T00:00:00Z' });
 
-      const body = await upload(enumerator, [good1, badAnswers, malformed, withEnumeratorId, good2]);
+      const body = await upload(enumerator, [good1, badAnswers, malformed, withEnumeratorId, good2, yearZero]);
 
       expect(body.results.map((r) => [r.index, r.status])).toEqual([
         [0, 'created'],
@@ -228,8 +279,9 @@ describe('sync API (e2e)', () => {
         [2, 'rejected'],
         [3, 'rejected'],
         [4, 'created'],
+        [5, 'rejected'],
       ]);
-      expect(body.summary).toEqual({ created: 2, duplicate: 0, rejected: 3 });
+      expect(body.summary).toEqual({ created: 2, duplicate: 0, rejected: 4 });
 
       const errors = (i: number) => {
         const result = body.results[i];
@@ -245,9 +297,18 @@ describe('sync API (e2e)', () => {
       expect(errors(3)).toEqual([
         { questionId: null, code: 'invalid_item', message: 'Unrecognized key: "enumeratorId"' },
       ]);
+      expect(errors(5)).toEqual([
+        {
+          questionId: null,
+          code: 'invalid_item',
+          message: 'collectedAt: Must be between the years 1 and 9999 (UTC)',
+        },
+      ]);
 
       const stored = await prisma.submission.findMany({
-        where: { id: { in: [good1.id, badAnswers.id, malformed.id, withEnumeratorId.id, good2.id] } },
+        where: {
+          id: { in: [good1.id, badAnswers.id, malformed.id, withEnumeratorId.id, good2.id, yearZero.id] },
+        },
       });
       expect(stored.map((s) => s.id).sort()).toEqual([good1.id, good2.id].sort());
     });
@@ -311,13 +372,25 @@ describe('sync API (e2e)', () => {
       const item = submission();
       await upload(enumerator, [item]);
 
-      const changed = await upload(enumerator, [{ ...item, answers: { ...goodAnswers, household_size: 5 } }]);
-      expect(changed.results[0]).toMatchObject({
-        status: 'rejected',
-        errors: [{ code: 'id_conflict', message: expect.stringContaining('different content') }],
-      });
+      // Each part of the content counts: answers, form version, interview time.
+      const changes = [
+        { answers: { ...goodAnswers, household_size: 5 } },
+        { formVersionId: secondPublishedVersionId },
+        { collectedAt: '2026-11-10T09:31:00.000Z' },
+      ];
+      for (const change of changes) {
+        const changed = await upload(enumerator, [{ ...item, ...change }]);
+        expect(changed.results[0]).toMatchObject({
+          status: 'rejected',
+          errors: [{ code: 'id_conflict', message: expect.stringContaining('different content') }],
+        });
+      }
       const row = await prisma.submission.findUniqueOrThrow({ where: { id: item.id } });
-      expect(row.answersJson).toEqual(goodAnswers);
+      expect(row).toMatchObject({
+        answersJson: goodAnswers,
+        formVersionId: publishedVersionId,
+        collectedAt: new Date(item.collectedAt),
+      });
     });
 
     it('rejects an existing id that belongs to another enumerator', async () => {
@@ -336,12 +409,78 @@ describe('sync API (e2e)', () => {
     it('handles the same id twice in one batch', async () => {
       const item = submission();
       const same = await upload(enumerator, [item, { ...item }]);
-      expect(same.results.map((r) => r.status)).toEqual(['created', 'duplicate']);
+      expect(same).toEqual({
+        results: [
+          { index: 0, id: item.id, status: 'created' },
+          { index: 1, id: item.id, status: 'duplicate' },
+        ],
+        summary: { created: 1, duplicate: 1, rejected: 0 },
+      });
 
       const other = submission();
       const clash = await upload(enumerator, [other, { ...other, answers: { ...goodAnswers, household_size: 9 } }]);
       expect(clash.results.map((r) => r.status)).toEqual(['created', 'rejected']);
+      expect(clash.summary).toEqual({ created: 1, duplicate: 0, rejected: 1 });
       expect(await prisma.submission.count({ where: { id: { in: [item.id, other.id] } } })).toBe(2);
+    });
+
+    it('compares every copy of an already-stored id with what is stored', async () => {
+      const item = submission();
+      await upload(enumerator, [item]);
+
+      // A changed copy first, then the exact stored content: only the changed one is wrong.
+      const body = await upload(enumerator, [{ ...item, answers: { ...goodAnswers, household_size: 7 } }, item]);
+      expect(body.results.map((r) => r.status)).toEqual(['rejected', 'duplicate']);
+    });
+
+    it('gives every repeat of a rejected item the same rejection', async () => {
+      const item = submission();
+      await upload(enumerator, [item]); // stored for `enumerator`
+
+      const body = await upload(otherEnumerator, [item, { ...item }]);
+      expect(body.results.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+      expect(body.summary).toEqual({ created: 0, duplicate: 0, rejected: 2 });
+      for (const result of body.results) {
+        expect(result).toMatchObject({ errors: [{ code: 'id_conflict' }] });
+      }
+    });
+
+    it('rejects every copy when another enumerator stores the same id at the same moment', async () => {
+      const item = submission();
+
+      // Another enumerator's insert of this id, held open (not yet committed).
+      let commit!: () => void;
+      const committed = new Promise<void>((resolve) => (commit = resolve));
+      const theirs = prisma.$transaction(async (tx) => {
+        await tx.submission.create({
+          data: {
+            id: item.id,
+            formVersionId: publishedVersionId,
+            enumeratorId: otherEnumerator.id,
+            answersJson: goodAnswers,
+            collectedAt: new Date(item.collectedAt),
+          },
+        });
+        await committed;
+      });
+      await sleep(100);
+
+      // Our upload cannot see their row yet, tries to insert, and has to wait for it.
+      const ours = upload(enumerator, [item, { ...item }]);
+      await sleep(300);
+      commit();
+      await theirs;
+
+      const body = await ours;
+      expect(body.summary).toEqual({ created: 0, duplicate: 0, rejected: 2 });
+      for (const result of body.results) {
+        expect(result).toMatchObject({
+          status: 'rejected',
+          errors: [{ code: 'id_conflict', message: expect.stringContaining('another enumerator') }],
+        });
+      }
+      const row = await prisma.submission.findUniqueOrThrow({ where: { id: item.id } });
+      expect(row.enumeratorId).toBe(otherEnumerator.id);
     });
 
     it('stores each item once when the same batch is uploaded twice at the same time', async () => {
