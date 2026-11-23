@@ -34,10 +34,12 @@ submissions) and apps/web (the admin web dashboard).
   client) moved to packages/db, shared by api and worker. Export table,
   POST /forms/:id/exports, GET /exports[/:id[/download]], snapshot reads,
   hourly expiry job, files in EXPORTS_DIR.
-- 3c done: AI theme analysis (Claude via @anthropic-ai/sdk in the worker).
-  The user chose "remove personal details first": redaction in
-  packages/shared/src/redaction.ts, `personal` flag on questions, preview
-  endpoint, only redacted answers are ever sent. Tests never call the real
-  API; `pnpm ai:check` does (paid, made-up answers).
+- 3c done: AI theme analysis in the worker. Provider is a setting:
+  AI_PROVIDER=openai (default, the user has OpenAI API credit; model
+  gpt-6-luna) or anthropic (claude-opus-5-5); one file per provider in
+  apps/worker/src/ai. The user chose "remove personal details first":
+  redaction in packages/shared/src/redaction.ts, `personal` flag on
+  questions, preview endpoint, only redacted answers are ever sent. Tests
+  never call the real API; `pnpm ai:check` does (paid, made-up answers).
 - Next: 3d-3g web dashboard (apps/web, Next.js): login, form builder,
   submissions/exports/analyses views, user management.

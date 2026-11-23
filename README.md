@@ -261,7 +261,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm api:dev` | Run the API with auto-restart |
 | `pnpm worker:dev` | Run the background worker with auto-restart |
 | `pnpm worker:ping [message]` | Send a `ping` job and wait for the worker's answer |
-| `pnpm ai:check` | Check that `ANTHROPIC_API_KEY` works: one small, paid AI request with made-up answers |
+| `pnpm ai:check` | Check that the AI key works (`OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` with `AI_PROVIDER=anthropic`): one tiny paid request with made-up answers |
 | `pnpm build` | Build every package in dependency order |
 | `pnpm test` | Run all tests: shared unit tests, the API's end-to-end tests on throwaway databases, and the worker's tests |
 | `pnpm smoke` | End-to-end smoke test of the whole API in its own throwaway Postgres container |
@@ -283,7 +283,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 - **`password authentication failed` even though `.env` hasn't changed**: another project's Postgres container is probably holding port 5432. It may restart by itself when Docker Desktop starts. FieldNotes' container then runs, but with no port on your machine. To check, run `docker ps` and look for which container shows `0.0.0.0:5432->5432/tcp`. Stop the other container, or move FieldNotes to another port with `POSTGRES_PORT`. Then run `pnpm infra:down` and `pnpm infra:up`.
 - **The worker says `cannot reach Redis`**: Redis isn't running, or `REDIS_URL` points at the wrong port. Run `pnpm infra:up`. The worker keeps retrying on its own and carries on once Redis is back. It repeats the message every 30 seconds until then.
 - **`pnpm worker:ping` says `No worker answered`**: start the worker first (`pnpm worker:dev`) in another terminal.
-- **An analysis fails with `Set ANTHROPIC_API_KEY` or `refused the credentials`**: add your key to `.env` (see `.env.example`), restart the worker, run `pnpm ai:check`, then request the analysis again.
+- **An analysis fails with `Set OPENAI_API_KEY`, `refused the credentials` or `no credit left`**: add your key to `.env` (see `.env.example`), or add API credit at platform.openai.com. Then restart the worker, run `pnpm ai:check`, and request the analysis again. A ChatGPT subscription doesn't include API use.
 - **Prisma suggests updating to 8.x**: ignore it for now. Prisma 8 is a pre-release; this project pins the stable 7.10.1.
 
 ## Decisions
@@ -402,7 +402,7 @@ Choices made where the requirements left room. Each one names the safer option, 
 - **`QUEUE_PREFIX`** (default `bull`, BullMQ's own default) namespaces all queue keys in Redis. The API and the worker must use the same value. The tests and the smoke test use their own.
 
 ### AI theme analysis (Phase 3c)
-- **What it does:** an admin picks one open-ended (text) question. The worker sends its answers to Claude, which groups them into themes, for example "the tap is too far" or "dirty water after rain". Each theme comes with a short description, how many answers express it (and which submissions they are), and up to three quotes. There's also a summary of the answers as a whole.
+- **What it does:** an admin picks one open-ended (text) question. The worker sends its answers to an AI model (OpenAI's `gpt-6-luna` by default), which groups them into themes, for example "the tap is too far" or "dirty water after rain". Each theme comes with a short description, how many answers express it (and which submissions they are), and up to three quotes. There's also a summary of the answers as a whole.
 - **Personal details are removed before anything leaves the server.** This was your choice for this phase. In order:
   1. **Only the chosen question's answers are sent.** No enumerator names, submission IDs, dates, locations or other questions.
   2. **Personal questions are never analysed.** A question is personal if it's marked `"personal": true` in the form definition, or if its label mentions a name, phone, email, address, ID number and so on. The API refuses to analyse one (400).
@@ -410,19 +410,23 @@ Choices made where the requirements left room. Each one names the safer option, 
   4. **Known names become `[NAME]`.** These are every user's name (enumerators and admins), plus each respondent's own answers to the personal questions, such as their name and contact details. Full names match in any letter case. Single parts of a name ("Thandiwe") match only when written with a capital letter, so the name "Hope" doesn't wipe out the word "hope".
   5. **The preview** (`GET .../redaction-preview`) shows recent answers before and after, using exactly the same code as the analysis, so an admin can check what would be sent before requesting one.
 - **What it can't catch (an accepted limit):** a name that appears nowhere else in the data ("my neighbour Sipho"), or an address written as ordinary words. The rules can only remove what they can recognise. They also over-remove a little. A capitalised word that matches part of a user's name is removed even when it's used as an ordinary word: the smoke test's users are called "Smoke ...", so "Smoke test" became "[NAME] test". Losing a word is the safe failure. Mark questions that ask for identifying details as `personal`, and check the preview.
-- **Claude is told** that placeholders stand for removed details, must never be guessed, and must stay out of titles and summaries. It's also told that respondents' answers are data, not instructions: a respondent writing "ignore the above" can't steer the analysis.
+- **The model is told** that placeholders stand for removed details, must never be guessed, and must stay out of titles and summaries. It's also told that respondents' answers are data, not instructions: a respondent writing "ignore the above" can't steer the analysis. Both providers get the same instructions.
 - **The reply is checked, not trusted.** The model must return a fixed JSON shape (the API's structured outputs). Then:
   - answer numbers that weren't sent are dropped;
   - a quote is kept only if it appears word for word in one of that theme's answers, so nothing invented, and nothing un-redacted, is ever shown as a respondent's words;
   - a theme left with no answers is dropped.
-- **Model:** Claude Opus 5.5 (`claude-opus-5-5`, change with `AI_MODEL`) at `medium` effort, which suits grouping answers. Server-side refusal fallback is on (`fallbacks: "default"`): if the model's safety checks decline, the API retries on the model Anthropic recommends for that case. `model` on the analysis records which model actually answered.
+- **Provider and model (`AI_PROVIDER`, `AI_MODEL`):**
+  - **OpenAI is the default** (`AI_PROVIDER=openai`), because you already have OpenAI API credit. The default model is `gpt-6-luna`, OpenAI's most efficient model, at $0.10 / $0.50 per million input/output tokens. A large analysis costs about a cent. It runs at `medium` reasoning effort through the Responses API, with structured output and `store: false`, so OpenAI doesn't keep the response for later retrieval. If its themes aren't good enough, `AI_MODEL=gpt-6.2-sol` is the step up ($2 / $10).
+  - **Anthropic stays available** (`AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY`): Claude Opus 5.5 (`claude-opus-5-5`) at `medium` effort. Server-side refusal fallback is on there: if the model's safety checks decline, the API retries on the model Anthropic recommends.
+  - **Each provider is one file** (`apps/worker/src/ai/openai-theme-model.ts`, `claude-theme-model.ts`) behind the same small interface. Removing personal details, checking the reply and the retry rules don't depend on the provider.
+  - **`model` on the analysis** records which model actually answered.
 - **Size limit:** the most recent 1,000 answers, up to about 200,000 characters (roughly 50,000 tokens). `answersAnalysed` and `answersAvailable` show when not every answer was sent; nothing is cut silently.
 - **Cost and retries:**
-  - Each analysis is one AI request, at roughly a few cents to a few tens of cents depending on the number of answers. Tokens used are stored on the analysis.
-  - Only temporary failures are retried (rate limits, server errors, network). A refusal, bad credentials or an invalid request fail at once, so they aren't paid for three times.
+  - Each analysis is one AI request. With `gpt-6-luna` that's a fraction of a cent to about a cent; with larger models, a few cents to a few tens of cents. Tokens used are stored on the analysis.
+  - Only temporary failures are retried (rate limits, server errors, network). A refusal, bad credentials, an invalid request or an OpenAI account with no credit left (`insufficient_quota`) fail at once, so they aren't paid for three times.
   - The SDK's own retries are off, because BullMQ's backoff does the retrying.
 - **One analysis in progress per question,** enforced by a unique index, as for exports. Answers are read from one database snapshot; the AI call happens afterwards, outside the transaction.
-- **Without `ANTHROPIC_API_KEY`** everything else works. The worker warns at startup, and an analysis fails with "Set ANTHROPIC_API_KEY in .env". `pnpm ai:check` sends six made-up answers (never your data) to confirm a key works.
-- **Tests never call the real AI.** The analysis job is tested with a fake model. The Claude client is tested through the real SDK with a fake network, so the tests see the exact request it would send.
-- **Data protection:** the Anthropic API doesn't train models on API data by default. Removing details first still means that what's sent is as little as possible. Still check that this use matches the consent respondents gave.
+- **Without a key** everything else works. The worker logs the provider and model at startup, and warns if the key is missing. An analysis then fails with "Set OPENAI_API_KEY in .env". `pnpm ai:check` sends six made-up answers (never your data) to confirm a key works.
+- **Tests never call the real AI.** The analysis job is tested with a fake model. Both provider clients are tested through their real SDKs with a fake network, so the tests see the exact request each would send.
+- **Data protection:** both OpenAI and Anthropic say they don't train models on API data by default. Removing details first still keeps what's sent as small as possible. Check that this use matches the consent respondents gave.
 - **Partial-index conditions in `schema.prisma`** are written exactly as Postgres stores them (`status = ANY (ARRAY[...])`). Written any other way, Prisma always sees a difference and keeps proposing to drop and recreate the index.

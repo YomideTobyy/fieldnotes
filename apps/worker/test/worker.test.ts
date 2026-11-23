@@ -206,6 +206,7 @@ describe('worker settings', () => {
       WORKER_CONCURRENCY: 2,
       QUEUE_PREFIX: 'bull',
       EXPORT_RETENTION_DAYS: 7,
+      AI_PROVIDER: 'openai',
     });
     // A relative EXPORTS_DIR is taken from the repository root.
     expect(env.EXPORTS_DIR.replaceAll('\\', '/')).toMatch(/\/storage\/exports$/);
@@ -221,6 +222,7 @@ describe('worker settings', () => {
         WORKER_CONCURRENCY: '0',
         QUEUE_PREFIX: 'bad prefix!',
         EXPORT_RETENTION_DAYS: '0',
+        AI_PROVIDER: 'chatgpt',
       });
     } catch (error) {
       message = (error as Error).message;
@@ -231,6 +233,7 @@ describe('worker settings', () => {
     expect(message).toContain('DATABASE_URL: Must be a postgresql:// URL');
     expect(message).toContain('QUEUE_PREFIX: Letters, digits');
     expect(message).toContain('EXPORT_RETENTION_DAYS: Must be at least 1');
+    expect(message).toContain('AI_PROVIDER: Must be openai or anthropic');
     expect(message).not.toContain('s3cret-db');
     expect(message).not.toContain('hunter2');
     expect(() => validateWorkerEnv({})).toThrow(/DATABASE_URL: Required[\s\S]*REDIS_URL: Required/);

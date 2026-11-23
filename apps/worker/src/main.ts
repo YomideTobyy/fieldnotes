@@ -1,5 +1,5 @@
 import { databaseTarget, PrismaClient, prismaClientOptions } from '@fieldnotes/db';
-import { claudeThemeModel } from './ai/theme-model.js';
+import { AI_PROVIDERS, createThemeModel } from './ai/index.js';
 import { loadDotEnv, validateWorkerEnv } from './env.js';
 import { buildHandlers } from './jobs/index.js';
 import { consoleLogger as log } from './logger.js';
@@ -24,8 +24,11 @@ async function main() {
   }
   log.info(`connected to Postgres at ${databaseTarget(env.DATABASE_URL)}; exports go to ${env.EXPORTS_DIR}`);
 
-  if (!process.env.ANTHROPIC_API_KEY) {
-    log.warn('ANTHROPIC_API_KEY is not set: AI theme analyses will fail until it is (see .env.example)');
+  const themeModel = createThemeModel(env.AI_PROVIDER, env.AI_MODEL);
+  const keyVariable = AI_PROVIDERS[env.AI_PROVIDER].keyVariable;
+  log.info(`AI theme analysis: ${env.AI_PROVIDER}, model ${themeModel.model}`);
+  if (!process.env[keyVariable]) {
+    log.warn(`${keyVariable} is not set: AI theme analyses will fail until it is (see .env.example)`);
   }
 
   const connection = { url: env.REDIS_URL };
@@ -37,7 +40,7 @@ async function main() {
       db,
       exportsDir: env.EXPORTS_DIR,
       retentionDays: env.EXPORT_RETENTION_DAYS,
-      themeModel: claudeThemeModel({ model: env.AI_MODEL }),
+      themeModel,
     }),
     log,
   });

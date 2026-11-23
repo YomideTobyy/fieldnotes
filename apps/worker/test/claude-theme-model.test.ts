@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
-import { claudeThemeModel, SYSTEM_PROMPT, ThemeModelError } from '../src/ai/theme-model.js';
+import { claudeThemeModel } from '../src/ai/claude-theme-model.js';
+import { SYSTEM_PROMPT, ThemeModelError } from '../src/ai/theme-model.js';
 
 // The real Claude client code, with the network replaced by a fake `fetch`:
 // each test sees exactly the HTTP request the SDK would send, and answers it

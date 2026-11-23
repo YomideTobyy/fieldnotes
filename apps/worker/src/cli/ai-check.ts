@@ -1,8 +1,9 @@
 // `pnpm ai:check`: one small theme analysis of made-up answers, through the
-// real AI service, to check that ANTHROPIC_API_KEY (and the model) work.
+// real AI service (AI_PROVIDER), to check that the API key and model work.
 // It sends only the invented answers below - never data from the database -
-// and costs one small request (a few US cents at most).
-import { claudeThemeModel, ThemeModelError } from '../ai/theme-model.js';
+// and costs one small request (a fraction of a US cent with gpt-6-luna).
+import { AI_PROVIDERS, createThemeModel, type AiProvider } from '../ai/index.js';
+import { ThemeModelError } from '../ai/theme-model.js';
 import { loadDotEnv } from '../env.js';
 
 const SAMPLE = {
@@ -18,15 +19,22 @@ const SAMPLE = {
 };
 
 loadDotEnv();
-const model = process.env.AI_MODEL?.trim() || 'claude-opus-5-5';
-if (!process.env.ANTHROPIC_API_KEY) {
-  console.error('ANTHROPIC_API_KEY is not set. Add it to the .env file at the repository root (see .env.example).');
+const provider = (process.env.AI_PROVIDER?.trim() || 'openai') as AiProvider;
+if (!Object.hasOwn(AI_PROVIDERS, provider)) {
+  console.error(`AI_PROVIDER must be openai or anthropic (it is "${provider}").`);
   process.exit(1);
 }
+const { keyVariable } = AI_PROVIDERS[provider];
+if (!process.env[keyVariable]) {
+  console.error(`${keyVariable} is not set. Add it to the .env file at the repository root (see .env.example).`);
+  process.exit(1);
+}
+const themeModel = createThemeModel(provider, process.env.AI_MODEL?.trim());
+const model = themeModel.model;
 
 console.log(`Asking ${model} to group ${SAMPLE.answers.length} made-up answers...`);
 try {
-  const result = await claudeThemeModel({ model }).analyse(SAMPLE, new AbortController().signal);
+  const result = await themeModel.analyse(SAMPLE, new AbortController().signal);
   console.log(`\nAnswered by ${result.model} (${result.inputTokens} input / ${result.outputTokens} output tokens).`);
   console.log(`Summary: ${result.summary}\n`);
   for (const theme of result.themes) {
