@@ -10,7 +10,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { createUserAndLogin, startApp } from './helpers.js';
-import { adminQuery, databaseName } from './test-database.js';
+import { adminQuery, databaseName } from '@fieldnotes/db/testing';
 
 const definition: FormDefinition = {
   questions: [

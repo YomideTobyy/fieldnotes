@@ -10,7 +10,7 @@ import {
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { rethrowDatabaseRule } from '../src/common/database-errors.js';
-import { Prisma } from '../src/generated/prisma/client.js';
+import { Prisma } from '@fieldnotes/db';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { createUserAndLogin, startApp } from './helpers.js';
 

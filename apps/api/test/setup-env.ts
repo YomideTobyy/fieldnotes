@@ -7,7 +7,7 @@ import {
   isCopyName,
   newCopyName,
   withDatabase,
-} from './test-database.js';
+} from '@fieldnotes/db/testing';
 
 // Runs before each test file. Gives the file its own fresh database, copied from
 // the migrated template that global-setup.ts prepared. Copying is fast, and it

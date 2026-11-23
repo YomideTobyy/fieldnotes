@@ -150,7 +150,7 @@ try {
 
   Write-Host 'Setup: applying database migrations...'
   $migrateLog = Join-Path $logDir 'migrate.log'
-  cmd /c "pnpm --filter @fieldnotes/api exec prisma migrate deploy > `"$migrateLog`" 2>&1"
+  cmd /c "pnpm --filter @fieldnotes/db exec prisma migrate deploy > `"$migrateLog`" 2>&1"
   if ($LASTEXITCODE -ne 0) { throw "Migrations failed. See $migrateLog" }
 
   Write-Host "Setup: starting the API on port $apiPort..."

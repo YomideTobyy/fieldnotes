@@ -13,7 +13,7 @@ import type {
   SubmissionView,
 } from '@fieldnotes/shared';
 import { z } from 'zod';
-import { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '@fieldnotes/db';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { csvRow, UTF8_BOM } from './csv.js';
 

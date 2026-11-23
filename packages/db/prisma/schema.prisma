@@ -3,7 +3,7 @@
 
 generator client {
   provider            = "prisma-client"
-  // Generated inside src/ so the Nest build compiles it into dist/ with the app.
+  // Generated inside src/ so this package's build compiles it into dist/.
   output              = "../src/generated/prisma"
   // This app is ES modules with "nodenext" resolution: relative imports need ".js".
   moduleFormat        = "esm"

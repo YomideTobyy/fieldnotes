@@ -5,8 +5,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '../generated/prisma/client.js';
+import { databaseTarget, PrismaClient, prismaClientOptions } from '@fieldnotes/db';
 
 const logger = new Logger('PrismaService');
 
@@ -20,19 +19,8 @@ export class PrismaService
 
   constructor(config: ConfigService) {
     const url = config.getOrThrow<string>('DATABASE_URL');
-    // Prisma 7 talks to Postgres through a driver adapter (here: node-postgres).
-    super({
-      adapter: new PrismaPg({
-        connectionString: url,
-        // Every session in UTC. The adapter drops time-zone offsets when sending
-        // and reading timestamps, so a server set to a local zone would shift
-        // every time by hours (and across a daylight-saving change, ambiguously).
-        options: '-c TimeZone=UTC',
-      }),
-    });
-
-    const { hostname, port, pathname } = new URL(url);
-    this.databaseTarget = `${hostname}:${port || 5432}${pathname}`;
+    super(prismaClientOptions(url));
+    this.databaseTarget = databaseTarget(url);
   }
 
   async onModuleInit() {

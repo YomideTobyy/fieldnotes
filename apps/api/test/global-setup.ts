@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { config } from 'dotenv';
 import type { TestProject } from 'vitest/node';
@@ -8,8 +7,10 @@ import {
   databaseName,
   dropDatabase,
   isCopyName,
+  migrate,
+  recreateDatabase,
   testDatabaseUrl,
-} from './test-database.js';
+} from '@fieldnotes/db/testing';
 
 const apiDir = resolve(import.meta.dirname, '..');
 config({ path: resolve(apiDir, '../../.env'), quiet: true });
@@ -41,20 +42,9 @@ async function dropLeftoverCopies(template: URL) {
 
 /** Recreates the template database and applies all migrations to it. */
 async function resetTemplate(template: URL) {
-  const name = databaseName(template);
   await dropLeftoverCopies(template);
-  await dropDatabase(template, name);
-  await adminQuery(template, `CREATE DATABASE "${name}"`);
-
-  const migrate = spawnSync('pnpm exec prisma migrate deploy', {
-    cwd: apiDir,
-    env: { ...process.env, DATABASE_URL: template.href },
-    shell: true,
-    encoding: 'utf8',
-  });
-  if (migrate.status !== 0) {
-    throw new Error(`prisma migrate deploy failed:\n${migrate.stdout}\n${migrate.stderr}`);
-  }
+  await recreateDatabase(template);
+  migrate(template);
 }
 
 export default async function setup(project: TestProject) {

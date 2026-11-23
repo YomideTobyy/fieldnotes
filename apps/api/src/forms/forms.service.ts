@@ -16,7 +16,7 @@ import {
   type StoredFormDefinition,
 } from '@fieldnotes/shared';
 import { rethrowDatabaseRule } from '../common/database-errors.js';
-import { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '@fieldnotes/db';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 type FormRow = Prisma.FormGetPayload<object>;

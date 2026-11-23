@@ -3,7 +3,7 @@ import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import type { AuthResponse, PublicUser } from '@fieldnotes/shared';
-import { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '@fieldnotes/db';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { publicUserSelect, toPublicUser } from '../users/public-user.js';
 import {

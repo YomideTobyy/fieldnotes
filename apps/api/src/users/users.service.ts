@@ -11,7 +11,7 @@ import {
   type UpdateUserInput,
 } from '@fieldnotes/shared';
 import { SessionsService } from '../auth/sessions.service.js';
-import { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '@fieldnotes/db';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PasswordService } from './password.service.js';
 import { publicUserSelect, toPublicUser } from './public-user.js';

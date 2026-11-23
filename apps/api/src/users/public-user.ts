@@ -1,5 +1,5 @@
 import type { PublicUser } from '@fieldnotes/shared';
-import type { Prisma } from '../generated/prisma/client.js';
+import type { Prisma } from '@fieldnotes/db';
 
 // Shared by UsersService and SessionsService (kept in its own file so those two
 // never import each other).

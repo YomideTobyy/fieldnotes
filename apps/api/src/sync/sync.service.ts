@@ -12,7 +12,7 @@ import {
   type SyncSubmissionsResponse,
 } from '@fieldnotes/shared';
 import { databaseRuleMessage } from '../common/database-errors.js';
-import { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '@fieldnotes/db';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 /** A submission that passed every check and may be stored. */

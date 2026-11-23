@@ -1,5 +1,5 @@
 import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
-import { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '@fieldnotes/db';
 
 // Postgres error codes raised by our hand-written rules (see prisma/migrations).
 const RULE_CODES = new Set([

@@ -17,11 +17,15 @@ export interface RunningWorkers {
   workers: Worker[];
   /**
    * Stops taking new jobs and waits for the running ones to finish.
-   * With `force`, running jobs are cancelled instead; BullMQ gives them back
-   * to the queue (as "stalled") and they run again later.
+   * With `force`, running jobs are cancelled instead (through their signal);
+   * a cancelled job counts as a failed try and is retried later.
    */
   close(force?: boolean): Promise<void>;
 }
+
+/** After cancelling, how long running jobs get to stop before the worker stops anyway. */
+const CANCEL_GRACE_MS = 5_000;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Starts one BullMQ Worker per queue. Resolves once all are connected. */
 export async function startWorkers(settings: WorkerSettings): Promise<RunningWorkers> {
@@ -68,10 +72,24 @@ export async function startWorkers(settings: WorkerSettings): Promise<RunningWor
   return {
     workers,
     async close(force = false) {
-      if (force) {
-        workers.forEach((worker) => worker.cancelAllJobs('worker shutting down'));
+      if (!force) {
+        await Promise.all(workers.map((worker) => worker.close()));
+        return;
       }
-      await Promise.all(workers.map((worker) => worker.close(force)));
+      // Cancel the running jobs, then give them a moment to stop and be
+      // recorded as failed (so they are retried right away). Closing at once
+      // would leave them "active" until their lock expires (about 30 s).
+      workers.forEach((worker) => worker.cancelAllJobs('worker shutting down'));
+      const windDown = Promise.all(workers.map((worker) => worker.close()));
+      const gaveUp = await Promise.race([
+        windDown.then(() => false),
+        sleep(CANCEL_GRACE_MS).then(() => true),
+      ]);
+      if (gaveUp) {
+        // A job ignored its signal: stop anyway. BullMQ will find it "stalled"
+        // when its lock expires and run it again.
+        await Promise.all(workers.map((worker) => worker.close(true)));
+      }
     },
   };
 }

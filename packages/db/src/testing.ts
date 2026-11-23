@@ -1,32 +1,44 @@
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import pg from 'pg';
 
-/**
- * The tests use two kinds of database, both on the dev Postgres server:
- *
- * - a template, "<devdb>_test" (e.g. fieldnotes_test), migrated once per run
- *   by global-setup.ts;
- * - one copy of the template per test file, "<template>_<8 random characters>",
- *   made by setup-env.ts and marked with COPY_MARKER, so files never see each
- *   other's data.
- *
- * Every database the tests create or drop is checked by the functions below,
- * so the dev database (or anything else on the server) is never touched.
- */
+// Helpers for test suites that need a real database (used by the API's and
+// the worker's tests; not part of the apps themselves).
+//
+// The API tests use two kinds of database, both on the dev Postgres server:
+//
+// - a template, "<devdb>_test" (e.g. fieldnotes_test), migrated once per run;
+// - one copy of the template per test file, "<template>_<8 random characters>",
+//   marked with COPY_MARKER, so files never see each other's data.
+//
+// The worker tests use their own "<devdb>_worker_test", so both suites can run
+// at the same time.
+//
+// Every database the tests create or drop is checked by the functions below,
+// so the dev database (or anything else on the server) is never touched.
 
 /** Stored as a comment on each per-file copy, so cleanup only drops our own copies. */
 export const COPY_MARKER = 'fieldnotes-e2e-copy';
 
-export function testDatabaseUrl(env: NodeJS.ProcessEnv): URL {
-  const explicit = env.TEST_DATABASE_URL;
+export interface TestDatabaseOptions {
+  /** Appended to the dev database's name. Must end in "_test". Default "_test". */
+  suffix?: string;
+  /** Environment variable that may name the test database explicitly. Default TEST_DATABASE_URL. */
+  explicitVariable?: string;
+}
+
+export function testDatabaseUrl(env: NodeJS.ProcessEnv, options: TestDatabaseOptions = {}): URL {
+  const { suffix = '_test', explicitVariable = 'TEST_DATABASE_URL' } = options;
+  const explicit = env[explicitVariable];
   const base = explicit ?? env.DATABASE_URL;
   if (!base) {
-    throw new Error('Set DATABASE_URL (in the root .env) or TEST_DATABASE_URL.');
+    throw new Error(`Set DATABASE_URL (in the root .env) or ${explicitVariable}.`);
   }
 
   const url = new URL(base);
   if (!explicit) {
     // fieldnotes -> fieldnotes_test, on the same Postgres server.
-    url.pathname = `${url.pathname}_test`;
+    url.pathname = `${url.pathname}${suffix}`;
   }
 
   const name = databaseName(url);
@@ -94,4 +106,30 @@ export async function adminQuery<Row extends object = object>(
 
 export async function dropDatabase(url: URL, name: string) {
   await adminQuery(url, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+}
+
+/** Drops and recreates the database `url` names (after the safety checks above). */
+export async function recreateDatabase(url: URL) {
+  const name = databaseName(url);
+  if (!/^[a-z0-9_]+_test$/.test(name)) {
+    throw new Error(`Refusing to recreate "${name}": only databases ending in "_test".`);
+  }
+  await dropDatabase(url, name);
+  await adminQuery(url, `CREATE DATABASE "${name}"`);
+}
+
+/** This package's folder (holds prisma/ and prisma7.config.ts). */
+const packageDir = resolve(import.meta.dirname, '..');
+
+/** Applies every migration to the database at `url` (prisma migrate deploy). */
+export function migrate(url: URL): void {
+  const result = spawnSync('pnpm exec prisma migrate deploy', {
+    cwd: packageDir,
+    env: { ...process.env, DATABASE_URL: url.href },
+    shell: true,
+    encoding: 'utf8',
+  });
+  if (result.status !== 0) {
+    throw new Error(`prisma migrate deploy failed:\n${result.stdout}\n${result.stderr}`);
+  }
 }

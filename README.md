@@ -8,6 +8,7 @@ Offline-first survey and fieldwork collection platform.
 |---|---|---|
 | API (NestJS 12, Prisma 7, Postgres) | `apps/api` | Phase 2 done: auth, forms, sync, submissions, users |
 | Shared Zod schemas + types | `packages/shared` | Forms, answers, auth, sync, job contracts |
+| Database: Prisma schema, migrations, client | `packages/db` | Used by the API and the worker |
 | Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3a: job runner with retries and graceful shutdown; `ping` job |
 | Web admin (Next.js) | `apps/web` | Planned |
 | Mobile (Expo) | `apps/mobile` | Planned |
@@ -55,7 +56,7 @@ Run from the repo root. The commands are PowerShell; on macOS/Linux use `cp` ins
    pnpm infra:ps          # wait until both show "(healthy)"
    ```
 
-3. **Install dependencies.** This also builds `packages/shared` and generates the Prisma Client:
+3. **Install dependencies.** This also builds `packages/shared` and `packages/db` (which generates the Prisma Client):
 
    ```powershell
    pnpm install
@@ -226,16 +227,16 @@ The badge at the top of this README shows the latest result.
 
 ### Changing the database schema
 
-1. Edit `apps/api/prisma/schema.prisma`.
+1. Edit `packages/db/prisma/schema.prisma`. The schema, the migrations and the generated client live in the shared `packages/db` package, which both the API and the worker use.
 2. Create and apply a migration:
 
    ```powershell
    pnpm db:migrate --name describe_your_change
    ```
 
-3. Commit the new folder under `apps/api/prisma/migrations/`. Never edit a migration that has already been applied; make a new one.
+3. Commit the new folder under `packages/db/prisma/migrations/`. Never edit a migration that has already been applied; make a new one.
 
-Restarting `pnpm api:dev` regenerates the Prisma Client. Run `pnpm db:generate` to do it by hand.
+`pnpm db:migrate` also regenerates the Prisma Client. Then rebuild the package (`pnpm --filter @fieldnotes/db build`, or just restart `pnpm api:dev` / `pnpm worker:dev`) so the apps see the change.
 
 Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 - submissions are append-only,
@@ -257,6 +258,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm smoke` | End-to-end smoke test of the whole API in its own throwaway Postgres container |
 | `pnpm db:migrate` | Create + apply migrations (dev database) |
 | `pnpm db:generate` | Regenerate the Prisma Client |
+| `pnpm db:deploy` | Apply pending migrations without creating new ones (what a server does) |
 | `pnpm db:studio` | Browse the database in your browser |
 | `docker compose down -v` | Stop the containers **and delete all data** |
 
