@@ -41,5 +41,9 @@ submissions) and apps/web (the admin web dashboard).
   redaction in packages/shared/src/redaction.ts, `personal` flag on
   questions, preview endpoint, only redacted answers are ever sent. Tests
   never call the real API; `pnpm ai:check` does (paid, made-up answers).
-- Next: 3d-3g web dashboard (apps/web, Next.js): login, form builder,
-  submissions/exports/analyses views, user management.
+- 3d done: apps/web (Next.js 16, port 3001): sign-in with server-side
+  sessions (tokens in Redis, only a random id in an httpOnly cookie,
+  refresh under a Redis lock), admin-only, every page calls requireAdmin().
+  The browser never calls the API (CORS_ORIGINS stays empty). Redirects must
+  stay relative (see lib/redirect.ts).
+- Next: 3e form builder, 3f submissions/exports/analyses views, 3g users.

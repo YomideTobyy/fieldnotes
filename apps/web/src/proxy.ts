@@ -1,0 +1,22 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { SESSION_COOKIE } from './lib/auth-flow';
+import { redirectToFromProxy } from './lib/redirect';
+
+/**
+ * A quick first check before any page renders: without a session cookie,
+ * go to the login page (and come back afterwards). The real check, with the
+ * API, happens in every page (requireAdmin): a cookie alone proves nothing.
+ */
+export function proxy(request: NextRequest) {
+  if (request.cookies.has(SESSION_COOKIE)) {
+    return NextResponse.next();
+  }
+  const next = `${request.nextUrl.pathname}${request.nextUrl.search}`;
+  const login = next === '/' ? '/login' : `/login?${new URLSearchParams({ next })}`;
+  return redirectToFromProxy(login, request.headers, request.nextUrl.protocol);
+}
+
+export const config = {
+  // Everything except the login page, the sign-in/out handlers and Next's own files.
+  matcher: ['/((?!login|auth/|_next/static|_next/image|favicon.ico).*)'],
+};

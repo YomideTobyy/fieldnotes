@@ -29,3 +29,6 @@ Thumbs.db
 
 # Export files built by the worker (hold personal data; never commit)
 storage/
+
+# Next.js (generated)
+next-env.d.ts

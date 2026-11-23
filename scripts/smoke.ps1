@@ -30,6 +30,7 @@ $script:baseUrl = $null
 $container = "fieldnotes-smoke-" + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $apiProcess = $null
 $workerProcess = $null
+$webProcess = $null
 $redisContainer = "$container-redis"
 $logDir = Join-Path ([IO.Path]::GetTempPath()) $container
 $savedEnv = @{}
@@ -84,6 +85,40 @@ function Invoke-Api([string]$Method, [string]$Path, $Body = $null, [string]$Toke
     try { $json = $text | ConvertFrom-Json } catch { $json = $null }
   }
   return [pscustomobject]@{ Status = $status; Text = $text; Json = $json }
+}
+
+# Calls the web dashboard like a browser, but without following redirects or
+# keeping cookies by itself, so each step can check exactly what came back.
+Add-Type -AssemblyName System.Net.Http
+$script:webHandler = New-Object System.Net.Http.HttpClientHandler
+$script:webHandler.AllowAutoRedirect = $false
+$script:webHandler.UseCookies = $false
+$script:webClient = New-Object System.Net.Http.HttpClient($script:webHandler)
+$script:webUrl = $null
+
+function Invoke-Web([string]$Method, [string]$Path, [hashtable]$Form = $null, [string]$Cookie = $null, [string]$Origin = $null) {
+  $request = New-Object System.Net.Http.HttpRequestMessage((New-Object System.Net.Http.HttpMethod($Method)), "$script:webUrl$Path")
+  if ($Cookie) { $request.Headers.Add('Cookie', $Cookie) }
+  if ($Method -eq 'POST') {
+    if (-not $Origin) { $Origin = $script:webUrl }
+    $request.Headers.Add('Origin', $Origin)
+  }
+  if ($Form) {
+    $pairs = New-Object 'System.Collections.Generic.List[System.Collections.Generic.KeyValuePair[string,string]]'
+    foreach ($key in $Form.Keys) { $pairs.Add((New-Object 'System.Collections.Generic.KeyValuePair[string,string]'($key, [string]$Form[$key]))) }
+    # (,$pairs): one argument, the whole list (PowerShell would otherwise unpack it).
+    $request.Content = New-Object System.Net.Http.FormUrlEncodedContent -ArgumentList (,$pairs)
+  }
+  $response = $script:webClient.SendAsync($request).GetAwaiter().GetResult()
+  $values = $null
+  $setCookie = if ($response.Headers.TryGetValues('Set-Cookie', [ref]$values)) { @($values) -join "`n" } else { '' }
+  $location = if ($response.Headers.Location) { $response.Headers.Location.OriginalString } else { '' }
+  return [pscustomobject]@{
+    Status = [int]$response.StatusCode
+    Location = $location
+    SetCookie = $setCookie
+    Text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+  }
 }
 
 # Runs one numbered check. The block returns $true (PASS) or a reason string (FAIL).
@@ -192,6 +227,21 @@ try {
     else { Start-Sleep -Seconds 1 }
   }
   if (-not $listening) { throw 'The worker did not start listening within 30 seconds.' }
+
+  $webPort = Get-FreePort
+  Write-Host "Setup: starting the web dashboard on port $webPort..."
+  Set-TempEnv 'API_URL' "http://127.0.0.1:$apiPort"
+  $webProcess = Start-Process node -ArgumentList 'node_modules/next/dist/bin/next', 'start', '--port', "$webPort" `
+    -WorkingDirectory (Join-Path $root 'apps/web') -PassThru -NoNewWindow `
+    -RedirectStandardOutput (Join-Path $logDir 'web.log') -RedirectStandardError (Join-Path $logDir 'web-errors.log')
+  $script:webUrl = "http://127.0.0.1:$webPort"
+  $up = $false
+  for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+    if ($webProcess.HasExited) { throw "The web dashboard stopped during startup. See $logDir\web-errors.log" }
+    try { if ((Invoke-Web GET '/login').Status -eq 200) { $up = $true } } catch { }
+    if (-not $up) { Start-Sleep -Seconds 1 }
+  }
+  if (-not $up) { throw 'The web dashboard did not answer within 60 seconds.' }
   Write-Host ''
 
   # -------------------------------------------------------------------------
@@ -362,6 +412,65 @@ try {
     $true
   }
 
+  # --- The web dashboard (signs in the way a browser does) ------------------
+
+  Step 'Web: a signed-out visitor is sent to the login page' {
+    $r = Invoke-Web GET '/'
+    if ($r.Status -lt 300 -or $r.Status -ge 400 -or $r.Location -notmatch '/login') { return "expected a redirect to /login, got HTTP $($r.Status) to '$($r.Location)'" }
+    # The browser must stay on the address it used (a cookie for 127.0.0.1 is not sent to localhost).
+    if ($r.Location -match '^https?://' -and -not $r.Location.StartsWith($script:webUrl)) { return "the redirect changes the host: '$($r.Location)'" }
+    $login = Invoke-Web GET '/login'
+    if ($login.Status -ne 200 -or $login.Text -notmatch 'Sign in') { return "the login page answered HTTP $($login.Status)" }
+    $true
+  }
+
+  Step 'Web: a login form sent from another site is refused (CSRF check)' {
+    $r = Invoke-Web POST '/auth/login' @{ email = $adminEmail; password = $adminPassword } -Origin 'https://evil.example'
+    if ($r.Status -ne 403) { return "expected HTTP 403, got $($r.Status)" }
+    if ($r.SetCookie -match 'fn_session=[^;]') { return 'a session cookie was set anyway' }
+    $true
+  }
+
+  Step 'Web: a wrong password, and an enumerator, are turned away' {
+    $wrong = Invoke-Web POST '/auth/login' @{ email = $adminEmail; password = 'not-the-password' }
+    if ($wrong.Status -ne 303 -or $wrong.Location -notmatch '/login\?error=invalid') { return "wrong password: HTTP $($wrong.Status) to '$($wrong.Location)'" }
+    $enumerator = Invoke-Web POST '/auth/login' @{ email = $enumEmail; password = $enumPassword }
+    if ($enumerator.Status -ne 303 -or $enumerator.Location -notmatch '/login\?error=not_admin') { return "enumerator: HTTP $($enumerator.Status) to '$($enumerator.Location)'" }
+    $true
+  }
+
+  $webCookie = $null
+  Step 'Web: the admin signs in (an httpOnly session cookie; no tokens in the browser)' {
+    $r = Invoke-Web POST '/auth/login' @{ email = $adminEmail; password = $adminPassword; next = '/' }
+    if ($r.Status -ne 303 -or $r.Location -ne '/') { return "expected 303 to /, got HTTP $($r.Status) to '$($r.Location)'" }
+    if ($r.SetCookie -notmatch 'fn_session=([A-Za-z0-9_-]+)') { return 'no session cookie' }
+    $value = $Matches[1]
+    if ($r.SetCookie -notmatch '(?i)HttpOnly' -or $r.SetCookie -notmatch '(?i)SameSite=lax') { return "cookie flags missing: $($r.SetCookie)" }
+    if ($value -match '^eyJ') { return 'the cookie holds a token (JWT) instead of a random session id' }
+    $script:webCookie = "fn_session=$value"
+    $true
+  }
+  $webCookie = $script:webCookie
+
+  Step 'Web: the dashboard shows the admin and the forms' {
+    if (-not $webCookie) { return 'no signed-in session (the sign-in step failed)' }
+    $r = Invoke-Web GET '/' -Cookie $webCookie
+    if ($r.Status -ne 200) { return "HTTP $($r.Status) to '$($r.Location)'" }
+    if ($r.Text -notmatch 'Welcome, Smoke Admin' -or $r.Text -notmatch 'Smoke household survey') { return 'the page lacks the admin name or the form' }
+    if ($r.Text -match 'eyJ[A-Za-z0-9_-]{10,}\.') { return 'an access token appears in the page' }
+    $true
+  }
+
+  Step 'Web: signing out ends the session (the old cookie no longer works)' {
+    if (-not $webCookie) { return 'no signed-in session to sign out of (the sign-in step failed)' }
+    $r = Invoke-Web POST '/auth/logout' -Cookie $webCookie
+    if ($r.Status -ne 303 -or $r.Location -notmatch '/login\?error=signed_out') { return "HTTP $($r.Status) to '$($r.Location)'" }
+    if ($r.SetCookie -notmatch '(?i)fn_session=;.*Max-Age=0') { return "the cookie was not cleared: $($r.SetCookie)" }
+    $again = Invoke-Web GET '/' -Cookie $webCookie
+    if ($again.Status -lt 300 -or $again.Status -ge 400 -or $again.Location -notmatch '/login') { return "the old cookie still works (HTTP $($again.Status))" }
+    $true
+  }
+
   Step 'Refresh the enumerator token (rotation)' {
     $r = Invoke-Api POST '/auth/refresh' @{ refreshToken = $enum.refreshToken }
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
@@ -397,6 +506,7 @@ finally {
   # Clean up everything this script started, whatever happened above.
   if ($apiProcess -and -not $apiProcess.HasExited) { Stop-Process -Id $apiProcess.Id -Force -ErrorAction SilentlyContinue }
   if ($workerProcess -and -not $workerProcess.HasExited) { Stop-Process -Id $workerProcess.Id -Force -ErrorAction SilentlyContinue }
+  if ($webProcess -and -not $webProcess.HasExited) { Stop-Process -Id $webProcess.Id -Force -ErrorAction SilentlyContinue }
   docker rm -f $container 2>$null | Out-Null
   docker rm -f $redisContainer 2>$null | Out-Null
   foreach ($name in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process') }

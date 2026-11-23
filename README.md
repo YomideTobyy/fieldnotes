@@ -10,7 +10,7 @@ Offline-first survey and fieldwork collection platform.
 | Shared Zod schemas + types | `packages/shared` | Forms, answers, auth, sync, job contracts |
 | Database: Prisma schema, migrations, client | `packages/db` | Used by the API and the worker |
 | Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3c: exports and AI theme analysis as background jobs |
-| Web admin (Next.js) | `apps/web` | Planned |
+| Web admin (Next.js 16) | `apps/web` | Phase 3d: sign-in, sessions, home page |
 | Mobile (Expo) | `apps/mobile` | Planned |
 
 ## Running locally
@@ -74,11 +74,14 @@ Run from the repo root. The commands are PowerShell; on macOS/Linux use `cp` ins
 pnpm infra:up          # if the containers are not running
 pnpm api:dev           # API on http://localhost:3000; restarts on changes in apps/api and packages/shared
 pnpm worker:dev        # background worker (in a second terminal); restarts on changes in apps/worker
+pnpm web:dev           # admin dashboard on http://localhost:3001 (in a third terminal)
 ```
 
 Check it is up: open http://localhost:3000/health; it should show `{"status":"ok"}`.
 
 Check the worker: with `pnpm worker:dev` running, run `pnpm worker:ping hello` in another terminal. It adds a `ping` job to Redis and prints the worker's answer (`pong: hello`). Stop the worker with Ctrl+C: it finishes the jobs it's running first. Press Ctrl+C again to stop at once; any cancelled job goes back to the queue and runs again later.
+
+Open the dashboard: with the API (and Redis) running, start `pnpm web:dev` and go to http://localhost:3001. Sign in with an **admin** account; enumerators are turned away, because the dashboard is for admins only. The home page lists the forms. Next.js sends anonymous usage data to Vercel unless you turn it off once with `pnpm --filter @fieldnotes/web exec next telemetry disable`.
 
 ### Trying the API
 
@@ -225,6 +228,8 @@ To use a different server or name, set `TEST_DATABASE_URL` to a database ending 
 
 The **worker tests** (`pnpm --filter @fieldnotes/worker test`) run real jobs through the Redis at `REDIS_URL`. They put every key under a prefix of their own (`fieldnotes-test-xxxxxxxx`), delete exactly those keys at the end, and check that nothing is left. Real jobs, stored under the default `bull:` prefix, are never touched.
 
+The **web tests** (`pnpm --filter @fieldnotes/web test`) check signing in and out, the safety checks, and the session store against the real Redis (under their own key prefix). The most important: eight requests that all need a new token at the same moment cause exactly one refresh, even across two web servers.
+
 **Continuous integration:** on every push and pull request, GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) does the same in a clean environment:
 1. starts its own throwaway Postgres and Redis containers;
 2. installs with the exact pnpm version and lockfile;
@@ -261,6 +266,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm api:dev` | Run the API with auto-restart |
 | `pnpm worker:dev` | Run the background worker with auto-restart |
 | `pnpm worker:ping [message]` | Send a `ping` job and wait for the worker's answer |
+| `pnpm web:dev` | Run the admin dashboard on http://localhost:3001 with auto-reload |
 | `pnpm ai:check` | Check that the AI key works (`OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` with `AI_PROVIDER=anthropic`): one tiny paid request with made-up answers |
 | `pnpm build` | Build every package in dependency order |
 | `pnpm test` | Run all tests: shared unit tests, the API's end-to-end tests on throwaway databases, and the worker's tests |
@@ -430,3 +436,27 @@ Choices made where the requirements left room. Each one names the safer option, 
 - **Tests never call the real AI.** The analysis job is tested with a fake model. Both provider clients are tested through their real SDKs with a fake network, so the tests see the exact request each would send.
 - **Data protection:** both OpenAI and Anthropic say they don't train models on API data by default. Removing details first still keeps what's sent as small as possible. Check that this use matches the consent respondents gave.
 - **Partial-index conditions in `schema.prisma`** are written exactly as Postgres stores them (`status = ANY (ARRAY[...])`). Written any other way, Prisma always sees a difference and keeps proposing to drop and recreate the index.
+
+### Web dashboard: signing in (Phase 3d)
+- **Next.js 16** (App Router) in `apps/web`, on port 3001. The API keeps port 3000.
+- **The browser never holds a token.** When an admin signs in:
+  1. The web server calls the API itself.
+  2. It keeps the access and refresh tokens in **Redis**, under a random session ID.
+  3. It gives the browser only that ID, in a cookie that is `httpOnly` (page scripts can't read it), `SameSite=Lax` (other sites can't send it with their forms) and `Secure` in production (HTTPS only).
+
+  So even a malicious script in a page couldn't steal a token. Only a hash of the ID is used as the Redis key, so whoever reads Redis can't turn a key back into a working cookie. The smoke test checks that the cookie isn't a token and that no token appears in the page.
+- **The browser talks only to the web server, never to the API** (the "backend for frontend" pattern). That's why `CORS_ORIGINS` stays empty: no browser needs to call the API directly, so the strictest setting holds.
+- **Token refresh is locked.**
+  - Refresh tokens work once, and a second use ends the session, as a theft alarm (Phase 2e).
+  - A browser easily sends several requests at once: two tabs, or prefetched links. Each may find the 15-minute access token expired.
+  - So refreshing takes a lock in Redis: one request refreshes, and the others wait and use the new token. Because the lock is in Redis, this also works with several web servers. The tests prove both cases.
+- **Every page checks the session with the API (`GET /me`).** A deactivated or demoted admin is out on their next click. The quick cookie check in `proxy.ts` only saves a round trip; the Next.js docs warn not to rely on it alone.
+- **Only admins.** An enumerator who signs in is turned away, and the session the API created for them is ended at once.
+- **Plain HTML forms** post to `/auth/login` and `/auth/logout`. They work without JavaScript, and the password never passes through page scripts.
+  - Both handlers refuse posts whose `Origin` isn't this site, which stops cross-site request forgery: a hidden form on another site can't sign anyone in or out.
+  - The `next` address after sign-in must be a path on this site, so `?next=//evil.example` can't send a freshly signed-in admin elsewhere.
+  - The login page shows only known error messages, chosen by a code in the URL, so the URL can't inject text.
+- **Redirects keep the browser on the address it used.** The smoke test found that Next.js's redirect helper built full URLs with the server's own name, `localhost`. A browser that had opened `127.0.0.1` would have been sent to a "different site", where its session cookie doesn't exist, and so straight back to the login page. Route handlers now send relative redirects; the proxy, which needs a full URL, uses the browser's own `Host` header.
+- **Security headers:** no framing by other sites (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), `nosniff`, a same-origin referrer policy, no `X-Powered-By`, and pages marked `noindex`. A full Content-Security-Policy, which needs per-request nonces with Next.js, is left for later.
+- **Known limit: rate limits see the web server's address.** The API counts login attempts per IP, and all dashboard sign-ins now come from the web server. Someone guessing passwords through the dashboard therefore uses up the same allowance as real admins, and can lock an admin out of the dashboard for 15 minutes (the per-email-and-IP limit). In production, put the web server behind a reverse proxy, and let the API trust the client address the web server forwards (`TRUST_PROXY` set to the web server's address). Until then, it's an accepted trade-off for a dashboard with few admins.
+- **Settings** (all optional): `API_URL` (default `http://127.0.0.1:<API_PORT>`), `COOKIE_SECURE`, `WEB_SESSION_PREFIX`. They're read from the same root `.env`, and only on the server: none of them is sent to the browser.

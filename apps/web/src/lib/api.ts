@@ -1,0 +1,80 @@
+import { authResponseSchema, publicUserSchema, type AuthResponse, type PublicUser } from '@fieldnotes/shared';
+
+// Talking to the FieldNotes API from the web server. The browser never calls
+// the API: it only talks to this server, which adds the access token here.
+
+export type Fetch = typeof fetch;
+
+/** The API could not be reached, or answered with a server error. */
+export class ApiUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApiUnavailableError';
+  }
+}
+
+export interface ApiClient {
+  /** POST /auth/login. null for wrong credentials; 'rate_limited' for 429. */
+  login(email: string, password: string): Promise<AuthResponse | null | 'rate_limited'>;
+  /** POST /auth/refresh. null if the token is no longer valid (the session ended). */
+  refresh(refreshToken: string): Promise<AuthResponse | null>;
+  /** POST /auth/logout. Never fails for a bad token (the API always answers 204). */
+  logout(refreshToken: string): Promise<void>;
+  /** GET /me. null if the access token is not (or no longer) accepted. */
+  me(accessToken: string): Promise<PublicUser | null>;
+  /** Any authenticated GET, parsed as JSON. null on 401. */
+  get<T>(path: string, accessToken: string): Promise<T | null>;
+}
+
+export function createApiClient(baseUrl: string, fetchImpl: Fetch = fetch): ApiClient {
+  async function call(path: string, init: RequestInit): Promise<Response> {
+    let response: Response;
+    try {
+      response = await fetchImpl(`${baseUrl}${path}`, {
+        ...init,
+        headers: { 'content-type': 'application/json', ...init.headers },
+        // Never cache: every answer depends on who is asking.
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (error) {
+      throw new ApiUnavailableError(`The FieldNotes API at ${baseUrl} is not reachable (${(error as Error).message}).`);
+    }
+    if (response.status >= 500) {
+      throw new ApiUnavailableError(`The FieldNotes API answered ${response.status} for ${path}.`);
+    }
+    return response;
+  }
+
+  const post = (path: string, body: unknown) => call(path, { method: 'POST', body: JSON.stringify(body) });
+
+  return {
+    async login(email, password) {
+      const res = await post('/auth/login', { email, password });
+      if (res.status === 429) return 'rate_limited';
+      if (!res.ok) return null; // 400 (malformed) and 401 look the same to the user
+      return authResponseSchema.parse(await res.json());
+    },
+    async refresh(refreshToken) {
+      const res = await post('/auth/refresh', { refreshToken });
+      if (res.status === 401 || res.status === 400) return null;
+      if (!res.ok) throw new ApiUnavailableError(`Refreshing the session failed (${res.status}).`);
+      return authResponseSchema.parse(await res.json());
+    },
+    async logout(refreshToken) {
+      await post('/auth/logout', { refreshToken });
+    },
+    async me(accessToken) {
+      const res = await call('/me', { headers: { authorization: `Bearer ${accessToken}` } });
+      if (res.status === 401) return null;
+      if (!res.ok) throw new ApiUnavailableError(`GET /me answered ${res.status}.`);
+      return publicUserSchema.parse(await res.json());
+    },
+    async get<T>(path: string, accessToken: string) {
+      const res = await call(path, { headers: { authorization: `Bearer ${accessToken}` } });
+      if (res.status === 401) return null;
+      if (!res.ok) throw new ApiUnavailableError(`GET ${path} answered ${res.status}.`);
+      return (await res.json()) as T;
+    },
+  };
+}
