@@ -1,0 +1,44 @@
+import { z } from 'zod';
+
+// Background jobs: the contract between the API (which adds jobs to a queue)
+// and the worker (which takes them off and runs them). Both import these, so
+// a job's name and the shape of its data cannot drift apart.
+
+/** Queue names. Each queue is a separate line of jobs in Redis. */
+export const QUEUES = {
+  /** Small housekeeping jobs, and `ping` to check the worker is alive. */
+  system: 'system',
+} as const;
+export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
+
+/**
+ * How jobs are retried and how long finished ones are kept, used by whoever
+ * adds a job. (Shaped like BullMQ's job options; kept here as plain data so
+ * this package does not depend on BullMQ.)
+ */
+export const DEFAULT_JOB_OPTIONS = {
+  /** A failing job is tried up to 3 times in total... */
+  attempts: 3,
+  /** ...waiting 5 s, then 10 s, before the retries (doubling each time). */
+  backoff: { type: 'exponential', delay: 5_000 },
+  /** Finished jobs are deleted after a day (or beyond the newest 1,000). */
+  removeOnComplete: { age: 24 * 60 * 60, count: 1_000 },
+  /** Failed jobs are kept for 7 days, so their errors can be investigated. */
+  removeOnFail: { age: 7 * 24 * 60 * 60 },
+} as const;
+
+// --- system/ping ------------------------------------------------------------
+
+export const PING_JOB = 'ping';
+
+export const pingJobSchema = z.strictObject({
+  message: z.string().trim().min(1).max(200),
+});
+export type PingJob = z.infer<typeof pingJobSchema>;
+
+export const pingResultSchema = z.strictObject({
+  reply: z.string(),
+  /** When the worker ran the job (ISO 8601). */
+  handledAt: z.iso.datetime(),
+});
+export type PingResult = z.infer<typeof pingResultSchema>;

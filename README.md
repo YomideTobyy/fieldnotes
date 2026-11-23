@@ -6,9 +6,9 @@ Offline-first survey and fieldwork collection platform.
 
 | Part | Path | Status |
 |---|---|---|
-| API (NestJS 12, Prisma 7, Postgres) | `apps/api` | Phase 1 done: auth, users, roles |
-| Shared Zod schemas + types | `packages/shared` | Auth schemas |
-| Worker (BullMQ) | `apps/worker` | Planned |
+| API (NestJS 12, Prisma 7, Postgres) | `apps/api` | Phase 2 done: auth, forms, sync, submissions, users |
+| Shared Zod schemas + types | `packages/shared` | Forms, answers, auth, sync, job contracts |
+| Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3a: job runner with retries and graceful shutdown; `ping` job |
 | Web admin (Next.js) | `apps/web` | Planned |
 | Mobile (Expo) | `apps/mobile` | Planned |
 
@@ -72,9 +72,12 @@ Run from the repo root. The commands are PowerShell; on macOS/Linux use `cp` ins
 ```powershell
 pnpm infra:up          # if the containers are not running
 pnpm api:dev           # API on http://localhost:3000; restarts on changes in apps/api and packages/shared
+pnpm worker:dev        # background worker (in a second terminal); restarts on changes in apps/worker
 ```
 
 Check it is up: open http://localhost:3000/health; it should show `{"status":"ok"}`.
+
+Check the worker: with `pnpm worker:dev` running, run `pnpm worker:ping hello` in another terminal. It adds a `ping` job to Redis and prints the worker's answer (`pong: hello`). Stop the worker with Ctrl+C: it finishes the jobs it's running first. Press Ctrl+C again to stop at once; any cancelled job goes back to the queue and runs again later.
 
 ### Trying the API
 
@@ -211,6 +214,8 @@ To use a different server or name, set `TEST_DATABASE_URL` to a database ending 
 
 `pnpm --filter @fieldnotes/api test:watch` re-runs the tests as you edit. Each re-run starts from a fresh template.
 
+The **worker tests** (`pnpm --filter @fieldnotes/worker test`) run real jobs through the Redis at `REDIS_URL`. They put every key under a prefix of their own (`fieldnotes-test-xxxxxxxx`), delete exactly those keys at the end, and check that nothing is left. Real jobs, stored under the default `bull:` prefix, are never touched.
+
 **Continuous integration:** on every push and pull request, GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) does the same in a clean environment:
 1. starts its own throwaway Postgres and Redis containers;
 2. installs with the exact pnpm version and lockfile;
@@ -245,8 +250,10 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm infra:up` / `infra:down` | Start / stop Postgres + Redis (data is kept in Docker volumes) |
 | `pnpm infra:ps` / `infra:logs` | Container status / follow logs |
 | `pnpm api:dev` | Run the API with auto-restart |
+| `pnpm worker:dev` | Run the background worker with auto-restart |
+| `pnpm worker:ping [message]` | Send a `ping` job and wait for the worker's answer |
 | `pnpm build` | Build every package in dependency order |
-| `pnpm test` | Run all tests: shared unit tests, then the API's end-to-end tests on throwaway databases |
+| `pnpm test` | Run all tests: shared unit tests, the API's end-to-end tests on throwaway databases, and the worker's tests |
 | `pnpm smoke` | End-to-end smoke test of the whole API in its own throwaway Postgres container |
 | `pnpm db:migrate` | Create + apply migrations (dev database) |
 | `pnpm db:generate` | Regenerate the Prisma Client |
@@ -263,6 +270,8 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 - **`Registration is closed`**: a user already exists. Log in as an admin and use `POST /users` instead.
 - **Port 3000 or 5432 already in use**: change `API_PORT` / `POSTGRES_PORT` in `.env`. If you change `POSTGRES_PORT`, update `DATABASE_URL` to match.
 - **`password authentication failed` even though `.env` hasn't changed**: another project's Postgres container is probably holding port 5432. It may restart by itself when Docker Desktop starts. FieldNotes' container then runs, but with no port on your machine. To check, run `docker ps` and look for which container shows `0.0.0.0:5432->5432/tcp`. Stop the other container, or move FieldNotes to another port with `POSTGRES_PORT`. Then run `pnpm infra:down` and `pnpm infra:up`.
+- **The worker says `cannot reach Redis`**: Redis isn't running, or `REDIS_URL` points at the wrong port. Run `pnpm infra:up`. The worker keeps retrying on its own and carries on once Redis is back. It repeats the message every 30 seconds until then.
+- **`pnpm worker:ping` says `No worker answered`**: start the worker first (`pnpm worker:dev`) in another terminal.
 - **Prisma suggests updating to 8.x**: ignore it for now. Prisma 8 is a pre-release; this project pins the stable 7.10.1.
 
 ## Decisions
@@ -340,3 +349,19 @@ Choices made where the requirements left room. Each one names the safer option, 
   - Changes to users run under a database lock, and the acting admin's role is checked again inside it. Two admins demoting each other at the same moment can't leave zero admins: the second request is refused because its sender is no longer an admin.
 - **Environment variables are validated at startup with Zod.** A wrong or missing value stops the API with a list of problems. The messages name the variable but never print its value, because `DATABASE_URL` contains a password. Unknown variables, such as the old `JWT_EXPIRES_IN_SECONDS`, are ignored.
 - **CORS:** only the origins listed in `CORS_ORIGINS` (exact `scheme://host[:port]`) get browser access. With none listed, no other website can call the API from a browser. The mobile app isn't a browser and doesn't need CORS. `*` isn't supported, on purpose.
+
+### Background worker (Phase 3a)
+- **The worker is a separate program** (`apps/worker`), not part of the API. Slow work, such as building a large export or analysing answers with AI, would otherwise hold up API requests. It would also be lost if the API restarted halfway. Jobs wait in Redis until a worker takes them, so they survive restarts of either program.
+- **Plain TypeScript, not NestJS.** The worker has no HTTP routes or guards, and only a few parts, so NestJS's structure would add more to learn than it saves. This can change if the worker grows.
+- **Job names and data shapes live in `packages/shared` (`jobs.ts`).** The API (which adds jobs, from Phase 3b) and the worker (which runs them) import the same definitions, so they can't drift apart.
+- **The worker checks every job's data with Zod** before running it, as the API checks request bodies. Job data is written by another program, possibly an older version of it.
+- **Retrying only helps with temporary problems.**
+  - A failing job is tried up to 3 times in total, 5 seconds and then 10 seconds apart (`DEFAULT_JOB_OPTIONS`).
+  - Data in the wrong shape, or a job name the worker doesn't know, fails at once. A retry would fail the same way.
+  - Failed jobs are kept for 7 days so their errors can be read. Completed jobs are deleted after a day.
+- **Jobs can run more than once.** If a worker is forced to stop, or crashes, in the middle of a job, BullMQ gives the job to a worker again later. Every job must therefore be safe to repeat (idempotent), just like sync uploads. Phase 3b and 3c jobs will be written that way.
+- **Graceful shutdown:**
+  - On Ctrl+C or `SIGTERM`, the worker stops taking jobs and lets running ones finish, for up to 30 seconds.
+  - A second Ctrl+C, or the end of the 30 seconds, cancels them. A cancelled job goes back to the queue.
+- **`WORKER_CONCURRENCY`** (default 2) is how many jobs of each queue one worker runs at once. It's low on purpose: exports and AI calls are heavy, and you can start more workers instead.
+- **BullMQ 6.7.2 and ioredis 6.0.0, pinned exactly.** At the time, the newest BullMQ release was two days old. New releases get a couple of weeks before we adopt them, which guards against broken or hijacked versions.
