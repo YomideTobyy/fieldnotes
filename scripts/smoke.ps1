@@ -210,7 +210,7 @@ try {
   }
   $submissionId = [guid]::NewGuid().ToString()
   $collectedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
-  $goodSubmission = @{ id = $submissionId; formVersionId = $null; answers = @{ household_size = 4; water_source = 'well'; notes = 'Smoke test' }; collectedAt = $collectedAt }
+  $goodSubmission = @{ id = $submissionId; formVersionId = $null; answers = @{ household_size = 4; water_source = 'well'; notes = 'The tap is far, call 082 123 4567' }; collectedAt = $collectedAt }
 
   $admin = $null; $formId = $null; $versionId = $null; $enumId = $null; $enum = $null
 
@@ -308,6 +308,17 @@ try {
     $items = @($r.Json.items)
     if ($items.Count -ne 1) { return "expected exactly 1 stored submission, found $($items.Count)" }
     if ($items[0].id -ne $submissionId -or $items[0].enumeratorName -ne 'Smoke Enumerator') { return 'wrong submission returned' }
+    $true
+  }
+
+  # No AI request is made here (it would need an API key and cost money); this
+  # checks what an analysis WOULD send, with personal details removed.
+  Step 'Preview what an AI analysis would send (personal details removed)' {
+    $r = Invoke-Api GET "/forms/$formId/questions/notes/redaction-preview" $null $admin.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    $sample = @($r.Json.samples)[0].redacted
+    if ($sample -ne 'The tap is far, call [PHONE]') { return "unexpected redacted text: '$sample'" }
+    $script:stepNote = "would send: $sample"
     $true
   }
 

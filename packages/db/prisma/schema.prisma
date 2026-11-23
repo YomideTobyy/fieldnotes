@@ -34,10 +34,11 @@ model User {
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now()) @db.Timestamptz(3)
 
-  formsCreated     Form[]
-  submissions      Submission[]
-  sessions         Session[]
-  exportsRequested Export[]
+  formsCreated      Form[]
+  submissions       Submission[]
+  sessions          Session[]
+  exportsRequested  Export[]
+  analysesRequested Analysis[]
 }
 
 // One login on one device. Revoking it ends every token it issued: logout,
@@ -81,6 +82,7 @@ model Form {
   createdBy User          @relation(fields: [createdById], references: [id], onDelete: Restrict)
   versions  FormVersion[]
   exports   Export[]
+  analyses  Analysis[]
 
   @@index([createdById])
 }
@@ -160,9 +162,55 @@ model Export {
   form        Form @relation(fields: [formId], references: [id], onDelete: Restrict)
   requestedBy User @relation(fields: [requestedById], references: [id], onDelete: Restrict)
 
-  @@index([formId, createdAt])
-  @@index([status, expiresAt])
   // At most one export in progress per form: asking again while one is queued
   // or running returns that one instead of building the same file twice.
-  @@unique([formId], map: "Export_one_in_progress_per_form", where: raw("status IN ('QUEUED', 'RUNNING')"))
+  // (Written the way Postgres stores the condition, so Prisma sees no difference.)
+  @@unique([formId], map: "Export_one_in_progress_per_form", where: raw("(status = ANY (ARRAY['QUEUED'::\"ExportStatus\", 'RUNNING'::\"ExportStatus\"]))"))
+  @@index([formId, createdAt])
+  @@index([status, expiresAt])
+}
+
+enum AnalysisStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+// One AI theme analysis of the answers to one text question. The API creates
+// it (QUEUED) and queues a job; the worker removes personal details, sends the
+// answers to the AI model and stores the themes it found.
+// Database CHECK (analyses migration): a SUCCEEDED analysis has its result.
+model Analysis {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  formId           String         @db.Uuid
+  // A question id of the form (stable across versions).
+  questionId       String
+  // Its label when requested (versions can reword it later).
+  questionLabel    String
+  requestedById    String         @db.Uuid
+  status           AnalysisStatus @default(QUEUED)
+  createdAt        DateTime       @default(now()) @db.Timestamptz(3)
+  startedAt        DateTime?      @db.Timestamptz(3)
+  finishedAt       DateTime?      @db.Timestamptz(3)
+  snapshotAt       DateTime?      @db.Timestamptz(3)
+  attempts         Int            @default(0)
+  answersAvailable Int?
+  answersAnalysed  Int?
+  // Personal details removed before sending: { email, url, phone, idNumber, name }.
+  redactions       Json?
+  // The model that answered (a fallback model can step in).
+  model            String?
+  // { summary, themes: [{ title, description, answerCount, submissionIds, quotes }] }
+  resultJson       Json?
+  inputTokens      Int?
+  outputTokens     Int?
+  error            String?
+
+  form        Form @relation(fields: [formId], references: [id], onDelete: Restrict)
+  requestedBy User @relation(fields: [requestedById], references: [id], onDelete: Restrict)
+
+  // At most one analysis in progress per question.
+  @@unique([formId, questionId], map: "Analysis_one_in_progress_per_question", where: raw("(status = ANY (ARRAY['QUEUED'::\"AnalysisStatus\", 'RUNNING'::\"AnalysisStatus\"]))"))
+  @@index([formId, createdAt])
 }

@@ -21,6 +21,7 @@
     "shared:dev": "pnpm --filter @fieldnotes/shared dev",
     "worker:dev": "pnpm --filter @fieldnotes/shared --filter @fieldnotes/db build && pnpm --filter @fieldnotes/worker dev",
     "worker:ping": "pnpm --filter @fieldnotes/worker ping",
+    "ai:check": "pnpm --filter @fieldnotes/worker ai:check",
     "test": "pnpm --filter @fieldnotes/shared --filter @fieldnotes/db build && pnpm -r test",
     "test:shared": "pnpm --filter @fieldnotes/shared test",
     "smoke": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1",

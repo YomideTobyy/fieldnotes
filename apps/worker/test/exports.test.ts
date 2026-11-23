@@ -7,6 +7,7 @@ import { CSV_EXPORT_JOB, QUEUES, type FormDefinition } from '@fieldnotes/shared'
 import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ThemeModel } from '../src/ai/theme-model.js';
 import type { JobContext } from '../src/job-handler.js';
 import { csvExportJob } from '../src/jobs/csv-export.js';
 import { expireExportsJob } from '../src/jobs/expire-exports.js';
@@ -34,6 +35,9 @@ const definition: FormDefinition = {
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const unusedThemeModel: ThemeModel = {
+  analyse: () => Promise.reject(new Error('not used in export tests')),
+};
 const prefix = testPrefix();
 const connection = { url: redisUrl() };
 
@@ -115,7 +119,7 @@ describe('export jobs (real Postgres test database + Redis)', () => {
           connection,
           prefix,
           concurrency: 2,
-          handlers: buildHandlers({ db, exportsDir, retentionDays: 7 }),
+          handlers: buildHandlers({ db, exportsDir, retentionDays: 7, themeModel: unusedThemeModel }),
           log: silentLogger,
         }),
       );

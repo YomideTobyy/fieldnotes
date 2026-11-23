@@ -10,9 +10,11 @@
     "ping": "tsx src/cli/ping.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "ai:check": "tsx src/cli/ai-check.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.6.0",
     "@fieldnotes/db": "workspace:*",
     "@fieldnotes/shared": "workspace:*",
     "bullmq": "6.7.2",

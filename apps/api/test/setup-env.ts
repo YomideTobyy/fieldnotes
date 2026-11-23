@@ -39,7 +39,7 @@ process.env.CORS_ORIGINS = 'http://localhost:5173';
 // The job queue: the dev Redis (or CI's), but under a key prefix of this
 // file's own, so no real job is ever seen or touched; deleted at the end.
 process.env.REDIS_URL ??= 'redis://127.0.0.1:6379';
-// Kept now: a test file may point REDIS_URL elsewhere (see exports-queue-down).
+// Kept now: a test file may point REDIS_URL elsewhere (see queue-down.e2e.test.ts).
 const redisUrl = process.env.REDIS_URL;
 const queuePrefix = `fieldnotes-test-${copyName.slice(-8)}`;
 process.env.QUEUE_PREFIX = queuePrefix;

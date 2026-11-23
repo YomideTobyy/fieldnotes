@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER } from '@nestjs/core';
 import { AdminModule } from './admin/admin.module.js';
+import { AnalysesModule } from './analyses/analyses.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ExportsModule } from './exports/exports.module.js';
 import { MalformedJsonFilter } from './common/malformed-json.filter.js';
@@ -12,6 +13,7 @@ import { FormsModule } from './forms/forms.module.js';
 import { HealthModule } from './health/health.module.js';
 import { MeModule } from './me/me.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { QueuesModule } from './queues/queues.module.js';
 import { SubmissionsModule } from './submissions/submissions.module.js';
 import { SyncModule } from './sync/sync.module.js';
 import { UsersModule } from './users/users.module.js';
@@ -28,6 +30,7 @@ import { UsersModule } from './users/users.module.js';
       validate: validateEnv,
     }),
     PrismaModule,
+    QueuesModule,
     HealthModule,
     AuthModule,
     UsersModule,
@@ -37,6 +40,7 @@ import { UsersModule } from './users/users.module.js';
     SyncModule,
     SubmissionsModule,
     ExportsModule,
+    AnalysesModule,
   ],
   // Registered here (not in main.ts) so Nest can inject their dependencies.
   providers: [

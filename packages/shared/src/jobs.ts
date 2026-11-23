@@ -10,6 +10,8 @@ export const QUEUES = {
   system: 'system',
   /** Building export files. */
   exports: 'exports',
+  /** AI theme analysis. */
+  analysis: 'analysis',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -62,3 +64,12 @@ export const csvExportJobSchema = z.strictObject({
   exportId: z.uuid(),
 });
 export type CsvExportJob = z.infer<typeof csvExportJobSchema>;
+
+// --- analysis/theme-analysis -------------------------------------------------
+
+/** Runs one AI theme analysis. The job id is the analysis id (queued once). */
+export const THEME_ANALYSIS_JOB = 'theme-analysis';
+export const themeAnalysisJobSchema = z.strictObject({
+  analysisId: z.uuid(),
+});
+export type ThemeAnalysisJob = z.infer<typeof themeAnalysisJobSchema>;

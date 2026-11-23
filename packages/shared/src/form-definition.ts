@@ -64,6 +64,12 @@ const questionBase = {
   id: stableIdSchema,
   label: labelSchema,
   required: z.boolean(),
+  /**
+   * The answer identifies a person (a name, phone number, ID number,
+   * address...). Such answers are never sent to the AI analysis, and their
+   * values are removed from the answers that are (see redaction.ts).
+   */
+  personal: z.boolean().optional(),
 };
 
 // ---------------------------------------------------------------------------

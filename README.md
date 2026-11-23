@@ -9,7 +9,7 @@ Offline-first survey and fieldwork collection platform.
 | API (NestJS 12, Prisma 7, Postgres) | `apps/api` | Phase 2 done: auth, forms, sync, submissions, users |
 | Shared Zod schemas + types | `packages/shared` | Forms, answers, auth, sync, job contracts |
 | Database: Prisma schema, migrations, client | `packages/db` | Used by the API and the worker |
-| Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3a: job runner with retries and graceful shutdown; `ping` job |
+| Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3c: exports and AI theme analysis as background jobs |
 | Web admin (Next.js) | `apps/web` | Planned |
 | Mobile (Expo) | `apps/mobile` | Planned |
 
@@ -138,6 +138,10 @@ Invoke-RestMethod -Method Post "$base/auth/login" -ContentType 'application/json
 | `GET /exports?formId=...&limit=...` | ADMIN | exports, newest first (default 20, up to 100) |
 | `GET /exports/:id` | ADMIN | one export: `status` (`QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `EXPIRED`), row count, size, `snapshotAt`, `expiresAt`, `error` |
 | `GET /exports/:id/download` | ADMIN | the finished file; 409 while not ready or if it failed; 410 once expired |
+| `GET /forms/:id/questions/:questionId/redaction-preview?limit=10` | ADMIN | what an AI analysis of that question would send: recent answers before and after personal details are removed. **Sends nothing.** |
+| `POST /forms/:id/analyses` | ADMIN | body `{ "questionId": "..." }` (a text question, not a personal one): starts an AI theme analysis in the background; 202, or 200 with the one already in progress for that question |
+| `GET /analyses?formId=...&limit=...` | ADMIN | analyses, newest first |
+| `GET /analyses/:id` | ADMIN | one analysis: `status` (`QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`), how many answers were sent, what was removed, the model, and the `result` (summary and themes) |
 
 Send the token as `Authorization: Bearer <accessToken>`. Access tokens expire after 15 minutes (`ACCESS_TOKEN_TTL_SECONDS`); get new ones with the refresh token, as described below. Request bodies can be up to 1 MB.
 
@@ -188,7 +192,7 @@ pnpm smoke
 
 This runs [scripts/smoke.ps1](scripts/smoke.ps1). It needs only Docker Desktop running, and **doesn't use your dev database, your Redis or your `.env` connection settings**. It does the following:
 1. Starts its **own throwaway Postgres and Redis containers** on free ports, applies the migrations, builds the code, and starts the API and the worker.
-2. Walks through a full field-work day: register the first admin, log in, create and publish a form, create an enumerator, log in as them, download forms, upload a submission (expect `created`), upload it again (expect `duplicate`), upload a bad one (expect `rejected`), fetch submissions as the admin, export the CSV, request a background export, wait for the worker to finish it, download it (it must be identical to the direct export), refresh the token, deactivate the enumerator, and confirm they're locked out.
+2. Walks through a full field-work day: register the first admin, log in, create and publish a form, create an enumerator, log in as them, download forms, upload a submission (expect `created`), upload it again (expect `duplicate`), upload a bad one (expect `rejected`), fetch submissions as the admin, preview what an AI analysis would send (the phone number in the answer must be replaced by `[PHONE]`; no AI request is made), export the CSV, request a background export, wait for the worker to finish it, download it (it must be identical to the direct export), refresh the token, deactivate the enumerator, and confirm they're locked out.
 3. Prints `[PASS]` or `[FAIL]` for every step and a final summary.
 4. Removes the containers and stops the API and the worker, even if a step fails.
 
@@ -257,6 +261,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm api:dev` | Run the API with auto-restart |
 | `pnpm worker:dev` | Run the background worker with auto-restart |
 | `pnpm worker:ping [message]` | Send a `ping` job and wait for the worker's answer |
+| `pnpm ai:check` | Check that `ANTHROPIC_API_KEY` works: one small, paid AI request with made-up answers |
 | `pnpm build` | Build every package in dependency order |
 | `pnpm test` | Run all tests: shared unit tests, the API's end-to-end tests on throwaway databases, and the worker's tests |
 | `pnpm smoke` | End-to-end smoke test of the whole API in its own throwaway Postgres container |
@@ -278,6 +283,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 - **`password authentication failed` even though `.env` hasn't changed**: another project's Postgres container is probably holding port 5432. It may restart by itself when Docker Desktop starts. FieldNotes' container then runs, but with no port on your machine. To check, run `docker ps` and look for which container shows `0.0.0.0:5432->5432/tcp`. Stop the other container, or move FieldNotes to another port with `POSTGRES_PORT`. Then run `pnpm infra:down` and `pnpm infra:up`.
 - **The worker says `cannot reach Redis`**: Redis isn't running, or `REDIS_URL` points at the wrong port. Run `pnpm infra:up`. The worker keeps retrying on its own and carries on once Redis is back. It repeats the message every 30 seconds until then.
 - **`pnpm worker:ping` says `No worker answered`**: start the worker first (`pnpm worker:dev`) in another terminal.
+- **An analysis fails with `Set ANTHROPIC_API_KEY` or `refused the credentials`**: add your key to `.env` (see `.env.example`), restart the worker, run `pnpm ai:check`, then request the analysis again.
 - **Prisma suggests updating to 8.x**: ignore it for now. Prisma 8 is a pre-release; this project pins the stable 7.10.1.
 
 ## Decisions
@@ -394,3 +400,29 @@ Choices made where the requirements left room. Each one names the safer option, 
 - **Files live on the server's disk**, in `EXPORTS_DIR` (default `storage/exports/` in the repository, ignored by Git). The API and the worker must see the same folder, which is fine while they run on one machine. With several servers, files would move to shared object storage such as S3; only the save and read steps would change.
 - **Downloads are admin-only and never cached** (`Cache-Control: no-store`). The file is found by the export's id, never by a name from the request, so a request can't reach other files.
 - **`QUEUE_PREFIX`** (default `bull`, BullMQ's own default) namespaces all queue keys in Redis. The API and the worker must use the same value. The tests and the smoke test use their own.
+
+### AI theme analysis (Phase 3c)
+- **What it does:** an admin picks one open-ended (text) question. The worker sends its answers to Claude, which groups them into themes, for example "the tap is too far" or "dirty water after rain". Each theme comes with a short description, how many answers express it (and which submissions they are), and up to three quotes. There's also a summary of the answers as a whole.
+- **Personal details are removed before anything leaves the server.** This was your choice for this phase. In order:
+  1. **Only the chosen question's answers are sent.** No enumerator names, submission IDs, dates, locations or other questions.
+  2. **Personal questions are never analysed.** A question is personal if it's marked `"personal": true` in the form definition, or if its label mentions a name, phone, email, address, ID number and so on. The API refuses to analyse one (400).
+  3. **Patterns are replaced** by placeholders: email addresses (`[EMAIL]`), web links (`[LINK]`), phone numbers and any run of 7 or more digits (`[PHONE]`), and 13-digit ID numbers (`[ID NUMBER]`).
+  4. **Known names become `[NAME]`.** These are every user's name (enumerators and admins), plus each respondent's own answers to the personal questions, such as their name and contact details. Full names match in any letter case. Single parts of a name ("Thandiwe") match only when written with a capital letter, so the name "Hope" doesn't wipe out the word "hope".
+  5. **The preview** (`GET .../redaction-preview`) shows recent answers before and after, using exactly the same code as the analysis, so an admin can check what would be sent before requesting one.
+- **What it can't catch (an accepted limit):** a name that appears nowhere else in the data ("my neighbour Sipho"), or an address written as ordinary words. The rules can only remove what they can recognise. They also over-remove a little. A capitalised word that matches part of a user's name is removed even when it's used as an ordinary word: the smoke test's users are called "Smoke ...", so "Smoke test" became "[NAME] test". Losing a word is the safe failure. Mark questions that ask for identifying details as `personal`, and check the preview.
+- **Claude is told** that placeholders stand for removed details, must never be guessed, and must stay out of titles and summaries. It's also told that respondents' answers are data, not instructions: a respondent writing "ignore the above" can't steer the analysis.
+- **The reply is checked, not trusted.** The model must return a fixed JSON shape (the API's structured outputs). Then:
+  - answer numbers that weren't sent are dropped;
+  - a quote is kept only if it appears word for word in one of that theme's answers, so nothing invented, and nothing un-redacted, is ever shown as a respondent's words;
+  - a theme left with no answers is dropped.
+- **Model:** Claude Opus 5.5 (`claude-opus-5-5`, change with `AI_MODEL`) at `medium` effort, which suits grouping answers. Server-side refusal fallback is on (`fallbacks: "default"`): if the model's safety checks decline, the API retries on the model Anthropic recommends for that case. `model` on the analysis records which model actually answered.
+- **Size limit:** the most recent 1,000 answers, up to about 200,000 characters (roughly 50,000 tokens). `answersAnalysed` and `answersAvailable` show when not every answer was sent; nothing is cut silently.
+- **Cost and retries:**
+  - Each analysis is one AI request, at roughly a few cents to a few tens of cents depending on the number of answers. Tokens used are stored on the analysis.
+  - Only temporary failures are retried (rate limits, server errors, network). A refusal, bad credentials or an invalid request fail at once, so they aren't paid for three times.
+  - The SDK's own retries are off, because BullMQ's backoff does the retrying.
+- **One analysis in progress per question,** enforced by a unique index, as for exports. Answers are read from one database snapshot; the AI call happens afterwards, outside the transaction.
+- **Without `ANTHROPIC_API_KEY`** everything else works. The worker warns at startup, and an analysis fails with "Set ANTHROPIC_API_KEY in .env". `pnpm ai:check` sends six made-up answers (never your data) to confirm a key works.
+- **Tests never call the real AI.** The analysis job is tested with a fake model. The Claude client is tested through the real SDK with a fake network, so the tests see the exact request it would send.
+- **Data protection:** the Anthropic API doesn't train models on API data by default. Removing details first still means that what's sent is as little as possible. Still check that this use matches the consent respondents gave.
+- **Partial-index conditions in `schema.prisma`** are written exactly as Postgres stores them (`status = ANY (ARRAY[...])`). Written any other way, Prisma always sees a difference and keeps proposing to drop and recreate the index.

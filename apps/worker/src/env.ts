@@ -39,6 +39,8 @@ export const workerEnvSchema = z.looseObject({
       .max(365, 'Must be at most 365')
       .default(7),
   ),
+  /** The Claude model for theme analysis. (The API key itself is read by the SDK: ANTHROPIC_API_KEY.) */
+  AI_MODEL: z.string().trim().min(1).default('claude-opus-5-5'),
   REDIS_URL: z
     .string({ error: 'Required (see .env.example)' })
     .refine((value) => {

@@ -14,7 +14,7 @@ import { csvFilename, type ExportView, type ListExportsQuery } from '@fieldnotes
 import { isUniqueViolation } from '../common/database-errors.js';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { ExportsQueue } from './exports-queue.js';
+import { JobQueues } from '../queues/job-queues.js';
 
 const logger = new Logger('ExportsService');
 
@@ -44,7 +44,7 @@ export class ExportsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly queue: ExportsQueue,
+    private readonly queue: JobQueues,
     config: ConfigService<Env, true>,
   ) {
     this.exportsDir = config.get('EXPORTS_DIR', { infer: true });

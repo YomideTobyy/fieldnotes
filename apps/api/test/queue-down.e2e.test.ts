@@ -53,3 +53,31 @@ it('answers 503 at once when the job queue is down, and does not leave the form 
   });
   await api().post(`/forms/${form.body.id}/exports`).set(auth).expect(503);
 });
+
+it('an AI analysis also answers 503 at once and is recorded as FAILED', async () => {
+  const auth = { Authorization: `Bearer ${admin.token}` };
+  const withText: FormDefinition = {
+    questions: [{ id: 'problems', type: 'long_text', label: 'Problems', required: false }],
+  };
+  const form = await api().post('/forms').set(auth).send({ title: 'G' }).expect(201);
+  await api().put(`/forms/${form.body.id}/versions/1`).set(auth).send({ schemaJson: withText }).expect(200);
+  const version = await api().post(`/forms/${form.body.id}/versions/1/publish`).set(auth).expect(200);
+  const prisma = app.get(PrismaService);
+  const enumerator = await prisma.user.findFirstOrThrow();
+  await prisma.submission.create({
+    data: {
+      id: crypto.randomUUID(),
+      formVersionId: version.body.id,
+      enumeratorId: enumerator.id,
+      answersJson: { problems: 'Too far' },
+      collectedAt: new Date(),
+    },
+  });
+
+  const started = Date.now();
+  const res = await api().post(`/forms/${form.body.id}/analyses`).set(auth).send({ questionId: 'problems' }).expect(503);
+  expect(Date.now() - started).toBeLessThan(5_000);
+  expect(res.body.message).toMatch(/job queue is unavailable/);
+  const rows = await prisma.analysis.findMany({ where: { formId: form.body.id } });
+  expect(rows.map((r) => r.status)).toEqual(['FAILED']);
+});
