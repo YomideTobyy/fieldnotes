@@ -76,8 +76,12 @@ export async function adminQuery<Row extends object = object>(
   try {
     await client.connect();
   } catch (error) {
+    const code = (error as { code?: string }).code;
     throw new Error(
-      `Cannot reach Postgres at ${url.host}. Is it running? Try: pnpm infra:up`,
+      code === '28P01'
+        ? `Postgres at ${url.host} refused the user name or password in DATABASE_URL. ` +
+            'If another project\'s database is using that port, stop it or change POSTGRES_PORT.'
+        : `Cannot reach Postgres at ${url.host}. Is it running? Try: pnpm infra:up`,
       { cause: error },
     );
   }

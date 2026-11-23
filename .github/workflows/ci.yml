@@ -1,0 +1,74 @@
+# Build and test everything on every push and pull request.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# The workflow only reads the repository.
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the run still going for the older one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # Throwaway Postgres and Redis for this run, like docker-compose.yml locally.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fieldnotes
+          POSTGRES_PASSWORD: fieldnotes-ci
+          POSTGRES_DB: fieldnotes
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fieldnotes -d fieldnotes"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    # What .env provides locally. These are CI-only values, not secrets.
+    # The tests create their own databases (fieldnotes_test, ...) on this server.
+    env:
+      DATABASE_URL: postgresql://fieldnotes:fieldnotes-ci@127.0.0.1:5432/fieldnotes
+      REDIS_URL: redis://127.0.0.1:6379
+      JWT_SECRET: ci-only-jwt-secret-that-is-at-least-32-characters
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # Corepack installs the exact pnpm version pinned in package.json.
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Test
+        run: pnpm test

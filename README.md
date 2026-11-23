@@ -1,5 +1,7 @@
 # FieldNotes
 
+[![CI](https://github.com/YomideTobyy/fieldnotes/actions/workflows/ci.yml/badge.svg)](https://github.com/YomideTobyy/fieldnotes/actions/workflows/ci.yml)
+
 Offline-first survey and fieldwork collection platform.
 
 | Part | Path | Status |
@@ -195,6 +197,14 @@ To use a different server or name, set `TEST_DATABASE_URL` to a database ending 
 
 `pnpm --filter @fieldnotes/api test:watch` re-runs the tests as you edit. Each re-run starts from a fresh template.
 
+**Continuous integration:** on every push and pull request, GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) does the same in a clean environment:
+1. starts its own throwaway Postgres and Redis containers;
+2. installs with the exact pnpm version and lockfile;
+3. builds everything;
+4. runs `pnpm test`.
+
+The badge at the top of this README shows the latest result.
+
 ### Changing the database schema
 
 1. Edit `apps/api/prisma/schema.prisma`.
@@ -237,6 +247,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 - **The API connects to the wrong database**: a `DATABASE_URL` set in your shell or Windows environment overrides `.env`. The API logs the database it connected to at startup.
 - **`Registration is closed`**: a user already exists. Log in as an admin and use `POST /users` instead.
 - **Port 3000 or 5432 already in use**: change `API_PORT` / `POSTGRES_PORT` in `.env`. If you change `POSTGRES_PORT`, update `DATABASE_URL` to match.
+- **`password authentication failed` even though `.env` hasn't changed**: another project's Postgres container is probably holding port 5432. It may restart by itself when Docker Desktop starts. FieldNotes' container then runs, but with no port on your machine. To check, run `docker ps` and look for which container shows `0.0.0.0:5432->5432/tcp`. Stop the other container, or move FieldNotes to another port with `POSTGRES_PORT`. Then run `pnpm infra:down` and `pnpm infra:up`.
 - **Prisma suggests updating to 8.x**: ignore it for now. Prisma 8 is a pre-release; this project pins the stable 7.10.1.
 
 ## Decisions
