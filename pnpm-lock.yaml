@@ -38,6 +38,12 @@ importers:
       argon2:
         specifier: ^0.45.2
         version: 0.45.2
+      bullmq:
+        specifier: 6.7.2
+        version: 6.7.2(ioredis@6.0.0)(pg@8.23.1)
+      ioredis:
+        specifier: 6.0.0
+        version: 6.0.0
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
@@ -81,6 +87,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@fieldnotes/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@fieldnotes/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -112,6 +121,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@fieldnotes/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@prisma/adapter-pg':
         specifier: 7.10.1
         version: 7.10.1

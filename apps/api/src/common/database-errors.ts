@@ -43,6 +43,16 @@ export function databaseRuleMessage(error: unknown): string | null {
   return null;
 }
 
+/** True if `error` is a unique-index violation of the index named `index`. */
+export function isUniqueViolation(error: unknown, index: string): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
+    return false;
+  }
+  const cause = (error.meta as { driverAdapterError?: { cause?: DriverErrorCause } } | undefined)
+    ?.driverAdapterError?.cause;
+  return (cause?.originalCode ?? cause?.code) === '23505' && cause?.constraint?.index === index;
+}
+
 /**
  * Turns database errors the client should understand into clear HTTP errors,
  * and rethrows everything else unchanged:

@@ -185,6 +185,7 @@ describe('hardening (e2e)', () => {
     const valid = {
       DATABASE_URL: 'postgresql://fieldnotes:s3cret-pass@127.0.0.1:5432/fieldnotes',
       JWT_SECRET: 'x'.repeat(40),
+      REDIS_URL: 'redis://127.0.0.1:6379',
     };
 
     it('fills in defaults and parses lists and numbers', () => {
@@ -196,7 +197,10 @@ describe('hardening (e2e)', () => {
         CORS_ORIGINS: ['http://localhost:5173', 'https://admin.example.org'],
         TRUST_PROXY: false,
         LOGIN_LIMIT_PER_IP: 30,
+        QUEUE_PREFIX: 'bull',
       });
+      // A relative EXPORTS_DIR is taken from the repository root.
+      expect(env.EXPORTS_DIR.replaceAll('\\', '/')).toMatch(/\/storage\/exports$/);
       expect(validateEnv({ ...valid, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
       expect(validateEnv({ ...valid, TRUST_PROXY: '10.0.0.0/8' }).TRUST_PROXY).toBe('10.0.0.0/8');
     });

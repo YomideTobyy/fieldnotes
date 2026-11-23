@@ -4,6 +4,7 @@ import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER } from '@nestjs/core';
 import { AdminModule } from './admin/admin.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { ExportsModule } from './exports/exports.module.js';
 import { MalformedJsonFilter } from './common/malformed-json.filter.js';
 import { TooManyRequestsFilter } from './common/too-many-requests.filter.js';
 import { validateEnv } from './config/env.js';
@@ -35,6 +36,7 @@ import { UsersModule } from './users/users.module.js';
     FormsModule,
     SyncModule,
     SubmissionsModule,
+    ExportsModule,
   ],
   // Registered here (not in main.ts) so Nest can inject their dependencies.
   providers: [

@@ -1,6 +1,8 @@
+import { databaseTarget, PrismaClient, prismaClientOptions } from '@fieldnotes/db';
 import { loadDotEnv, validateWorkerEnv } from './env.js';
-import { handlers } from './jobs/index.js';
+import { buildHandlers } from './jobs/index.js';
 import { consoleLogger as log } from './logger.js';
+import { scheduleRecurringJobs } from './schedules.js';
 import { startWorkers } from './worker.js';
 
 /** After the first Ctrl+C, running jobs get this long to finish. */
@@ -10,32 +12,49 @@ async function main() {
   loadDotEnv();
   const env = validateWorkerEnv(process.env);
 
+  const db = new PrismaClient(prismaClientOptions(env.DATABASE_URL));
+  try {
+    // Fail at startup, not in the first job, if the database is unreachable.
+    await db.$queryRaw`SELECT 1`;
+  } catch (error) {
+    throw new Error(
+      `Cannot use Postgres at ${databaseTarget(env.DATABASE_URL)}: ${(error as Error).message}. Is it running? Try: pnpm infra:up`,
+    );
+  }
+  log.info(`connected to Postgres at ${databaseTarget(env.DATABASE_URL)}; exports go to ${env.EXPORTS_DIR}`);
+
+  const connection = { url: env.REDIS_URL };
   const running = await startWorkers({
-    connection: { url: env.REDIS_URL },
+    connection,
+    prefix: env.QUEUE_PREFIX,
     concurrency: env.WORKER_CONCURRENCY,
-    handlers,
+    handlers: buildHandlers({ db, exportsDir: env.EXPORTS_DIR, retentionDays: env.EXPORT_RETENTION_DAYS }),
     log,
   });
+  await scheduleRecurringJobs(connection, env.QUEUE_PREFIX);
 
   // Graceful shutdown. On Ctrl+C (SIGINT) or a server stopping the process
   // (SIGTERM), stop taking new jobs and let the running ones finish. A second
-  // signal, or the grace period running out, cancels them instead: BullMQ
-  // gives a cancelled job back to the queue, so it runs again later.
+  // signal, or the grace period running out, cancels them instead: a
+  // cancelled job counts as a failed try and runs again later.
   let stopping = false;
   const stop = (signal: string) => {
     if (stopping) {
       log.warn(`${signal} again: cancelling running jobs (they will run again later)`);
-      void running.close(true).finally(() => process.exit(1));
+      void running.close(true).finally(() => db.$disconnect()).finally(() => process.exit(1));
       return;
     }
     stopping = true;
     log.info(`${signal}: finishing running jobs, then stopping (press Ctrl+C again to force)`);
     const forceTimer = setTimeout(() => stop('grace period over'), GRACE_PERIOD_MS).unref();
-    void running.close().then(() => {
-      clearTimeout(forceTimer);
-      log.info('stopped');
-      process.exit(0);
-    });
+    void running
+      .close()
+      .then(() => db.$disconnect())
+      .then(() => {
+        clearTimeout(forceTimer);
+        log.info('stopped');
+        process.exit(0);
+      });
   };
   process.on('SIGINT', () => stop('SIGINT'));
   process.on('SIGTERM', () => stop('SIGTERM'));

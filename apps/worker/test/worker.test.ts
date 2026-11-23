@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { validateWorkerEnv } from '../src/env.js';
 import { defineJob, type QueueHandlers } from '../src/job-handler.js';
-import { handlers } from '../src/jobs/index.js';
+import { pingJob } from '../src/jobs/ping.js';
 import { silentLogger } from '../src/logger.js';
 import { startWorkers, type RunningWorkers } from '../src/worker.js';
 import { connectRedis, deleteKeys, redisUrl, settled, testPrefix } from './redis.js';
@@ -48,9 +48,9 @@ describe('worker (against a real Redis, under a test-only key prefix)', () => {
   });
 
   // -------------------------------------------------------------------------
-  describe('the real job handlers', () => {
+  describe('the real ping job, and jobs the worker cannot run', () => {
     it('runs a ping job and returns its answer', async () => {
-      await start(handlers);
+      await start({ [QUEUES.system]: { [PING_JOB]: pingJob } });
       const system = queue(QUEUES.system);
       const job = await system.add(PING_JOB, { message: '  hello worker ' });
 
@@ -199,24 +199,40 @@ describe('worker (against a real Redis, under a test-only key prefix)', () => {
 // ---------------------------------------------------------------------------
 describe('worker settings', () => {
   it('uses defaults and accepts redis:// and rediss:// URLs', () => {
-    expect(validateWorkerEnv({ REDIS_URL: 'redis://127.0.0.1:6379' })).toMatchObject({
+    const db = 'postgresql://u:p@127.0.0.1:5432/fieldnotes';
+    const env = validateWorkerEnv({ DATABASE_URL: db, REDIS_URL: 'redis://127.0.0.1:6379' });
+    expect(env).toMatchObject({
       REDIS_URL: 'redis://127.0.0.1:6379',
       WORKER_CONCURRENCY: 2,
+      QUEUE_PREFIX: 'bull',
+      EXPORT_RETENTION_DAYS: 7,
     });
-    expect(validateWorkerEnv({ REDIS_URL: 'rediss://cache.example.org:6380', WORKER_CONCURRENCY: '8' }).WORKER_CONCURRENCY).toBe(8);
+    // A relative EXPORTS_DIR is taken from the repository root.
+    expect(env.EXPORTS_DIR.replaceAll('\\', '/')).toMatch(/\/storage\/exports$/);
+    expect(validateWorkerEnv({ DATABASE_URL: db, REDIS_URL: 'rediss://cache.example.org:6380', WORKER_CONCURRENCY: '8' }).WORKER_CONCURRENCY).toBe(8);
   });
 
   it('explains every problem without printing the values', () => {
     let message = '';
     try {
-      validateWorkerEnv({ REDIS_URL: 'http://user:hunter2@cache', WORKER_CONCURRENCY: '0' });
+      validateWorkerEnv({
+        DATABASE_URL: 'mysql://user:s3cret-db@db/x',
+        REDIS_URL: 'http://user:hunter2@cache',
+        WORKER_CONCURRENCY: '0',
+        QUEUE_PREFIX: 'bad prefix!',
+        EXPORT_RETENTION_DAYS: '0',
+      });
     } catch (error) {
       message = (error as Error).message;
     }
     expect(message).toContain('Invalid worker configuration');
     expect(message).toContain('REDIS_URL: Must be a redis://');
     expect(message).toContain('WORKER_CONCURRENCY: Must be at least 1');
+    expect(message).toContain('DATABASE_URL: Must be a postgresql:// URL');
+    expect(message).toContain('QUEUE_PREFIX: Letters, digits');
+    expect(message).toContain('EXPORT_RETENTION_DAYS: Must be at least 1');
+    expect(message).not.toContain('s3cret-db');
     expect(message).not.toContain('hunter2');
-    expect(() => validateWorkerEnv({})).toThrow(/REDIS_URL: Required/);
+    expect(() => validateWorkerEnv({})).toThrow(/DATABASE_URL: Required[\s\S]*REDIS_URL: Required/);
   });
 });

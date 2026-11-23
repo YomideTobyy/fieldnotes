@@ -7,7 +7,9 @@ export interface JobContext {
   jobId: string;
   /** 1 on the first try, 2 on the first retry, and so on. */
   attempt: number;
-  /** Fires when the worker is shutting down; long jobs should stop early. */
+  /** How many tries the job gets in total (the last one is `attempt === maxAttempts`). */
+  maxAttempts: number;
+  /** Fires if the job is cancelled (e.g. a forced shutdown); long jobs should stop early. */
   signal: AbortSignal;
   log: Logger;
 }
@@ -22,6 +24,13 @@ export interface JobContext {
 export interface JobHandler<Schema extends z.ZodType = z.ZodType, Result = unknown> {
   schema: Schema;
   run(data: z.output<Schema>, context: JobContext): Promise<Result>;
+  /**
+   * Called once the job has failed for good: no tries left, an error that
+   * retrying cannot fix, or a worker that kept dying while running it (which
+   * BullMQ detects without `run` ever seeing an error). Use it to record the
+   * failure, e.g. so the export doesn't stay "running" forever.
+   */
+  onFailed?(data: z.output<Schema>, error: Error, log: Logger): Promise<void>;
 }
 
 /** Handlers for one queue, by job name. */

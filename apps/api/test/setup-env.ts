@@ -1,3 +1,8 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { QUEUES } from '@fieldnotes/shared';
+import { Queue } from 'bullmq';
 import { afterAll, inject } from 'vitest';
 import {
   adminQuery,
@@ -31,7 +36,31 @@ process.env.JWT_SECRET ??= 'test-only-secret-that-is-at-least-32-characters-long
 // One browser origin allowed, so the CORS tests have something to check.
 process.env.CORS_ORIGINS = 'http://localhost:5173';
 
+// The job queue: the dev Redis (or CI's), but under a key prefix of this
+// file's own, so no real job is ever seen or touched; deleted at the end.
+process.env.REDIS_URL ??= 'redis://127.0.0.1:6379';
+// Kept now: a test file may point REDIS_URL elsewhere (see exports-queue-down).
+const redisUrl = process.env.REDIS_URL;
+const queuePrefix = `fieldnotes-test-${copyName.slice(-8)}`;
+process.env.QUEUE_PREFIX = queuePrefix;
+
+// Export files go to a throwaway folder.
+const exportsDir = await mkdtemp(join(tmpdir(), 'fieldnotes-api-exports-'));
+process.env.EXPORTS_DIR = exportsDir;
+
 // Registered first, so it runs after the test file's own afterAll (which closes the app).
 afterAll(async () => {
   await dropDatabase(template, copyName);
+  await rm(exportsDir, { recursive: true, force: true });
+  const queue = new Queue(QUEUES.exports, {
+    connection: { url: redisUrl, enableOfflineQueue: false },
+    prefix: queuePrefix,
+  });
+  queue.on('error', () => undefined); // reported by the tests themselves, if at all
+  try {
+    await queue.waitUntilReady();
+    await queue.obliterate({ force: true });
+  } finally {
+    await queue.close();
+  }
 });

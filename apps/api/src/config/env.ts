@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { z } from 'zod';
 
 // Every environment variable the API reads, checked once at startup.
@@ -24,6 +25,29 @@ const origin = z.string().refine((value) => {
     return false;
   }
 }, 'Each origin must look like https://example.org or http://localhost:5173 (no path, no trailing slash)');
+
+/** The repository root: this file is in apps/api/src/config (or apps/api/dist/config). */
+const repoRoot = resolve(import.meta.dirname, '../../../..');
+
+const redisUrl = z
+  .string({ error: 'Required (see .env.example)' })
+  .refine((value) => {
+    try {
+      return ['redis:', 'rediss:'].includes(new URL(value).protocol);
+    } catch {
+      return false;
+    }
+  }, 'Must be a redis:// (or rediss:// for TLS) URL');
+
+const queuePrefix = z
+  .string()
+  .default('bull')
+  .refine((value) => /^[A-Za-z0-9_-]{1,64}$/.test(value), 'Letters, digits, "-" and "_" only');
+
+const exportsDir = z
+  .string()
+  .default('storage/exports')
+  .transform((value) => resolve(repoRoot, value));
 
 export const envSchema = z.looseObject({
   DATABASE_URL: z
@@ -66,6 +90,16 @@ export const envSchema = z.looseObject({
     .transform((value): false | number | string =>
       value === '' || value === 'false' ? false : /^\d+$/.test(value) ? Number(value) : value,
     ),
+
+  /** The job queue (Redis), where the API adds jobs for the worker. */
+  REDIS_URL: redisUrl,
+  /** Namespace for the queues' Redis keys. Must match the worker's. Tests use their own. */
+  QUEUE_PREFIX: queuePrefix,
+  /**
+   * Folder for finished export files, shared with the worker (both must point
+   * at the same place). A relative path is taken from the repository root.
+   */
+  EXPORTS_DIR: exportsDir,
 
   // Rate limits (per window).
   RATE_LIMIT_WINDOW_MINUTES: whole(15),

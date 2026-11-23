@@ -1,12 +1,44 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { z } from 'zod';
 
 // The worker's settings, checked once at startup (like the API's env.ts).
 // A missing or malformed value stops the worker with a clear message, and the
-// message never prints the value (REDIS_URL can contain a password).
+// message never prints the value (the URLs can contain passwords).
+
+/** The repository root: this file is in apps/worker/src (or apps/worker/dist). */
+const repoRoot = resolve(import.meta.dirname, '../../..');
 
 export const workerEnvSchema = z.looseObject({
+  DATABASE_URL: z
+    .string({ error: 'Required (see .env.example)' })
+    .refine((value) => {
+      try {
+        return ['postgres:', 'postgresql:'].includes(new URL(value).protocol);
+      } catch {
+        return false;
+      }
+    }, 'Must be a postgresql:// URL'),
+  /** Namespace for the queues' Redis keys. Must match the API's. Tests use their own. */
+  QUEUE_PREFIX: z
+    .string()
+    .default('bull')
+    .refine((value) => /^[A-Za-z0-9_-]{1,64}$/.test(value), 'Letters, digits, "-" and "_" only'),
+  /** Folder for finished export files, shared with the API. Relative = from the repository root. */
+  EXPORTS_DIR: z
+    .string()
+    .default('storage/exports')
+    .transform((value) => resolve(repoRoot, value)),
+  /** Days an export file is kept before it is deleted (it holds personal data). */
+  EXPORT_RETENTION_DAYS: z.preprocess(
+    (value) => (value === '' || value === undefined ? undefined : value),
+    z.coerce
+      .number({ error: 'Must be a whole number' })
+      .int('Must be a whole number')
+      .min(1, 'Must be at least 1')
+      .max(365, 'Must be at most 365')
+      .default(7),
+  ),
   REDIS_URL: z
     .string({ error: 'Required (see .env.example)' })
     .refine((value) => {

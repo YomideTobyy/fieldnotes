@@ -3,11 +3,11 @@
   End-to-end smoke test of the whole FieldNotes API, from a clean setup.
 
 .DESCRIPTION
-  Starts its OWN throwaway Postgres container on a free port (never your dev
-  database, and independent of your .env), applies the migrations, starts the
-  built API on another free port, then walks through a full field-work day:
-  admin setup, forms, an enumerator syncing, submissions, CSV export, token
-  refresh and deactivation. Prints PASS or FAIL for every step and a summary,
+  Starts its OWN throwaway Postgres and Redis containers on free ports (never
+  your dev database or queue, and independent of your .env), applies the
+  migrations, starts the built API and worker, then walks through a full
+  field-work day: admin setup, forms, an enumerator syncing, submissions, CSV
+  export (direct and as a background job), token refresh and deactivation. Prints PASS or FAIL for every step and a summary,
   then removes everything it started.
 
   Run it with:  pnpm smoke
@@ -29,6 +29,8 @@ $script:results = New-Object System.Collections.Generic.List[object]
 $script:baseUrl = $null
 $container = "fieldnotes-smoke-" + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $apiProcess = $null
+$workerProcess = $null
+$redisContainer = "$container-redis"
 $logDir = Join-Path ([IO.Path]::GetTempPath()) $container
 $savedEnv = @{}
 
@@ -109,7 +111,7 @@ function Expect($response, [int]$status) {
 }
 
 # ---------------------------------------------------------------------------
-# Setup: throwaway Postgres + migrations + API
+# Setup: throwaway Postgres and Redis + migrations + API + worker
 # ---------------------------------------------------------------------------
 
 Write-Host ''
@@ -136,10 +138,24 @@ try {
   }
   if (-not $ready) { throw 'Postgres did not become ready in 60 seconds.' }
 
+  $redisPort = Get-FreePort
+  Write-Host "Setup: starting a throwaway Redis ($redisContainer, port $redisPort)..."
+  docker run -d --rm --name $redisContainer -p "127.0.0.1:${redisPort}:6379" redis:7-alpine | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Could not start the Redis container.' }
+  $ready = $false
+  for ($i = 0; $i -lt 30 -and -not $ready; $i++) {
+    $pong = docker exec $redisContainer redis-cli ping 2>$null
+    if ($pong -eq 'PONG') { $ready = $true } else { Start-Sleep -Seconds 1 }
+  }
+  if (-not $ready) { throw 'Redis did not become ready in 30 seconds.' }
+
   $apiPort = Get-FreePort
   Set-TempEnv 'DATABASE_URL' "postgresql://smoke:$pgPassword@127.0.0.1:$pgPort/fieldnotes_smoke"
   Set-TempEnv 'API_PORT' "$apiPort"
   Set-TempEnv 'JWT_SECRET' ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N'))
+  Set-TempEnv 'REDIS_URL' "redis://127.0.0.1:$redisPort"
+  Set-TempEnv 'QUEUE_PREFIX' 'smoke'
+  Set-TempEnv 'EXPORTS_DIR' (Join-Path $logDir 'exports')
 
   if (-not $SkipBuild) {
     Write-Host 'Setup: building (pnpm build)...'
@@ -164,6 +180,18 @@ try {
     if ($health.Status -eq 200) { $up = $true } else { Start-Sleep -Seconds 1 }
   }
   if (-not $up) { throw 'The API did not answer /health within 60 seconds.' }
+
+  Write-Host 'Setup: starting the worker...'
+  $workerLog = Join-Path $logDir 'worker.log'
+  $workerProcess = Start-Process node -ArgumentList 'apps/worker/dist/main.js' -WorkingDirectory $root -PassThru -NoNewWindow `
+    -RedirectStandardOutput $workerLog -RedirectStandardError (Join-Path $logDir 'worker-errors.log')
+  $listening = $false
+  for ($i = 0; $i -lt 30 -and -not $listening; $i++) {
+    if ($workerProcess.HasExited) { throw "The worker stopped during startup. See $logDir\worker-errors.log" }
+    if ((Test-Path $workerLog) -and (Select-String -Path $workerLog -Pattern 'listening on' -Quiet)) { $listening = $true }
+    else { Start-Sleep -Seconds 1 }
+  }
+  if (-not $listening) { throw 'The worker did not start listening within 30 seconds.' }
   Write-Host ''
 
   # -------------------------------------------------------------------------
@@ -288,6 +316,38 @@ try {
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
     if ($r.Text -notmatch '"Household size"' -or $r.Text -notmatch [regex]::Escape($submissionId)) { return 'the CSV lacks the question column or the submission' }
     if ($r.Text -notmatch '"Well"') { return 'the choice was not exported as its label' }
+    $script:directCsv = $r.Text
+    $true
+  }
+
+  $exportId = $null
+  Step 'Request a background export (expect QUEUED)' {
+    $r = Invoke-Api POST "/forms/$formId/exports" $null $admin.accessToken
+    $ok = Expect $r 202; if ($ok -ne $true) { return $ok }
+    if ($r.Json.status -ne 'QUEUED') { return "status is $($r.Json.status)" }
+    $script:exportId = $r.Json.id
+    $true
+  }
+  $exportId = $script:exportId
+
+  Step 'The worker builds the export (wait for SUCCEEDED)' {
+    $status = ''
+    for ($i = 0; $i -lt 60; $i++) {
+      $r = Invoke-Api GET "/exports/$exportId" $null $admin.accessToken
+      $status = $r.Json.status
+      if ($status -eq 'SUCCEEDED' -or $status -eq 'FAILED') { break }
+      Start-Sleep -Milliseconds 500
+    }
+    if ($status -ne 'SUCCEEDED') { return "status is '$status' after 30 seconds: $($r.Text)" }
+    if ($r.Json.rowCount -ne 1) { return "rowCount is $($r.Json.rowCount), expected 1" }
+    $script:stepNote = "$($r.Json.rowCount) row, $($r.Json.byteSize) bytes, snapshot at $($r.Json.snapshotAt)"
+    $true
+  }
+
+  Step 'Download the export (same file as the direct export)' {
+    $r = Invoke-Api GET "/exports/$exportId/download" $null $admin.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    if ($r.Text -ne $script:directCsv) { return 'the downloaded file differs from the direct export' }
     $true
   }
 
@@ -325,7 +385,9 @@ catch {
 finally {
   # Clean up everything this script started, whatever happened above.
   if ($apiProcess -and -not $apiProcess.HasExited) { Stop-Process -Id $apiProcess.Id -Force -ErrorAction SilentlyContinue }
+  if ($workerProcess -and -not $workerProcess.HasExited) { Stop-Process -Id $workerProcess.Id -Force -ErrorAction SilentlyContinue }
   docker rm -f $container 2>$null | Out-Null
+  docker rm -f $redisContainer 2>$null | Out-Null
   foreach ($name in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process') }
 }
 

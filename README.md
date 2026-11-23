@@ -133,7 +133,11 @@ Invoke-RestMethod -Method Post "$base/auth/login" -ContentType 'application/json
 | `POST /sync/submissions` | ENUMERATOR, ADMIN | 200 + one result per item: `created`, `duplicate` or `rejected` (with errors) |
 | `GET /submissions` | ADMIN | newest first, 50 per page (`limit` up to 200); filters `formId`, `formVersionId`, `enumeratorId`, `collectedFrom`, `collectedTo`; next page with `?cursor=<nextCursor>` |
 | `GET /submissions/:id` | ADMIN | one submission, with enumerator name and form title |
-| `GET /submissions/export.csv?formId=...` | ADMIN | CSV download of every submission of a form |
+| `GET /submissions/export.csv?formId=...` | ADMIN | CSV download of every submission of a form, built while you wait (fine for small forms) |
+| `POST /forms/:id/exports` | ADMIN | starts building the CSV in the background (the worker must be running): 202 + the export (`QUEUED`), or 200 + the one already in progress for that form |
+| `GET /exports?formId=...&limit=...` | ADMIN | exports, newest first (default 20, up to 100) |
+| `GET /exports/:id` | ADMIN | one export: `status` (`QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `EXPIRED`), row count, size, `snapshotAt`, `expiresAt`, `error` |
+| `GET /exports/:id/download` | ADMIN | the finished file; 409 while not ready or if it failed; 410 once expired |
 
 Send the token as `Authorization: Bearer <accessToken>`. Access tokens expire after 15 minutes (`ACCESS_TOKEN_TTL_SECONDS`); get new ones with the refresh token, as described below. Request bodies can be up to 1 MB.
 
@@ -182,11 +186,11 @@ A question id used in a published version must keep its question type in later v
 pnpm smoke
 ```
 
-This runs [scripts/smoke.ps1](scripts/smoke.ps1). It needs only Docker Desktop running, and **doesn't use your dev database or your `.env` database settings**. It does the following:
-1. Starts its **own throwaway Postgres container** on a free port, applies the migrations, builds the code and starts the API on another free port.
-2. Walks through a full field-work day: register the first admin, log in, create and publish a form, create an enumerator, log in as them, download forms, upload a submission (expect `created`), upload it again (expect `duplicate`), upload a bad one (expect `rejected`), fetch submissions as the admin, export the CSV, refresh the token, deactivate the enumerator, and confirm they're locked out.
+This runs [scripts/smoke.ps1](scripts/smoke.ps1). It needs only Docker Desktop running, and **doesn't use your dev database, your Redis or your `.env` connection settings**. It does the following:
+1. Starts its **own throwaway Postgres and Redis containers** on free ports, applies the migrations, builds the code, and starts the API and the worker.
+2. Walks through a full field-work day: register the first admin, log in, create and publish a form, create an enumerator, log in as them, download forms, upload a submission (expect `created`), upload it again (expect `duplicate`), upload a bad one (expect `rejected`), fetch submissions as the admin, export the CSV, request a background export, wait for the worker to finish it, download it (it must be identical to the direct export), refresh the token, deactivate the enumerator, and confirm they're locked out.
 3. Prints `[PASS]` or `[FAIL]` for every step and a final summary.
-4. Removes the container and stops the API, even if a step fails.
+4. Removes the containers and stops the API and the worker, even if a step fails.
 
 The exit code is 0 only if every step passed. Add `-SkipBuild` (`powershell -File scripts/smoke.ps1 -SkipBuild`) to reuse the current build. If something fails, the logs are kept and their folder is printed.
 
@@ -367,3 +371,26 @@ Choices made where the requirements left room. Each one names the safer option, 
   - A second Ctrl+C, or the end of the 30 seconds, cancels them. A cancelled job goes back to the queue.
 - **`WORKER_CONCURRENCY`** (default 2) is how many jobs of each queue one worker runs at once. It's low on purpose: exports and AI calls are heavy, and you can start more workers instead.
 - **BullMQ 6.7.2 and ioredis 6.0.0, pinned exactly.** At the time, the newest BullMQ release was two days old. New releases get a couple of weeks before we adopt them, which guards against broken or hijacked versions.
+
+### Exports as background jobs (Phase 3b)
+- **How it works:**
+  1. An admin asks for an export (`POST /forms/:id/exports`). The API records it as `QUEUED` and adds a job to Redis. It answers straight away with `202 Accepted`.
+  2. The worker builds the file, while the admin's app checks `GET /exports/:id` every few seconds.
+  3. Once the export is `SUCCEEDED`, `GET /exports/:id/download` returns the file.
+
+  The old `GET /submissions/export.csv` still works for small forms. Both use the same code (`packages/shared/src/csv.ts` and `packages/db/src/exports.ts`), so they produce byte-identical files. The smoke test checks this.
+- **The database moved to `packages/db`,** because the worker now reads it too. This includes the schema, the migrations (moved unchanged, so your database didn't notice) and the generated client. The API and the worker each create their own connection to it.
+- **One export in progress per form.** A second request while one is `QUEUED` or `RUNNING` returns that one (200) instead of building the same file twice. A unique index on the database enforces this, so even requests arriving at the same moment create only one export.
+- **Every file is one consistent snapshot.** The worker reads in a single read-only `REPEATABLE READ` transaction, so it sees the database exactly as it was when the export started. A submission arriving in the middle is neither half-included nor able to shift the batches. `snapshotAt` records that moment, so "this file has every submission received before 10:32" is exactly true.
+- **Safe to run twice:**
+  - The job id is the export id, so adding the same job twice queues it once.
+  - A job for an export that's already finished does nothing.
+  - The file is written under a temporary name and renamed when complete. A half-written file can never be downloaded.
+- **Failures are always recorded:**
+  - A failed try puts the export back to `QUEUED`, with the reason in `error`. The last try marks it `FAILED`.
+  - If Redis is down when the export is requested, the API answers 503 within 3 seconds and marks the export `FAILED`, so the form isn't blocked.
+  - The hourly housekeeping job marks any export still in progress after a day as `FAILED`. That covers a job lost some other way.
+- **Files are kept for 7 days** (`EXPORT_RETENTION_DAYS`), then deleted, and the export becomes `EXPIRED`. Exports contain respondents' answers, which shouldn't pile up on a disk. An hourly job does this, along with clearing partial files left by a crash. The worker sets up its own schedule, and starting more workers doesn't create a second schedule.
+- **Files live on the server's disk**, in `EXPORTS_DIR` (default `storage/exports/` in the repository, ignored by Git). The API and the worker must see the same folder, which is fine while they run on one machine. With several servers, files would move to shared object storage such as S3; only the save and read steps would change.
+- **Downloads are admin-only and never cached** (`Cache-Control: no-store`). The file is found by the export's id, never by a name from the request, so a request can't reach other files.
+- **`QUEUE_PREFIX`** (default `bull`, BullMQ's own default) namespaces all queue keys in Redis. The API and the worker must use the same value. The tests and the smoke test use their own.

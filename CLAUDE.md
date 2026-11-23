@@ -30,5 +30,9 @@ submissions) and apps/web (the admin web dashboard).
 - 3a done: worker skeleton (plain TypeScript + BullMQ, job contracts in
   packages/shared/src/jobs.ts, Zod-checked job data, retries, graceful
   shutdown, `ping` job, `pnpm worker:dev` / `pnpm worker:ping`).
-- Next: 3b exports as jobs, 3c AI theme analysis (ask the user first how
-  respondents' answers may be sent to an AI service), 3d-3g web dashboard.
+- 3b done: exports as background jobs. The database (schema, migrations,
+  client) moved to packages/db, shared by api and worker. Export table,
+  POST /forms/:id/exports, GET /exports[/:id[/download]], snapshot reads,
+  hourly expiry job, files in EXPORTS_DIR.
+- Next: 3c AI theme analysis (ask the user first how respondents' answers may
+  be sent to an AI service), then 3d-3g web dashboard.

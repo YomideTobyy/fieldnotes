@@ -34,9 +34,10 @@ model User {
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now()) @db.Timestamptz(3)
 
-  formsCreated Form[]
-  submissions  Submission[]
-  sessions     Session[]
+  formsCreated     Form[]
+  submissions      Submission[]
+  sessions         Session[]
+  exportsRequested Export[]
 }
 
 // One login on one device. Revoking it ends every token it issued: logout,
@@ -79,6 +80,7 @@ model Form {
 
   createdBy User          @relation(fields: [createdById], references: [id], onDelete: Restrict)
   versions  FormVersion[]
+  exports   Export[]
 
   @@index([createdById])
 }
@@ -121,4 +123,46 @@ model Submission {
 
   @@index([formVersionId, collectedAt])
   @@index([enumeratorId, collectedAt])
+}
+
+enum ExportStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  EXPIRED
+}
+
+// One export request. The API creates it (QUEUED) and queues a job; the worker
+// builds the file, stored as "<id>.csv" in EXPORTS_DIR, and records the result.
+// Database CHECK (exports migration): a SUCCEEDED export has all its result
+// fields filled in.
+model Export {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  formId        String       @db.Uuid
+  requestedById String       @db.Uuid
+  status        ExportStatus @default(QUEUED)
+  // The name the download is saved under, e.g. "household-survey-submissions.csv".
+  fileName      String
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
+  startedAt     DateTime?    @db.Timestamptz(3)
+  finishedAt    DateTime?    @db.Timestamptz(3)
+  // The moment of the database snapshot the file was read from.
+  snapshotAt    DateTime?    @db.Timestamptz(3)
+  attempts      Int          @default(0)
+  rowCount      Int?
+  byteSize      Int?
+  // Why the last try failed (kept while retrying, and when it gave up).
+  error         String?
+  // When the file is deleted (set when it is built).
+  expiresAt     DateTime?    @db.Timestamptz(3)
+
+  form        Form @relation(fields: [formId], references: [id], onDelete: Restrict)
+  requestedBy User @relation(fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@index([formId, createdAt])
+  @@index([status, expiresAt])
+  // At most one export in progress per form: asking again while one is queued
+  // or running returns that one instead of building the same file twice.
+  @@unique([formId], map: "Export_one_in_progress_per_form", where: raw("status IN ('QUEUED', 'RUNNING')"))
 }

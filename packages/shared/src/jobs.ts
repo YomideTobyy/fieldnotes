@@ -8,6 +8,8 @@ import { z } from 'zod';
 export const QUEUES = {
   /** Small housekeeping jobs, and `ping` to check the worker is alive. */
   system: 'system',
+  /** Building export files. */
+  exports: 'exports',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -42,3 +44,21 @@ export const pingResultSchema = z.strictObject({
   handledAt: z.iso.datetime(),
 });
 export type PingResult = z.infer<typeof pingResultSchema>;
+
+// --- system/expire-exports ---------------------------------------------------
+
+/** Deletes export files past their expiry. The worker schedules it itself, hourly. */
+export const EXPIRE_EXPORTS_JOB = 'expire-exports';
+export const expireExportsJobSchema = z.strictObject({});
+
+// --- exports/csv-export ------------------------------------------------------
+
+/**
+ * Builds the CSV file for one Export row. The job id is the export id, so
+ * adding the same export twice queues it only once.
+ */
+export const CSV_EXPORT_JOB = 'csv-export';
+export const csvExportJobSchema = z.strictObject({
+  exportId: z.uuid(),
+});
+export type CsvExportJob = z.infer<typeof csvExportJobSchema>;

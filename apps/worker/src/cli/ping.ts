@@ -17,9 +17,9 @@ const env = validateWorkerEnv(process.env);
 const connection = { url: env.REDIS_URL };
 const data = pingJobSchema.parse({ message: process.argv.slice(2).join(' ') || 'hello' });
 
-const queue = new Queue(QUEUES.system, { connection });
+const queue = new Queue(QUEUES.system, { connection, prefix: env.QUEUE_PREFIX });
 // QueueEvents listens for "job finished" announcements from the workers.
-const events = new QueueEvents(QUEUES.system, { connection });
+const events = new QueueEvents(QUEUES.system, { connection, prefix: env.QUEUE_PREFIX });
 
 let job: Job | undefined;
 try {

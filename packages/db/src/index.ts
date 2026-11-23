@@ -4,6 +4,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import type { PrismaClientOptions } from './generated/prisma/internal/prismaNamespace.js';
 
 export * from './generated/prisma/client.js';
+export * from './exports.js';
 
 /**
  * Options for `new PrismaClient(...)`. Prisma 7 talks to Postgres through a

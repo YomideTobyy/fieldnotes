@@ -48,10 +48,7 @@ export async function startWorkers(settings: WorkerSettings): Promise<RunningWor
     });
     worker.on('failed', (job, error) => {
       if (!job) return;
-      const attempts = job.opts.attempts ?? 1;
-      const willRetry = !(error instanceof UnrecoverableError) && job.attemptsMade < attempts;
-      const next = willRetry ? 'will retry' : 'gave up';
-      log.warn(`${describe(queue, job)} failed (try ${job.attemptsMade} of ${attempts}, ${next}): ${error.message}`);
+      void reportFailure(queue, jobs, job, error, log);
     });
     // Connection problems (e.g. Redis restarting). BullMQ keeps reconnecting by
     // itself; without a listener, Node would treat these as crashes.
@@ -94,6 +91,31 @@ export async function startWorkers(settings: WorkerSettings): Promise<RunningWor
   };
 }
 
+/** Logs a failed try; if the job has failed for good, tells its handler. */
+async function reportFailure(queue: string, jobs: QueueHandlers, job: Job, error: Error, log: Logger) {
+  const attempts = job.opts.attempts ?? 1;
+  let state: string;
+  try {
+    // "failed" = given up for good; "delayed"/"waiting" = a retry is coming.
+    state = await job.getState();
+  } catch {
+    state = 'unknown';
+  }
+  const final = state === 'failed';
+  const next = final ? 'gave up' : state === 'unknown' ? 'state unknown' : 'will retry';
+  log.warn(`${describe(queue, job)} failed (try ${job.attemptsMade} of ${attempts}, ${next}): ${error.message}`);
+
+  const handler = Object.hasOwn(jobs, job.name) ? jobs[job.name] : undefined;
+  if (!final || !handler?.onFailed) return;
+  const parsed = handler.schema.safeParse(job.data);
+  if (!parsed.success) return;
+  try {
+    await handler.onFailed(parsed.data, error, log);
+  } catch (hookError) {
+    log.error(`${describe(queue, job)}: recording the failure failed: ${(hookError as Error).message}`);
+  }
+}
+
 /** Finds the handler, checks the data, runs the job. */
 async function runJob(
   queue: string,
@@ -120,6 +142,7 @@ async function runJob(
   return handler.run(parsed.data, {
     jobId: job.id ?? '',
     attempt: job.attemptsMade + 1,
+    maxAttempts: job.opts.attempts ?? 1,
     signal,
     log,
   });
