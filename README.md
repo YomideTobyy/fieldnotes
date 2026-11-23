@@ -10,7 +10,7 @@ Offline-first survey and fieldwork collection platform.
 | Shared Zod schemas + types | `packages/shared` | Forms, answers, auth, sync, job contracts |
 | Database: Prisma schema, migrations, client | `packages/db` | Used by the API and the worker |
 | Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3c: exports and AI theme analysis as background jobs |
-| Web admin (Next.js 16) | `apps/web` | Phase 3d: sign-in, sessions, home page |
+| Web admin (Next.js 16) | `apps/web` | Phase 3e: sign-in, form builder (create, edit drafts, publish) |
 | Mobile (Expo) | `apps/mobile` | Planned |
 
 ## Running locally
@@ -81,7 +81,7 @@ Check it is up: open http://localhost:3000/health; it should show `{"status":"ok
 
 Check the worker: with `pnpm worker:dev` running, run `pnpm worker:ping hello` in another terminal. It adds a `ping` job to Redis and prints the worker's answer (`pong: hello`). Stop the worker with Ctrl+C: it finishes the jobs it's running first. Press Ctrl+C again to stop at once; any cancelled job goes back to the queue and runs again later.
 
-Open the dashboard: with the API (and Redis) running, start `pnpm web:dev` and go to http://localhost:3001. Sign in with an **admin** account; enumerators are turned away, because the dashboard is for admins only. The home page lists the forms. Next.js sends anonymous usage data to Vercel unless you turn it off once with `pnpm --filter @fieldnotes/web exec next telemetry disable`.
+Open the dashboard: with the API (and Redis) running, start `pnpm web:dev` and go to http://localhost:3001. Sign in with an **admin** account; enumerators are turned away, because the dashboard is for admins only. Under **Forms** you can create a form, add and arrange its questions, save the draft and publish it. Next.js sends anonymous usage data to Vercel unless you turn it off once with `pnpm --filter @fieldnotes/web exec next telemetry disable`.
 
 ### Trying the API
 
@@ -198,6 +198,8 @@ This runs [scripts/smoke.ps1](scripts/smoke.ps1). It needs only Docker Desktop r
 2. Walks through a full field-work day: register the first admin, log in, create and publish a form, create an enumerator, log in as them, download forms, upload a submission (expect `created`), upload it again (expect `duplicate`), upload a bad one (expect `rejected`), fetch submissions as the admin, preview what an AI analysis would send (the phone number in the answer must be replaced by `[PHONE]`; no AI request is made), export the CSV, request a background export, wait for the worker to finish it, download it (it must be identical to the direct export), refresh the token, deactivate the enumerator, and confirm they're locked out.
 3. Prints `[PASS]` or `[FAIL]` for every step and a final summary.
 4. Removes the containers and stops the API and the worker, even if a step fails.
+
+It also starts the built web dashboard and checks signing in and out. It then runs a **real browser test** of the form builder (Playwright, using the Microsoft Edge that comes with Windows; nothing is downloaded): create a form, add questions, catch a mistake, publish, and check that a new draft locks the published ids. Add `-SkipBrowser` on a machine without Edge.
 
 The exit code is 0 only if every step passed. Add `-SkipBuild` (`powershell -File scripts/smoke.ps1 -SkipBuild`) to reuse the current build. If something fails, the logs are kept and their folder is printed.
 
@@ -460,3 +462,20 @@ Choices made where the requirements left room. Each one names the safer option, 
 - **Security headers:** no framing by other sites (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), `nosniff`, a same-origin referrer policy, no `X-Powered-By`, and pages marked `noindex`. A full Content-Security-Policy, which needs per-request nonces with Next.js, is left for later.
 - **Known limit: rate limits see the web server's address.** The API counts login attempts per IP, and all dashboard sign-ins now come from the web server. Someone guessing passwords through the dashboard therefore uses up the same allowance as real admins, and can lock an admin out of the dashboard for 15 minutes (the per-email-and-IP limit). In production, put the web server behind a reverse proxy, and let the API trust the client address the web server forwards (`TRUST_PROXY` set to the web server's address). Until then, it's an accepted trade-off for a dashboard with few admins.
 - **Settings** (all optional): `API_URL` (default `http://127.0.0.1:<API_PORT>`), `COOKIE_SECURE`, `WEB_SESSION_PREFIX`. They're read from the same root `.env`, and only on the server: none of them is sent to the browser.
+
+### Web dashboard: the form builder (Phase 3e)
+- **Pages:**
+  - **Forms** lists every form.
+  - **New form** takes a title and a description.
+  - **The form page** shows every version. While a draft exists it shows the **editor**; otherwise it lists the published questions, with a button to start a new draft (a copy of the latest version).
+- **The editor runs in the browser** (a React client component), because adding, moving and removing questions should be instant. It checks the draft with the **same Zod rules as the API**, imported from `@fieldnotes/shared`, and with the same version-compatibility check. Mistakes show next to the field before anything is sent. The API still checks everything again: the browser's check is a convenience, the API's is the rule.
+- **Stable ids, enforced in the editor:**
+  - A new question's id is made from its text ("Household size" becomes `household_size`), made unique, and follows the text until you edit it by hand.
+  - Once a version with that id is published, the id and the answer type are locked: answers are stored under the id, and its type can't change (Phase 2a). The same goes for published choice ids. Their labels can still be reworded.
+- **Publishing asks for confirmation.** A published version never changes; changes go into a new draft. Leaving the page with unsaved changes asks too.
+- **Saving uses Next.js server actions:** functions the page calls that run on the web server. Each one is a public endpoint in disguise, so each one checks the session itself, and every argument is validated (a made-up form id or version never reaches the API). Next.js also refuses server-action calls from other sites (an Origin check). The API's own messages, such as "Version 1 cannot be published", are shown as they come, with field problems placed next to their fields.
+- **Choice and question removal is allowed,** as the API allows it. Old answers keep their ids, and the CSV export shows a choice that no longer exists by its id.
+- **Tests:**
+  - Unit tests cover the editor logic (ids, locks, validation, type switching) and the server commands (argument checks, API errors, ended sessions).
+  - The browser test in `apps/web/e2e` runs in `pnpm smoke`. It isn't part of CI, because that would need a browser download on every run.
+  - Breaking the editor's automatic ids makes the browser test fail, which shows it really exercises the page.

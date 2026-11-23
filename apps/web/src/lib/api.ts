@@ -24,6 +24,13 @@ export interface ApiClient {
   me(accessToken: string): Promise<PublicUser | null>;
   /** Any authenticated GET, parsed as JSON. null on 401. */
   get<T>(path: string, accessToken: string): Promise<T | null>;
+  /** An authenticated change. Returns the status and body (4xx included); throws on 5xx. */
+  send(method: 'GET' | 'POST' | 'PUT', path: string, accessToken: string, body?: unknown): Promise<ApiReply>;
+}
+
+export interface ApiReply {
+  status: number;
+  body: unknown;
 }
 
 export function createApiClient(baseUrl: string, fetchImpl: Fetch = fetch): ApiClient {
@@ -75,6 +82,21 @@ export function createApiClient(baseUrl: string, fetchImpl: Fetch = fetch): ApiC
       if (res.status === 401) return null;
       if (!res.ok) throw new ApiUnavailableError(`GET ${path} answered ${res.status}.`);
       return (await res.json()) as T;
+    },
+    async send(method, path, accessToken, body) {
+      const res = await call(path, {
+        method,
+        headers: { authorization: `Bearer ${accessToken}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const text = await res.text();
+      let parsed: unknown = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        parsed = text;
+      }
+      return { status: res.status, body: parsed };
     },
   };
 }

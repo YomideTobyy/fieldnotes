@@ -15,8 +15,11 @@
 
 .PARAMETER SkipBuild
   Use the existing build instead of running "pnpm build" first.
+
+.PARAMETER SkipBrowser
+  Skip the browser test of the form builder (it uses Microsoft Edge).
 #>
-param([switch]$SkipBuild)
+param([switch]$SkipBuild, [switch]$SkipBrowser)
 
 # Not 'Stop': in Windows PowerShell 5.1 that turns any text a program writes to
 # stderr (e.g. pnpm's "update available" notice) into a fatal error. Every
@@ -459,6 +462,23 @@ try {
     if ($r.Text -notmatch 'Welcome, Smoke Admin' -or $r.Text -notmatch 'Smoke household survey') { return 'the page lacks the admin name or the form' }
     if ($r.Text -match 'eyJ[A-Za-z0-9_-]{10,}\.') { return 'an access token appears in the page' }
     $true
+  }
+
+  if (-not $SkipBrowser) {
+    Step 'Web: build, check and publish a form in a real browser (Playwright + Edge)' {
+      Set-TempEnv 'E2E_BASE_URL' $script:webUrl
+      Set-TempEnv 'E2E_ADMIN_EMAIL' $adminEmail
+      Set-TempEnv 'E2E_ADMIN_PASSWORD' $adminPassword
+      $browserLog = Join-Path $logDir 'browser.log'
+      cmd /c "pnpm --filter @fieldnotes/web exec playwright test --output `"$logDir\playwright`" > `"$browserLog`" 2>&1"
+      if ($LASTEXITCODE -ne 0) {
+        $tail = (Get-Content $browserLog -Tail 15) -join ' | '
+        return "the browser test failed (see $browserLog): $tail"
+      }
+      # A skipped test also exits 0: make sure it really ran.
+      if (-not (Select-String -Path $browserLog -Pattern '\b1 passed\b' -Quiet)) { return "the browser test did not run (see $browserLog)" }
+      $true
+    }
   }
 
   Step 'Web: signing out ends the session (the old cookie no longer works)' {

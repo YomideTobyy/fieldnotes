@@ -37,6 +37,7 @@ function fakeApi(delayMs = 50) {
     login: async () => null,
     me: async () => null,
     get: async () => null,
+    send: async () => ({ status: 500, body: null }),
     async refresh(token) {
       calls.refresh += 1;
       await new Promise((r) => setTimeout(r, delayMs));

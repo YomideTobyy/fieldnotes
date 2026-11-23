@@ -12,8 +12,8 @@ export default async function DashboardLayout({ children }: { children: ReactNod
         <span className="brand">FieldNotes</span>
         <nav aria-label="Sections">
           <a href="/">Home</a>
+          <a href="/forms">Forms</a>
           {/* Built in the next phases. */}
-          <span title="Coming in Phase 3e">Forms</span>
           <span title="Coming in Phase 3f">Submissions</span>
           <span title="Coming in Phase 3g">Users</span>
         </nav>

@@ -46,4 +46,8 @@ submissions) and apps/web (the admin web dashboard).
   refresh under a Redis lock), admin-only, every page calls requireAdmin().
   The browser never calls the API (CORS_ORIGINS stays empty). Redirects must
   stay relative (see lib/redirect.ts).
-- Next: 3e form builder, 3f submissions/exports/analyses views, 3g users.
+- 3e done: form builder (forms list, new form, draft editor as a client
+  component validated with the shared Zod rules, locked ids/types after
+  publishing, server actions that re-check the session and arguments).
+  Playwright browser test (apps/web/e2e, Edge) runs in `pnpm smoke`, not CI.
+- Next: 3f submissions/exports/analyses views, 3g users.
