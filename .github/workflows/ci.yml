@@ -55,14 +55,18 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@v5
 
+      # pnpm must exist BEFORE setup-node: setup-node sees "packageManager" in
+      # package.json and caches pnpm's downloads, which needs pnpm itself.
+      # With no version given, this installs the one pinned in package.json.
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
           node-version: 22
-
-      # Corepack installs the exact pnpm version pinned in package.json.
-      - name: Enable pnpm
-        run: corepack enable
+          # Reuse downloaded packages between runs (keyed on pnpm-lock.yaml).
+          cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
