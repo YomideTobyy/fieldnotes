@@ -1,6 +1,7 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { ipBucket } from '../src/auth/client-ip.js';
 import { RateLimiter } from '../src/auth/rate-limiter.service.js';
 import { validateEnv } from '../src/config/env.js';
 import { UsersService } from '../src/users/users.service.js';
@@ -66,6 +67,96 @@ describe('hardening (e2e)', () => {
       }
       await api().post('/auth/refresh').send({ refreshToken: 'bogus' }).expect(429);
     });
+
+    it('parallel guesses get no more tries than one-at-a-time ones', async () => {
+      // All 30 arrive before any password check finishes. Each attempt is
+      // counted on arrival, so exactly 10 are checked and 20 refused.
+      const results = await Promise.all(
+        Array.from({ length: 30 }, () => login({ email, password: 'wrong-password' })),
+      );
+      const statuses = results.map((r) => r.status);
+      expect(statuses.filter((s) => s === 401)).toHaveLength(10);
+      expect(statuses.filter((s) => s === 429)).toHaveLength(20);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Behind a proxy (TRUST_PROXY=1), X-Forwarded-For carries the client IP, so
+  // these tests can play several clients from one machine.
+  describe('rate limits with several client IPs (TRUST_PROXY=1)', () => {
+    // (Braces: a function returned from a hook would be run as its cleanup.)
+    beforeAll(() => {
+      app.set('trust proxy', 1);
+    });
+    afterAll(() => {
+      app.set('trust proxy', false);
+    });
+
+    const from = (ip: string, body: { email: string; password: string }) =>
+      login(body).set('X-Forwarded-For', ip);
+
+    it('a guesser locked out on one IP does not lock out the real user elsewhere', async () => {
+      for (let i = 0; i < 10; i++) {
+        await from('203.0.113.66', { email, password: 'wrong-password' }).expect(401);
+      }
+      await from('203.0.113.66', { email, password }).expect(429);
+      await from('198.51.100.7', { email, password }).expect(200);
+    });
+
+    it('guesses spread over many IPs still hit a ceiling of 50 per email', async () => {
+      for (let n = 1; n <= 5; n++) {
+        for (let i = 0; i < 10; i++) {
+          await from(`203.0.113.${n}`, { email, password: 'wrong-password' }).expect(401);
+        }
+      }
+      const locked = await from('198.51.100.7', { email, password }).expect(429);
+      expect(locked.body.message).toMatch(/^Too many failed logins for this account\./);
+    });
+
+    it('counts IPv6 clients per /64 network, and IPv4-mapped addresses as IPv4', async () => {
+      for (let i = 0; i < 30; i++) {
+        // A different address each time, all inside 2001:db8:1:2::/64.
+        await from(`2001:db8:1:2::${(i + 1).toString(16)}`, {
+          email: `v6-${i}@example.com`,
+          password: 'wrong-password',
+        }).expect(401);
+      }
+      await from('2001:db8:1:2:ffff::1', { email, password }).expect(429);
+      await from('2001:db8:1:3::1', { email, password }).expect(200); // another /64
+
+      for (let i = 0; i < 30; i++) {
+        await from('203.0.113.200', { email: `v4-${i}@example.com`, password: 'x-wrong' }).expect(401);
+      }
+      await from('::ffff:203.0.113.200', { email, password }).expect(429);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  describe('rate-limit building blocks', () => {
+    it('ipBucket: IPv4 as is, mapped IPv4 unwrapped, IPv6 by /64, junk shared', () => {
+      expect(ipBucket('203.0.113.9')).toBe('203.0.113.9');
+      expect(ipBucket('::ffff:203.0.113.9')).toBe('203.0.113.9');
+      expect(ipBucket('::FFFF:cb00:7109')).toBe('203.0.113.9');
+      expect(ipBucket('2001:db8:1:2::abcd')).toBe('2001:db8:1:2::/64');
+      expect(ipBucket('2001:0db8:0001:0002:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2::/64');
+      expect(ipBucket('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
+      expect(ipBucket('::1')).toBe('0:0:0:0::/64');
+      expect(ipBucket('not-an-ip-' + 'Z'.repeat(8000))).toBe('not-an-ip');
+      expect(ipBucket(undefined)).toBe('unknown');
+    });
+
+    it('the limiter keeps at most maxEntries counters, forgetting the oldest', () => {
+      const limiter = new RateLimiter();
+      limiter.onModuleDestroy();
+      limiter.maxEntries = 3;
+      for (const key of ['a', 'b', 'c', 'd', 'e']) {
+        limiter.consume(key, 1, 60_000, 'Too many.');
+      }
+      expect(limiter.size).toBe(3);
+      // "a" was forgotten (fresh window), "e" is still counted (over its limit).
+      expect(() => limiter.consume('a', 1, 60_000, 'Too many.')).not.toThrow();
+      expect(() => limiter.consume('e', 1, 60_000, 'Too many.')).toThrow(/Too many/);
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -107,6 +198,15 @@ describe('hardening (e2e)', () => {
         LOGIN_LIMIT_PER_IP: 30,
       });
       expect(validateEnv({ ...valid, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
+      expect(validateEnv({ ...valid, TRUST_PROXY: '10.0.0.0/8' }).TRUST_PROXY).toBe('10.0.0.0/8');
+    });
+
+    it('refuses TRUST_PROXY=true, which would let clients pick their own IP', () => {
+      for (const value of ['true', 'TRUE', ' true ']) {
+        expect(() => validateEnv({ ...valid, TRUST_PROXY: value })).toThrow(
+          /TRUST_PROXY: "true" would let any client choose its own IP/,
+        );
+      }
     });
 
     it('lists every problem clearly, without printing secret values', () => {

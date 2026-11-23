@@ -168,6 +168,70 @@ describe('user management (e2e)', () => {
     });
   });
 
+  describe('logins racing a reset or a deactivation', () => {
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    // Which request wins depends on timing (password hashing speed), so each
+    // case runs in both orders across many small delays. The rule checked is
+    // the same every time: an old-password session must not outlive the reset.
+    // (Without the row-lock re-check in AuthService.login, this test fails.)
+    it('a login during a password reset never keeps a session the reset should end', async () => {
+      const reset = (id: string) =>
+        api().post(`/users/${id}/reset-password`).set(as(admin)).send({ password: 'brand-new-password' }).then((r) => r);
+      const oldPasswordLogin = (email: string) =>
+        api().post('/auth/login').send({ email, password }).then((r) => r);
+
+      for (const loginFirst of [false, true]) {
+        for (let delay = 0; delay < 120; delay += 12) {
+          const email = `race-reset-${loginFirst ? 'l' : 'r'}${delay}@example.com`;
+          const user = await app.get(UsersService).create({ email, password, name: 'Race', role: 'ENUMERATOR' });
+          app.get(RateLimiter).clear();
+
+          const first = loginFirst ? oldPasswordLogin(email) : reset(user.id);
+          await sleep(delay);
+          const second = loginFirst ? reset(user.id) : oldPasswordLogin(email);
+          const [a, b] = await Promise.all([first, second]);
+          const [login, change] = loginFirst ? [a, b] : [b, a];
+
+          expect(change.status).toBe(200);
+          expect([200, 401]).toContain(login.status);
+          if (login.status === 200) {
+            // The reset finished after this login: it must have ended the session.
+            await api().get('/me').set(as(login.body)).expect(401);
+            await api().post('/auth/refresh').send({ refreshToken: login.body.refreshToken }).expect(401);
+          }
+        }
+      }
+    });
+
+    it('a login during a deactivation leaves no session that reactivation could revive', async () => {
+      let refusedMidLogin = 0;
+      for (let delay = 0; delay < 60; delay += 6) {
+        const email = `race-deact-${delay}@example.com`;
+        const user = await app.get(UsersService).create({ email, password, name: 'Race', role: 'ENUMERATOR' });
+        // Give the login a head start into the slow password check, then deactivate.
+        app.get(RateLimiter).clear();
+        const loggingIn = api().post('/auth/login').send({ email, password }).then((r) => r);
+        await sleep(delay);
+        await api().post(`/users/${user.id}/deactivate`).set(as(admin)).expect(200);
+        const login = await loggingIn;
+        await api().post(`/users/${user.id}/reactivate`).set(as(admin)).expect(200);
+
+        if (login.status === 200) {
+          // The login won the race: reactivation must not have revived its session.
+          await api().get('/me').set(as(login.body)).expect(401);
+          await api().post('/auth/refresh').send({ refreshToken: login.body.refreshToken }).expect(401);
+        } else {
+          // The user was active when this login started, so a refusal means the
+          // deactivation landed mid-login: proof the race window was exercised.
+          expect(login.status).toBe(401);
+          refusedMidLogin++;
+        }
+      }
+      expect(refusedMidLogin).toBeGreaterThan(0);
+    });
+  });
+
   describe('POST /users/:id/reset-password', () => {
     it('sets a new password and ends every session of that user', async () => {
       const email = `reset-${randomUUID().slice(0, 8)}@example.com`;

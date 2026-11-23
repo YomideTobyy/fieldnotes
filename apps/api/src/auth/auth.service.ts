@@ -14,6 +14,7 @@ import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PasswordService } from '../users/password.service.js';
 import { toPublicUser, UsersService } from '../users/users.service.js';
+import { ipBucket } from './client-ip.js';
 import { RateLimiter } from './rate-limiter.service.js';
 import { SessionsService } from './sessions.service.js';
 
@@ -24,6 +25,7 @@ export class AuthService {
   private readonly limits: {
     windowMs: number;
     loginPerIp: number;
+    failuresPerEmailAndIp: number;
     failuresPerEmail: number;
     refreshPerIp: number;
   };
@@ -39,6 +41,7 @@ export class AuthService {
     this.limits = {
       windowMs: config.get('RATE_LIMIT_WINDOW_MINUTES', { infer: true }) * 60_000,
       loginPerIp: config.get('LOGIN_LIMIT_PER_IP', { infer: true }),
+      failuresPerEmailAndIp: config.get('LOGIN_FAILURES_PER_EMAIL_AND_IP', { infer: true }),
       failuresPerEmail: config.get('LOGIN_FAILURES_PER_EMAIL', { infer: true }),
       refreshPerIp: config.get('REFRESH_LIMIT_PER_IP', { infer: true }),
     };
@@ -67,14 +70,31 @@ export class AuthService {
   }
 
   async login(input: LoginInput, ip: string): Promise<AuthResponse> {
-    const { windowMs, loginPerIp, failuresPerEmail } = this.limits;
-    // Every attempt counts against the caller's IP...
-    this.limiter.consume(`login-ip:${ip}`, loginPerIp, windowMs, 'Too many login attempts.');
-    // ...and failed attempts against the email. Checked BEFORE the password, so
-    // once an account is locked even the right password gets no answer. Treated
-    // the same whether or not the email exists, so it reveals nothing.
-    const emailKey = `login-email:${normalizeEmail(input.email)}`;
-    this.limiter.check(emailKey, failuresPerEmail, 'Too many failed logins for this account.');
+    const { windowMs, loginPerIp, failuresPerEmailAndIp, failuresPerEmail } = this.limits;
+    const client = ipBucket(ip);
+    const email = normalizeEmail(input.email);
+    const lockedMessage = 'Too many failed logins for this account.';
+
+    // Every attempt counts against the caller's IP.
+    this.limiter.consume(`login-ip:${client}`, loginPerIp, windowMs, 'Too many login attempts.');
+
+    // Attempts at one email also count, BEFORE the password is checked, so even
+    // parallel guesses are limited, and once locked the right password gets no
+    // answer either. A success hands its attempt back below, so only failures
+    // add up. The same happens whether or not the email exists (reveals nothing).
+    //  - per email AND IP: a guesser is stopped after a few tries, while the
+    //    real user, on another network, can still log in;
+    //  - per email, from all IPs together: a higher ceiling against guessing
+    //    spread over many IPs.
+    const pairKey = `login-email-ip:${email}|${client}`;
+    const emailKey = `login-email:${email}`;
+    this.limiter.consume(pairKey, failuresPerEmailAndIp, windowMs, lockedMessage);
+    try {
+      this.limiter.consume(emailKey, failuresPerEmail, windowMs, lockedMessage);
+    } catch (error) {
+      this.limiter.refund(pairKey); // the password was never tried
+      throw error;
+    }
 
     const user = await this.users.findForLogin(input.email);
     const valid = user
@@ -83,16 +103,37 @@ export class AuthService {
 
     // Same status, same message, same timing, whether the email exists, the
     // password is wrong or the account is deactivated.
+    const refused = () => new UnauthorizedException('Invalid email or password');
     if (!user || !valid || !user.isActive) {
-      this.limiter.record(emailKey, windowMs);
-      throw new UnauthorizedException('Invalid email or password');
+      throw refused();
     }
-    return this.sessions.start(toPublicUser(user));
+
+    // Checking the password takes a moment. If an admin reset the password or
+    // deactivated the account during that moment, the session must not be
+    // created: it would survive the reset's "end all sessions". So re-read the
+    // user under a shared row lock and create the session in that transaction.
+    // A reset or deactivation updates this row, so it either happened before
+    // (and is seen here) or waits until the new session exists (and revokes it).
+    const auth = await this.prisma.$transaction(async (tx) => {
+      const [current] = await tx.$queryRaw<{ passwordHash: string; isActive: boolean }[]>`
+        SELECT "passwordHash", "isActive" FROM "User" WHERE "id" = ${user.id}::uuid FOR SHARE`;
+      if (!current || current.passwordHash !== user.passwordHash || !current.isActive) {
+        return null;
+      }
+      return this.sessions.start(toPublicUser(user), tx);
+    });
+    if (!auth) {
+      throw refused();
+    }
+    // A successful login is not a failure: give its attempts back.
+    this.limiter.refund(pairKey);
+    this.limiter.refund(emailKey);
+    return auth;
   }
 
   async refresh(refreshToken: string, ip: string): Promise<AuthResponse> {
     const { windowMs, refreshPerIp } = this.limits;
-    this.limiter.consume(`refresh-ip:${ip}`, refreshPerIp, windowMs, 'Too many token refreshes.');
+    this.limiter.consume(`refresh-ip:${ipBucket(ip)}`, refreshPerIp, windowMs, 'Too many token refreshes.');
     return this.sessions.refresh(refreshToken);
   }
 }

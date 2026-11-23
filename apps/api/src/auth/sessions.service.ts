@@ -43,13 +43,16 @@ export class SessionsService {
     this.refreshTtlSeconds = refreshTokenTtlSeconds(config);
   }
 
-  /** Starts a new session (on login or register) and returns its first token pair. */
-  async start(user: PublicUser): Promise<AuthResponse> {
-    const session = await this.prisma.session.create({
+  /**
+   * Starts a new session (on login or register) and returns its first token pair.
+   * Pass `db` to create it inside an existing transaction.
+   */
+  async start(user: PublicUser, db: Prisma.TransactionClient = this.prisma): Promise<AuthResponse> {
+    const session = await db.session.create({
       data: { userId: user.id },
       select: { id: true },
     });
-    const refreshToken = await this.issueRefreshToken(this.prisma, session.id);
+    const refreshToken = await this.issueRefreshToken(db, session.id);
     return this.tokens(user, session.id, refreshToken);
   }
 
@@ -103,12 +106,16 @@ export class SessionsService {
     }
   }
 
-  /** Revokes one session: its refresh tokens and access tokens stop working at once. */
-  async revoke(sessionId: string, reason: SessionRevokedReason): Promise<void> {
-    await this.prisma.session.updateMany({
+  /**
+   * Revokes one session: its refresh tokens and access tokens stop working at once.
+   * Returns true if this call revoked it (false if it was already revoked).
+   */
+  async revoke(sessionId: string, reason: SessionRevokedReason): Promise<boolean> {
+    const { count } = await this.prisma.session.updateMany({
       where: { id: sessionId, revokedAt: null },
       data: { revokedAt: new Date(), revokedReason: reason },
     });
+    return count === 1;
   }
 
   /** Revokes every active session of a user (e.g. deactivation, password reset). */
@@ -142,8 +149,10 @@ export class SessionsService {
   }
 
   private async reuseDetected(sessionId: string) {
-    logger.warn(`Refresh token reused in session ${sessionId}: session revoked`);
-    await this.revoke(sessionId, 'reuse_detected');
+    // Log once per session, not once per losing request in a burst of reuse.
+    if (await this.revoke(sessionId, 'reuse_detected')) {
+      logger.warn(`Refresh token reused in session ${sessionId}: session revoked`);
+    }
   }
 
   private async issueRefreshToken(db: Prisma.TransactionClient, sessionId: string): Promise<string> {

@@ -1,14 +1,21 @@
 // Minimal, safe CSV writing (RFC 4180 quoting + formula-injection protection).
 
-/**
- * Spreadsheet apps treat a cell starting with one of these as a formula, so
- * text like "=HYPERLINK(...)" typed into a survey answer could run when an
- * admin opens the export. OWASP adds tab and carriage return to the four
- * classic characters.
- */
-const FORMULA_START = /^[=+\-@\t\r]/;
+// Characters that make a spreadsheet treat a cell as a formula, so text like
+// "=HYPERLINK(...)" typed into a survey answer could run when an admin opens
+// the export. OWASP lists the four classic ones, tab, carriage return and line
+// feed, and their full-width forms (which some locales, e.g. Japanese,
+// interpret as formulas too).
+const TRIGGER = '=+\\-@\\uFF1D\\uFF0B\\uFF0D\\uFF20';
+const FORMULA_START = new RegExp(`^[${TRIGGER}\\t\\r\\n]`);
 
-/** One CSV cell: always quoted; text that could be a formula gets a leading '. */
+// Where the system list separator is ";" (e.g. South Africa, most of Europe),
+// Excel opens a .csv by splitting on ";" and ignores our commas and quotes. Text
+// after a ";" or a line break inside one answer then becomes a cell of its own,
+// so a trigger found there is neutralised too (whitespace and quotes before it
+// are skipped, as Excel skips them).
+const FORMULA_AFTER_SEPARATOR = new RegExp(`([;\\t\\r\\n])([\\s"']*)(?=[${TRIGGER}])`, 'g');
+
+/** One CSV cell: always quoted; text that could become a formula gets a ' in front. */
 export function csvCell(value: string | number | null | undefined): string {
   let text: string;
   if (value === null || value === undefined) {
@@ -18,6 +25,7 @@ export function csvCell(value: string | number | null | undefined): string {
     text = Number.isFinite(value) ? String(value) : '';
   } else {
     text = FORMULA_START.test(value) ? `'${value}` : value;
+    text = text.replace(FORMULA_AFTER_SEPARATOR, "$1$2'");
   }
   return `"${text.replace(/"/g, '""')}"`;
 }

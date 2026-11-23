@@ -295,7 +295,11 @@ Choices made where the requirements left room. Each one names the safer option, 
   - **Choice answers** are exported as their labels in the latest version, or the raw id if that version no longer has the choice. Several choices are separated by `; `, and yes/no as `yes`/`no`.
   - **Order:** oldest first.
   - **Format:** every cell is quoted, and the file starts with a UTF-8 BOM so Excel shows accents and non-Latin scripts correctly.
-  - **Formula injection:** a text cell starting with `=`, `+`, `-`, `@`, tab or carriage return gets a leading `'`. Answers to number questions stay plain numbers (e.g. `-3`), because a number can't be a formula.
+  - **Formula injection** (following the OWASP guidance):
+    - A text cell starting with `=`, `+`, `-` or `@`, their full-width forms (`＝ ＋ － ＠`), or a tab or line break gets a leading `'`.
+    - The same applies to such a character **after a `;` or a line break inside a value**. Where Windows uses `;` as the list separator (e.g. South Africa, most of Europe), Excel opens a `.csv` by splitting on `;` and ignores the commas and quotes. Text after a `;` would then start a new cell, and could run as a formula. This was found by the Phase 2 security review, using Excel on a South African system.
+    - Answers to number questions stay plain numbers (e.g. `-3`), because a number can't be a formula.
+  - **No browser caching:** the export is sent with `Cache-Control: no-store`, because it contains personal data.
   - **A form with no published version** returns 409.
 
 ### Sessions and refresh tokens (Phase 2e)
@@ -311,16 +315,25 @@ Choices made where the requirements left room. Each one names the safer option, 
 
 ### Hardening and user management (Phase 2f)
 - **Rate limits** are fixed windows of `RATE_LIMIT_WINDOW_MINUTES` (default 15):
-  - **`/auth/login`:** at most `LOGIN_LIMIT_PER_IP` attempts per IP (default 30) and `LOGIN_FAILURES_PER_EMAIL` **failed** attempts per email (default 10).
-    - The email limit is checked **before** the password, so a locked account doesn't answer even to the right password.
-    - It works the same for emails that don't exist, so it reveals nothing.
-    - Successful logins don't count, so a busy enumerator isn't locked out.
+  - **`/auth/login`:** at most `LOGIN_LIMIT_PER_IP` attempts per IP (default 30), plus two limits on **failed** attempts at one email:
+    - `LOGIN_FAILURES_PER_EMAIL_AND_IP` (default 10) from any one IP. This stops a guesser quickly, while the real user, on another network, can still log in.
+    - `LOGIN_FAILURES_PER_EMAIL` (default 50) from all IPs together. This is a ceiling against guessing spread over many IPs.
+    - Each attempt is counted **when it arrives, before the password is checked**, and a successful login gives its attempt back. The security review found that the first version counted only after a failed check, so 30 guesses sent at the same moment were all checked. Now exactly 10 are.
+    - A locked account doesn't answer even to the right password.
+    - Limits work the same for emails that don't exist, so they reveal nothing.
   - **`/auth/refresh`:** at most `REFRESH_LIMIT_PER_IP` per IP (default 60). There's no per-email limit, because a refresh request carries no email, and reuse detection already protects the tokens.
   - **When limited:** the response is 429, with a `Retry-After` header and a message saying how long to wait.
-- **The counters live in the API process's memory.** That's enough for one server. With several API servers behind a load balancer, move them to Redis.
-- **Behind a reverse proxy,** set `TRUST_PROXY` so per-IP limits see the real client address. Otherwise every request appears to come from the proxy.
+- **Accepted trade-off: lockout by strangers.** Someone who knows an email and controls 5 or more IPs can keep that account locked by failing on purpose. The only cure is waiting, or restarting the API, which clears all counters. The per-(email, IP) limit raises that cost from 1 IP for 3 accounts to 5 IPs per account. A complete fix, such as letting devices that logged in before skip the lock, is left for later.
+- **What counts as "one IP":**
+  - an IPv4 address;
+  - an IPv4 address seen through IPv6 (`::ffff:1.2.3.4`), counted as that same IPv4 address;
+  - an IPv6 **/64 network**. One connection is usually given a whole /64, so counting each address separately would let one client dodge the limit;
+  - anything that isn't an IP address shares a single bucket.
+- **The counters live in the API process's memory.** That's enough for one server. With several API servers behind a load balancer, move them to Redis. At most 100,000 counters are kept: a flood of new ones first clears expired counters, then forgets the oldest, so memory can't run out.
+- **Behind a reverse proxy,** set `TRUST_PROXY` to the number of proxies in front of the API (usually `1`), or to their address or subnet. Otherwise every request appears to come from the proxy. `TRUST_PROXY=true` is refused at startup: it trusts every address in the `X-Forwarded-For` header, and the client writes the first one. The review showed that this let any client choose its own IP, skip per-IP limits and, with made-up addresses, fill the server's memory until it crashed.
 - **A deactivated user's login gets the same 401 as a wrong password,** so the response doesn't reveal the account state. Admins see `isActive` in `GET /users`.
-- **Deactivation and password reset end every session at once.** The guard and the refresh check also look at `isActive`, as a second line of defence. Reactivating doesn't bring old sessions back.
+- **Deactivation and password reset end every session at once.** The guard and the refresh check also look at `isActive`, as a second line of defence. Reactivating doesn't bring old sessions back; it also revokes any leftover session.
+- **A login racing a reset or deactivation can't keep a session.** Checking a password takes a moment. The security review found that a login started just before a password reset could finish just after it, with a session the reset never ended. So after the password check, login re-reads the user under a shared row lock, and creates the session in that same transaction. A reset or deactivation therefore either happens first (and the login is refused) or waits until the session exists (and revokes it).
 - **Password reset:** the admin chooses the new password and tells the user in person. There's no email-based reset, because field workers may have no email access.
 - **At least one active ADMIN, always:**
   - An admin can't demote or deactivate themselves.

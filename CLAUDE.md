@@ -20,5 +20,10 @@ Postgres + Prisma, Redis, Docker Compose.
 ## Current phase
 
 Phase 1 complete (monorepo, Docker, Prisma schema, auth, guards, tests).
-Phase 2: form definitions, forms API, sync API, submissions API.
-Work in sub-steps 2a to 2d. Stop after each and explain.
+Phase 2 complete: form definitions and answer validation (shared), forms API
+with versioning, sync API, submissions API with CSV export, rotating refresh
+tokens and sessions, rate limiting, user management, env validation, CORS,
+GitHub Actions CI, and `pnpm smoke` (end-to-end check). Decisions are recorded
+in README.md under "Decisions".
+Phase 3: apps/worker (BullMQ jobs: exports and AI theme analysis of
+submissions) and apps/web (the admin web dashboard).

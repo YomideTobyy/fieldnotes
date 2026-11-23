@@ -130,9 +130,10 @@ export class UsersService {
         data: { isActive: active },
         select: publicUserSelect,
       });
-      if (!active) {
-        await this.sessions.revokeAllForUser(id, 'user_deactivated', tx);
-      }
+      // Revoke on deactivation, and again on reactivation: any session still
+      // unrevoked then was created around the deactivation and must not come
+      // back to life. Reactivated users always log in afresh.
+      await this.sessions.revokeAllForUser(id, 'user_deactivated', tx);
       return toPublicUser(user);
     });
   }

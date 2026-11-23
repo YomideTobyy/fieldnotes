@@ -51,19 +51,27 @@ export const envSchema = z.looseObject({
 
   /**
    * Behind a reverse proxy, set this so the API sees the real client IP (used
-   * for rate limiting): "true", a number of proxy hops, or an address/subnet.
+   * for rate limiting): the number of proxies in front of the API (usually 1),
+   * or their address/subnet. "true" is refused: it trusts every address in the
+   * X-Forwarded-For header, and the client writes the first one, so anyone
+   * could pick their own IP and skip the per-IP limits.
    */
   TRUST_PROXY: z
     .string()
     .default('false')
-    .transform((value): boolean | number | string =>
-      value === '' || value === 'false' ? false : value === 'true' ? true : /^\d+$/.test(value) ? Number(value) : value,
+    .refine(
+      (value) => value.trim().toLowerCase() !== 'true',
+      '"true" would let any client choose its own IP. Use the number of proxies in front of the API (e.g. 1) or their address/subnet',
+    )
+    .transform((value): false | number | string =>
+      value === '' || value === 'false' ? false : /^\d+$/.test(value) ? Number(value) : value,
     ),
 
   // Rate limits (per window).
   RATE_LIMIT_WINDOW_MINUTES: whole(15),
   LOGIN_LIMIT_PER_IP: whole(30),
-  LOGIN_FAILURES_PER_EMAIL: whole(10),
+  LOGIN_FAILURES_PER_EMAIL_AND_IP: whole(10),
+  LOGIN_FAILURES_PER_EMAIL: whole(50),
   REFRESH_LIMIT_PER_IP: whole(60),
 });
 export type Env = z.output<typeof envSchema>;

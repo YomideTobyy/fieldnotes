@@ -290,6 +290,7 @@ describe('submissions API (e2e)', () => {
       const { res, text } = await exportCsv(formId);
 
       expect(res.headers['content-type']).toBe('text/csv; charset=utf-8');
+      expect(res.headers['cache-control']).toBe('no-store');
       expect(res.headers['content-disposition']).toBe(
         'attachment; filename="household-survey-2026-submissions.csv"',
       );
@@ -347,6 +348,37 @@ describe('submissions API (e2e)', () => {
       ]);
       // A genuine negative number stays a number.
       expect(rows.every((r) => r[6] === '-2')).toBe(true);
+    });
+
+    it('neutralises formulas hidden after a ";" or a line break (Excel with ";" as list separator)', async () => {
+      // Where Windows uses ";" as the list separator (e.g. South Africa), Excel
+      // splits cells on ";" and line breaks, so these would start new cells.
+      const cases: [string, string][] = [
+        ['x;=1+1;', "x;'=1+1;"],
+        ['a\n=1+1;', "a\n'=1+1;"],
+        ['a\r=7+7;', "a\r'=7+7;"],
+        ['a;"x";=6+6;', `a;"x";'=6+6;`],
+        ['a; =4+4', "a; '=4+4"],
+        ['a;@SUM(11);', "a;'@SUM(11);"],
+        ['a;-10+10;', "a;'-10+10;"],
+        ['＝1+1', "'＝1+1"], // full-width "=" at the start
+        ['Water; well; fine', 'Water; well; fine'], // ordinary text is left alone
+      ];
+      const form = await api().post('/forms').set(asAdmin()).send({ title: 'Separator test' }).expect(201);
+      await api().put(`/forms/${form.body.id}/versions/1`).set(asAdmin()).send({ schemaJson: v1 }).expect(200);
+      await api().post(`/forms/${form.body.id}/versions/1/publish`).set(asAdmin()).expect(200);
+      await upload(
+        alice,
+        cases.map(([respondent], i) => ({
+          id: randomUUID(),
+          formVersionId: form.body.versions[0].id,
+          answers: { respondent, size: 1, water: 'well' },
+          collectedAt: new Date(Date.UTC(2026, 10, 2, 0, i)).toISOString(),
+        })),
+      );
+
+      const [, ...rows] = parseCsv((await exportCsv(form.body.id)).text.slice(1));
+      expect(rows.map((r) => r[5])).toEqual(cases.map(([, expected]) => expected));
     });
 
     it('streams large exports completely (more rows than one 500-row batch)', async () => {

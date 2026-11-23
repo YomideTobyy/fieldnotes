@@ -12,21 +12,34 @@ interface Window {
  */
 @Injectable()
 export class RateLimiter implements OnModuleDestroy {
+  /**
+   * Most counters kept at once (each is a few hundred bytes). A flood of new
+   * keys first clears expired windows, then forgets the oldest ones, so memory
+   * stays bounded whatever arrives.
+   */
+  maxEntries = 100_000;
+
   private readonly windows = new Map<string, Window>();
-  // Expired windows are swept regularly, so memory stays bounded.
+  // Expired windows are also swept regularly.
   private readonly sweeper = setInterval(() => this.sweep(), 60_000).unref();
 
   onModuleDestroy() {
     clearInterval(this.sweeper);
   }
 
-  /** Counts one attempt for `key`. Throws 429 if this exceeds `limit`. */
+  /**
+   * Counts one attempt for `key`. Throws 429 if this exceeds `limit`.
+   *
+   * Counting happens immediately (no `await` before it), so requests that are
+   * still in progress already count. That is what makes the limit hold for
+   * parallel requests too.
+   */
   consume(key: string, limit: number, windowMs: number, message: string): void {
     const now = Date.now();
     let window = this.windows.get(key);
     if (!window || window.resetAt <= now) {
       window = { count: 0, resetAt: now + windowMs };
-      this.windows.set(key, window);
+      this.insert(key, window, now);
     }
     window.count += 1;
     if (window.count > limit) {
@@ -34,24 +47,17 @@ export class RateLimiter implements OnModuleDestroy {
     }
   }
 
-  /** Throws 429 if `key` has already reached `limit`, without counting an attempt. */
-  check(key: string, limit: number, message: string): void {
+  /** Gives back one attempt counted by `consume` (e.g. a login that succeeded). */
+  refund(key: string): void {
     const window = this.windows.get(key);
-    const now = Date.now();
-    if (window && window.resetAt > now && window.count >= limit) {
-      throw tooManyRequests(message, window.resetAt - now);
+    if (window && window.count > 0) {
+      window.count -= 1;
     }
   }
 
-  /** Counts one attempt for `key` without checking (used after a failure). */
-  record(key: string, windowMs: number): void {
-    const now = Date.now();
-    const window = this.windows.get(key);
-    if (!window || window.resetAt <= now) {
-      this.windows.set(key, { count: 1, resetAt: now + windowMs });
-    } else {
-      window.count += 1;
-    }
+  /** How many counters are held (for tests). */
+  get size(): number {
+    return this.windows.size;
   }
 
   /** Forgets every count. Used by the tests to start each scenario fresh. */
@@ -59,8 +65,19 @@ export class RateLimiter implements OnModuleDestroy {
     this.windows.clear();
   }
 
-  private sweep() {
-    const now = Date.now();
+  private insert(key: string, window: Window, now: number) {
+    this.windows.delete(key); // re-inserting moves the key to the newest end
+    if (this.windows.size >= this.maxEntries) {
+      this.sweep(now);
+    }
+    // A Map iterates in insertion order, so the first key is the oldest.
+    while (this.windows.size >= this.maxEntries) {
+      this.windows.delete(this.windows.keys().next().value!);
+    }
+    this.windows.set(key, window);
+  }
+
+  private sweep(now = Date.now()) {
     for (const [key, window] of this.windows) {
       if (window.resetAt <= now) {
         this.windows.delete(key);

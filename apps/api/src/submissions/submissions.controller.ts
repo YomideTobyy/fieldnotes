@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, StreamableFile } from '@nestjs/common';
+import { Controller, Get, Header, Param, Query, StreamableFile } from '@nestjs/common';
 import {
   exportSubmissionsQuerySchema,
   listSubmissionsQuerySchema,
@@ -25,7 +25,9 @@ export class SubmissionsController {
   }
 
   // Declared before ':id', so "export.csv" is not taken for a submission id.
+  // no-store: the file holds personal data, so browsers must not cache it.
   @Get('export.csv')
+  @Header('Cache-Control', 'no-store')
   async exportCsv(
     @Query(new ZodValidationPipe(exportSubmissionsQuerySchema)) query: ExportSubmissionsQuery,
   ): Promise<StreamableFile> {
