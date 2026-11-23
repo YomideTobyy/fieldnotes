@@ -172,6 +172,20 @@ A question id used in a published version must keep its question type in later v
   - `rejected`: sending it again unchanged won't help; show the errors.
   - A 5xx response or a network error: retry the whole batch. That's always safe, because nothing is ever stored twice.
 
+### Smoke test: the one-command final check
+
+```powershell
+pnpm smoke
+```
+
+This runs [scripts/smoke.ps1](scripts/smoke.ps1). It needs only Docker Desktop running, and **doesn't use your dev database or your `.env` database settings**. It does the following:
+1. Starts its **own throwaway Postgres container** on a free port, applies the migrations, builds the code and starts the API on another free port.
+2. Walks through a full field-work day: register the first admin, log in, create and publish a form, create an enumerator, log in as them, download forms, upload a submission (expect `created`), upload it again (expect `duplicate`), upload a bad one (expect `rejected`), fetch submissions as the admin, export the CSV, refresh the token, deactivate the enumerator, and confirm they're locked out.
+3. Prints `[PASS]` or `[FAIL]` for every step and a final summary.
+4. Removes the container and stops the API, even if a step fails.
+
+The exit code is 0 only if every step passed. Add `-SkipBuild` (`powershell -File scripts/smoke.ps1 -SkipBuild`) to reuse the current build. If something fails, the logs are kept and their folder is printed.
+
 ### Running the tests
 
 ```powershell
@@ -233,6 +247,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm api:dev` | Run the API with auto-restart |
 | `pnpm build` | Build every package in dependency order |
 | `pnpm test` | Run all tests: shared unit tests, then the API's end-to-end tests on throwaway databases |
+| `pnpm smoke` | End-to-end smoke test of the whole API in its own throwaway Postgres container |
 | `pnpm db:migrate` | Create + apply migrations (dev database) |
 | `pnpm db:generate` | Regenerate the Prisma Client |
 | `pnpm db:studio` | Browse the database in your browser |

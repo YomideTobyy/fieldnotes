@@ -1,0 +1,347 @@
+<#
+.SYNOPSIS
+  End-to-end smoke test of the whole FieldNotes API, from a clean setup.
+
+.DESCRIPTION
+  Starts its OWN throwaway Postgres container on a free port (never your dev
+  database, and independent of your .env), applies the migrations, starts the
+  built API on another free port, then walks through a full field-work day:
+  admin setup, forms, an enumerator syncing, submissions, CSV export, token
+  refresh and deactivation. Prints PASS or FAIL for every step and a summary,
+  then removes everything it started.
+
+  Run it with:  pnpm smoke
+  Needs: Docker Desktop running, Node.js and pnpm.
+
+.PARAMETER SkipBuild
+  Use the existing build instead of running "pnpm build" first.
+#>
+param([switch]$SkipBuild)
+
+# Not 'Stop': in Windows PowerShell 5.1 that turns any text a program writes to
+# stderr (e.g. pnpm's "update available" notice) into a fatal error. Every
+# external command's exit code is checked explicitly instead.
+$ErrorActionPreference = 'Continue'
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+$script:results = New-Object System.Collections.Generic.List[object]
+$script:baseUrl = $null
+$container = "fieldnotes-smoke-" + [guid]::NewGuid().ToString('N').Substring(0, 8)
+$apiProcess = $null
+$logDir = Join-Path ([IO.Path]::GetTempPath()) $container
+$savedEnv = @{}
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+function Write-Info([string]$text) { Write-Host "      $text" -ForegroundColor DarkGray }
+
+function Get-FreePort {
+  $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+  $listener.Start()
+  $port = $listener.LocalEndpoint.Port
+  $listener.Stop()
+  return $port
+}
+
+function Set-TempEnv([string]$name, [string]$value) {
+  if (-not $savedEnv.ContainsKey($name)) {
+    $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+  }
+  [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+}
+
+# Calls the API. Returns Status, Text (body) and Json (parsed, or $null).
+# Never throws for HTTP error codes, so each step can check the status itself.
+function Invoke-Api([string]$Method, [string]$Path, $Body = $null, [string]$Token = $null) {
+  $headers = @{}
+  if ($Token) { $headers['Authorization'] = "Bearer $Token" }
+  $params = @{ Method = $Method; Uri = "$script:baseUrl$Path"; Headers = $headers; UseBasicParsing = $true; TimeoutSec = 60; ErrorAction = 'Stop' }
+  if ($null -ne $Body) {
+    $params.Body = ConvertTo-Json -InputObject $Body -Depth 20 -Compress
+    $params.ContentType = 'application/json'
+  }
+  $status = 0; $text = ''
+  try {
+    $response = Invoke-WebRequest @params
+    $status = [int]$response.StatusCode
+    $text = [string]$response.Content
+  } catch [System.Net.WebException] {
+    $errorResponse = $_.Exception.Response
+    if ($null -eq $errorResponse) { $text = $_.Exception.Message }
+    else {
+      $status = [int]$errorResponse.StatusCode
+      $text = $_.ErrorDetails.Message
+      if (-not $text) { $text = (New-Object IO.StreamReader($errorResponse.GetResponseStream())).ReadToEnd() }
+    }
+  }
+  $json = $null
+  if ($text -and ($text.TrimStart().StartsWith('{') -or $text.TrimStart().StartsWith('['))) {
+    try { $json = $text | ConvertFrom-Json } catch { $json = $null }
+  }
+  return [pscustomobject]@{ Status = $status; Text = $text; Json = $json }
+}
+
+# Runs one numbered check. The block returns $true (PASS) or a reason string (FAIL).
+function Step([string]$name, [scriptblock]$check) {
+  $number = $script:results.Count + 1
+  $outcome = $null
+  $script:stepNote = $null
+  try { $outcome = & $check } catch { $outcome = "error: $($_.Exception.Message)" }
+  if ($outcome -eq $true) {
+    Write-Host ("[PASS] {0,2}. {1}" -f $number, $name) -ForegroundColor Green
+    if ($script:stepNote) { Write-Info $script:stepNote }
+    $script:results.Add([pscustomobject]@{ Name = $name; Passed = $true })
+  } else {
+    Write-Host ("[FAIL] {0,2}. {1}" -f $number, $name) -ForegroundColor Red
+    Write-Info ([string]$outcome)
+    $script:results.Add([pscustomobject]@{ Name = $name; Passed = $false })
+  }
+}
+
+function Expect($response, [int]$status) {
+  if ($response.Status -eq $status) { return $true }
+  $snippet = $response.Text
+  if ($snippet.Length -gt 300) { $snippet = $snippet.Substring(0, 300) + '...' }
+  return "expected HTTP $status, got $($response.Status): $snippet"
+}
+
+# ---------------------------------------------------------------------------
+# Setup: throwaway Postgres + migrations + API
+# ---------------------------------------------------------------------------
+
+Write-Host ''
+Write-Host 'FieldNotes smoke test' -ForegroundColor Cyan
+Write-Host '---------------------' -ForegroundColor Cyan
+
+try {
+  New-Item -ItemType Directory -Force $logDir | Out-Null
+
+  docker info --format '{{.ServerVersion}}' 2>$null | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Docker is not running. Start Docker Desktop and try again.' }
+
+  $pgPort = Get-FreePort
+  $pgPassword = [guid]::NewGuid().ToString('N')
+  Write-Host "Setup: starting a throwaway Postgres ($container, port $pgPort)..."
+  docker run -d --rm --name $container -p "127.0.0.1:${pgPort}:5432" `
+    -e POSTGRES_USER=smoke -e "POSTGRES_PASSWORD=$pgPassword" -e POSTGRES_DB=fieldnotes_smoke `
+    postgres:16-alpine | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Could not start the Postgres container.' }
+  $ready = $false
+  for ($i = 0; $i -lt 60 -and -not $ready; $i++) {
+    docker exec $container pg_isready -h 127.0.0.1 -U smoke -d fieldnotes_smoke 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) { $ready = $true } else { Start-Sleep -Seconds 1 }
+  }
+  if (-not $ready) { throw 'Postgres did not become ready in 60 seconds.' }
+
+  $apiPort = Get-FreePort
+  Set-TempEnv 'DATABASE_URL' "postgresql://smoke:$pgPassword@127.0.0.1:$pgPort/fieldnotes_smoke"
+  Set-TempEnv 'API_PORT' "$apiPort"
+  Set-TempEnv 'JWT_SECRET' ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N'))
+
+  if (-not $SkipBuild) {
+    Write-Host 'Setup: building (pnpm build)...'
+    $buildLog = Join-Path $logDir 'build.log'
+    cmd /c "pnpm build > `"$buildLog`" 2>&1"
+    if ($LASTEXITCODE -ne 0) { throw "Build failed. See $buildLog" }
+  }
+
+  Write-Host 'Setup: applying database migrations...'
+  $migrateLog = Join-Path $logDir 'migrate.log'
+  cmd /c "pnpm --filter @fieldnotes/api exec prisma migrate deploy > `"$migrateLog`" 2>&1"
+  if ($LASTEXITCODE -ne 0) { throw "Migrations failed. See $migrateLog" }
+
+  Write-Host "Setup: starting the API on port $apiPort..."
+  $apiProcess = Start-Process node -ArgumentList 'apps/api/dist/main.js' -WorkingDirectory $root -PassThru -NoNewWindow `
+    -RedirectStandardOutput (Join-Path $logDir 'api.log') -RedirectStandardError (Join-Path $logDir 'api-errors.log')
+  $script:baseUrl = "http://127.0.0.1:$apiPort"
+  $up = $false
+  for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+    if ($apiProcess.HasExited) { throw "The API stopped during startup. See $logDir\api-errors.log" }
+    $health = Invoke-Api GET '/health'
+    if ($health.Status -eq 200) { $up = $true } else { Start-Sleep -Seconds 1 }
+  }
+  if (-not $up) { throw 'The API did not answer /health within 60 seconds.' }
+  Write-Host ''
+
+  # -------------------------------------------------------------------------
+  # The steps
+  # -------------------------------------------------------------------------
+
+  $adminEmail = 'smoke.admin@example.com'; $adminPassword = 'smoke-admin-password-1'
+  $enumEmail = 'smoke.enumerator@example.com'; $enumPassword = 'smoke-enumerator-password-1'
+  $definition = @{
+    questions = @(
+      @{ id = 'household_size'; type = 'number'; label = 'Household size'; required = $true; min = 1 },
+      @{ id = 'water_source'; type = 'single_choice'; label = 'Main water source'; required = $true
+         choices = @(@{ id = 'piped'; label = 'Piped water' }, @{ id = 'well'; label = 'Well' }) },
+      @{ id = 'notes'; type = 'short_text'; label = 'Notes'; required = $false }
+    )
+  }
+  $submissionId = [guid]::NewGuid().ToString()
+  $collectedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+  $goodSubmission = @{ id = $submissionId; formVersionId = $null; answers = @{ household_size = 4; water_source = 'well'; notes = 'Smoke test' }; collectedAt = $collectedAt }
+
+  $admin = $null; $formId = $null; $versionId = $null; $enumId = $null; $enum = $null
+
+  Step 'Register the first admin' {
+    $r = Invoke-Api POST '/auth/register' @{ email = $adminEmail; password = $adminPassword; name = 'Smoke Admin' }
+    $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
+    if ($r.Json.user.role -ne 'ADMIN') { return "role is $($r.Json.user.role), expected ADMIN" }
+    $true
+  }
+
+  Step 'Log in as the admin' {
+    $r = Invoke-Api POST '/auth/login' @{ email = $adminEmail; password = $adminPassword }
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    $script:admin = $r.Json
+    if (-not $r.Json.refreshToken) { return 'no refresh token in the response' }
+    $true
+  }
+  $admin = $script:admin
+
+  Step 'Create a form' {
+    $r = Invoke-Api POST '/forms' @{ title = 'Smoke household survey' } $admin.accessToken
+    $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
+    $script:formId = $r.Json.id
+    $script:versionId = $r.Json.versions[0].id
+    $true
+  }
+  $formId = $script:formId; $versionId = $script:versionId
+  $goodSubmission.formVersionId = $versionId
+
+  Step 'Add the questions to the draft' {
+    $r = Invoke-Api PUT "/forms/$formId/versions/1" @{ schemaJson = $definition } $admin.accessToken
+    Expect $r 200
+  }
+
+  Step 'Publish the form' {
+    $r = Invoke-Api POST "/forms/$formId/versions/1/publish" $null $admin.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    if (-not $r.Json.publishedAt) { return 'publishedAt is empty' }
+    $true
+  }
+
+  Step 'Create an enumerator' {
+    $r = Invoke-Api POST '/users' @{ email = $enumEmail; password = $enumPassword; name = 'Smoke Enumerator'; role = 'ENUMERATOR' } $admin.accessToken
+    $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
+    $script:enumId = $r.Json.id
+    $true
+  }
+  $enumId = $script:enumId
+
+  Step 'Log in as the enumerator' {
+    $r = Invoke-Api POST '/auth/login' @{ email = $enumEmail; password = $enumPassword }
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    $script:enum = $r.Json
+    $true
+  }
+  $enum = $script:enum
+
+  Step 'Download forms on the phone (GET /sync/forms)' {
+    $r = Invoke-Api GET '/sync/forms' $null $enum.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    if (-not (@($r.Json.versions) | Where-Object { $_.id -eq $versionId })) { return 'the published version is not in the list' }
+    if (-not $r.Json.serverTime) { return 'no serverTime' }
+    $true
+  }
+
+  Step 'Upload a submission (expect created)' {
+    $r = Invoke-Api POST '/sync/submissions' @{ submissions = @($goodSubmission) } $enum.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    $status = @($r.Json.results)[0].status
+    if ($status -ne 'created') { return "status is '$status': $($r.Text)" }
+    $true
+  }
+
+  Step 'Upload the same submission again (expect duplicate)' {
+    $r = Invoke-Api POST '/sync/submissions' @{ submissions = @($goodSubmission) } $enum.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    $status = @($r.Json.results)[0].status
+    if ($status -ne 'duplicate') { return "status is '$status': $($r.Text)" }
+    $true
+  }
+
+  Step 'Upload a bad submission (expect rejected)' {
+    $bad = @{ id = [guid]::NewGuid().ToString(); formVersionId = $versionId; answers = @{ household_size = 0; water_source = 'river' }; collectedAt = $collectedAt }
+    $r = Invoke-Api POST '/sync/submissions' @{ submissions = @($bad) } $enum.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    $result = @($r.Json.results)[0]
+    if ($result.status -ne 'rejected') { return "status is '$($result.status)'" }
+    $script:stepNote = 'rejected because: ' + ((@($result.errors) | ForEach-Object { $_.code }) -join ', ')
+    $true
+  }
+
+  Step 'Fetch submissions as the admin' {
+    $r = Invoke-Api GET "/submissions?formId=$formId" $null $admin.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    $items = @($r.Json.items)
+    if ($items.Count -ne 1) { return "expected exactly 1 stored submission, found $($items.Count)" }
+    if ($items[0].id -ne $submissionId -or $items[0].enumeratorName -ne 'Smoke Enumerator') { return 'wrong submission returned' }
+    $true
+  }
+
+  Step 'Export the CSV' {
+    $r = Invoke-Api GET "/submissions/export.csv?formId=$formId" $null $admin.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    if ($r.Text -notmatch '"Household size"' -or $r.Text -notmatch [regex]::Escape($submissionId)) { return 'the CSV lacks the question column or the submission' }
+    if ($r.Text -notmatch '"Well"') { return 'the choice was not exported as its label' }
+    $true
+  }
+
+  Step 'Refresh the enumerator token (rotation)' {
+    $r = Invoke-Api POST '/auth/refresh' @{ refreshToken = $enum.refreshToken }
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    if ($r.Json.refreshToken -eq $enum.refreshToken) { return 'the refresh token was not rotated' }
+    $script:enum = $r.Json
+    $true
+  }
+  $enum = $script:enum
+
+  Step 'Deactivate the enumerator' {
+    $r = Invoke-Api POST "/users/$enumId/deactivate" $null $admin.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    if ($r.Json.isActive -ne $false) { return 'isActive is still true' }
+    $true
+  }
+
+  Step 'The deactivated enumerator is locked out (token, refresh and login)' {
+    $me = Invoke-Api GET '/me' $null $enum.accessToken
+    if ($me.Status -ne 401) { return "access token still works (HTTP $($me.Status))" }
+    $refresh = Invoke-Api POST '/auth/refresh' @{ refreshToken = $enum.refreshToken }
+    if ($refresh.Status -ne 401) { return "refresh token still works (HTTP $($refresh.Status))" }
+    $login = Invoke-Api POST '/auth/login' @{ email = $enumEmail; password = $enumPassword }
+    if ($login.Status -ne 401) { return "login still works (HTTP $($login.Status))" }
+    $true
+  }
+}
+catch {
+  Write-Host ''
+  Write-Host "[FAIL] Setup: $($_.Exception.Message)" -ForegroundColor Red
+  $script:results.Add([pscustomobject]@{ Name = 'Setup'; Passed = $false })
+}
+finally {
+  # Clean up everything this script started, whatever happened above.
+  if ($apiProcess -and -not $apiProcess.HasExited) { Stop-Process -Id $apiProcess.Id -Force -ErrorAction SilentlyContinue }
+  docker rm -f $container 2>$null | Out-Null
+  foreach ($name in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process') }
+}
+
+# ---------------------------------------------------------------------------
+# Summary
+# ---------------------------------------------------------------------------
+
+$passed = @($script:results | Where-Object { $_.Passed }).Count
+$failed = @($script:results | Where-Object { -not $_.Passed }).Count
+Write-Host ''
+if ($failed -eq 0 -and $passed -gt 0) {
+  Write-Host "SMOKE TEST PASSED: all $passed steps passed." -ForegroundColor Green
+  Remove-Item -Recurse -Force $logDir -ErrorAction SilentlyContinue
+  exit 0
+} else {
+  Write-Host "SMOKE TEST FAILED: $failed failed, $passed passed." -ForegroundColor Red
+  Write-Host "Logs: $logDir"
+  exit 1
+}

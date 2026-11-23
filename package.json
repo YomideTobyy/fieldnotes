@@ -21,6 +21,7 @@
     "shared:dev": "pnpm --filter @fieldnotes/shared dev",
     "test": "pnpm --filter @fieldnotes/shared build && pnpm -r test",
     "test:shared": "pnpm --filter @fieldnotes/shared test",
+    "smoke": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1",
     "db:migrate": "pnpm --filter @fieldnotes/api db:migrate",
     "db:generate": "pnpm --filter @fieldnotes/api db:generate",
     "db:studio": "pnpm --filter @fieldnotes/api db:studio",
