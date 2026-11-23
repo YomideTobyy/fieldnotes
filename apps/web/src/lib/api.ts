@@ -25,7 +25,7 @@ export interface ApiClient {
   /** Any authenticated GET, parsed as JSON. null on 401. */
   get<T>(path: string, accessToken: string): Promise<T | null>;
   /** An authenticated change. Returns the status and body (4xx included); throws on 5xx. */
-  send(method: 'GET' | 'POST' | 'PUT', path: string, accessToken: string, body?: unknown): Promise<ApiReply>;
+  send(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, accessToken: string, body?: unknown): Promise<ApiReply>;
   /**
    * An authenticated GET whose body is passed on as a stream (a file
    * download). No overall time limit: a large file may take a while.

@@ -14,8 +14,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
           <a href="/">Home</a>
           <a href="/forms">Forms</a>
           <a href="/submissions">Submissions</a>
-          {/* Built in the next phase. */}
-          <span title="Coming in Phase 3g">Users</span>
+          <a href="/users">Users</a>
         </nav>
         <span className="muted">{user.name}</span>
         <form method="post" action="/auth/logout">

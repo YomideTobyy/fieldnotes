@@ -513,3 +513,14 @@ blockquote {
     font-size: 0.9rem;
   }
 }
+
+/* An input with a button beside it (e.g. password + Generate) */
+.with-button {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.with-button input {
+  flex: 1;
+  min-width: 0;
+}

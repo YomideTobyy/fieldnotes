@@ -465,7 +465,7 @@ try {
   }
 
   if (-not $SkipBrowser) {
-    Step 'Web: in a real browser (Playwright + Edge): build and publish a form; read, export and preview data' {
+    Step 'Web: in a real browser (Playwright + Edge): forms, data and users' {
       Set-TempEnv 'E2E_BASE_URL' $script:webUrl
       Set-TempEnv 'E2E_ADMIN_EMAIL' $adminEmail
       Set-TempEnv 'E2E_ADMIN_PASSWORD' $adminPassword
@@ -477,7 +477,7 @@ try {
         return "the browser test failed (see $browserLog): $tail"
       }
       # A skipped test also exits 0: make sure both really ran.
-      if (-not (Select-String -Path $browserLog -Pattern '\b2 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
+      if (-not (Select-String -Path $browserLog -Pattern '\b3 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
         return "the browser tests did not all run (see $browserLog)"
       }
       $true

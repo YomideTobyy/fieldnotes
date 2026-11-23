@@ -25,8 +25,8 @@ with versioning, sync API, submissions API with CSV export, rotating refresh
 tokens and sessions, rate limiting, user management, env validation, CORS,
 GitHub Actions CI, and `pnpm smoke` (end-to-end check). Decisions are recorded
 in README.md under "Decisions".
-Phase 3: apps/worker (BullMQ jobs: exports and AI theme analysis of
-submissions) and apps/web (the admin web dashboard).
+Phase 3 complete: apps/worker (BullMQ jobs: exports and AI theme analysis
+of submissions) and apps/web (the admin web dashboard).
 - 3a done: worker skeleton (plain TypeScript + BullMQ, job contracts in
   packages/shared/src/jobs.ts, Zod-checked job data, retries, graceful
   shutdown, `ping` job, `pnpm worker:dev` / `pnpm worker:ping`).
@@ -55,4 +55,9 @@ submissions) and apps/web (the admin web dashboard).
   and downloads streamed through the web server (/exports/:id/download),
   AI preview page (sends nothing) and analysis results. Browser tests never
   start a (paid) analysis.
-- Next: 3g user management in the dashboard.
+- 3g done: user management (list, new user with a generated password,
+  rename, change role, reset password, deactivate/reactivate; your own page
+  offers nothing the API would refuse). Browser test checks each step from
+  a second browser (what the login page says to that user).
+Phase 4 (not started; wait for the user): apps/mobile (Expo), the
+enumerators' offline app using GET /sync/forms and POST /sync/submissions.

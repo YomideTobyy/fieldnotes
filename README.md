@@ -10,7 +10,7 @@ Offline-first survey and fieldwork collection platform.
 | Shared Zod schemas + types | `packages/shared` | Forms, answers, auth, sync, job contracts |
 | Database: Prisma schema, migrations, client | `packages/db` | Used by the API and the worker |
 | Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3c: exports and AI theme analysis as background jobs |
-| Web admin (Next.js 16) | `apps/web` | Phase 3f: sign-in, form builder, submissions, CSV exports, AI themes |
+| Web admin (Next.js 16) | `apps/web` | Phase 3 done: sign-in, form builder, submissions, CSV exports, AI themes, users |
 | Mobile (Expo) | `apps/mobile` | Planned |
 
 ## Running locally
@@ -81,7 +81,7 @@ Check it is up: open http://localhost:3000/health; it should show `{"status":"ok
 
 Check the worker: with `pnpm worker:dev` running, run `pnpm worker:ping hello` in another terminal. It adds a `ping` job to Redis and prints the worker's answer (`pong: hello`). Stop the worker with Ctrl+C: it finishes the jobs it's running first. Press Ctrl+C again to stop at once; any cancelled job goes back to the queue and runs again later.
 
-Open the dashboard: with the API (and Redis) running, start `pnpm web:dev` and go to http://localhost:3001. Sign in with an **admin** account; enumerators are turned away, because the dashboard is for admins only. Under **Forms** you can create a form, add and arrange its questions, save the draft and publish it. Each form also has **Submissions**, **Exports** (start a CSV, download it when ready) and **AI themes** (preview what would be sent, then analyse a text question). Next.js sends anonymous usage data to Vercel unless you turn it off once with `pnpm --filter @fieldnotes/web exec next telemetry disable`.
+Open the dashboard: with the API (and Redis) running, start `pnpm web:dev` and go to http://localhost:3001. Sign in with an **admin** account; enumerators are turned away, because the dashboard is for admins only. Under **Forms** you can create a form, add and arrange its questions, save the draft and publish it. Each form also has **Submissions**, **Exports** (start a CSV, download it when ready) and **AI themes** (preview what would be sent, then analyse a text question). Under **Users** you can create enumerators and admins, rename them, change roles, reset passwords, and deactivate or reactivate accounts. Next.js sends anonymous usage data to Vercel unless you turn it off once with `pnpm --filter @fieldnotes/web exec next telemetry disable`.
 
 ### Trying the API
 
@@ -199,7 +199,7 @@ This runs [scripts/smoke.ps1](scripts/smoke.ps1). It needs only Docker Desktop r
 3. Prints `[PASS]` or `[FAIL]` for every step and a final summary.
 4. Removes the containers and stops the API and the worker, even if a step fails.
 
-It also starts the built web dashboard and checks signing in and out. It then runs two **real browser tests** (Playwright, using the Microsoft Edge that comes with Windows; nothing is downloaded). One builds a form: add questions, catch a mistake, publish, and check that a new draft locks the published ids. The other uses the smoke test's own form: read a submission, export and download the CSV, and preview what an AI analysis would send (it never starts one, which would be a paid request). Add `-SkipBrowser` on a machine without Edge.
+It also starts the built web dashboard and checks signing in and out. It then runs three **real browser tests** (Playwright, using the Microsoft Edge that comes with Windows; nothing is downloaded). One builds a form: add questions, catch a mistake, publish, and check that a new draft locks the published ids. A second uses the smoke test's own form: read a submission, export and download the CSV, and preview what an AI analysis would send (it never starts one, which would be a paid request). A third manages a user, checking each step from a second browser: what the login page says to that user. Add `-SkipBrowser` on a machine without Edge.
 
 The exit code is 0 only if every step passed. Add `-SkipBuild` (`powershell -File scripts/smoke.ps1 -SkipBuild`) to reuse the current build. If something fails, the logs are kept and their folder is printed.
 
@@ -502,3 +502,22 @@ Choices made where the requirements left room. Each one names the safer option, 
   - Unit tests cover the download pass-through, byte for byte including Excel's byte order mark: it passes on only the safe headers, never caches, and refuses non-admins without asking the API. They also cover the export and analysis requests.
   - The browser test covers the whole flow in Edge.
   - Removing the auto-refresh did **not** fail the browser test: with one row, the worker finishes before the page needs to refresh. So the auto-refresh has its own test, in a simulated browser (jsdom) with a fake clock. It checks that refreshing happens while something is in progress, stops afterwards, and never starts when idle.
+
+### Web dashboard: users (Phase 3g)
+- **Users** lists every account: active first, then by role and name, with "(you)" next to your own.
+  - **New user** takes a name, an email, a role and a first password.
+  - **A user's page** changes name and role, sets a new password, and deactivates or reactivates the account.
+- **Generated passwords:**
+  - "Generate" makes a 16-character password in the admin's browser, from the browser's cryptographic random numbers. Letters and digits that are easy to confuse (0/O, 1/l/I) are left out, and it's shown in groups of four (`aB3d-Ef4g-…`) because it'll be read out or typed on a phone.
+  - Every character is equally likely: bytes that would favour some characters are skipped (no "modulo bias"), and a test checks this.
+  - The password is shown as text on purpose: the admin hands it to the person directly, since field workers may have no email, and there is no self-service reset.
+- **The admin rules stay with the API** (Phase 2f): you can't remove your own ADMIN role or deactivate yourself, and there's always at least one active admin. The dashboard simply doesn't offer what the API would refuse on your own page, and shows the API's message for anything else, such as the last active admin.
+- **What each change does:**
+  - A new password ends all of that user's sessions.
+  - Deactivating ends them at once, and their login then gets the same "Wrong email or password" as a wrong password, so it reveals nothing.
+  - Reactivating lets them sign in again, but old sessions stay ended.
+- **The browser test checks the other side.** In a second, separate browser it signs in as the new enumerator after each step:
+  1. With the first password: accepted, but turned away from the dashboard as a non-admin.
+  2. With the old password after a reset: refused.
+  3. With the right password after deactivation: refused.
+  4. After reactivation: accepted again.
