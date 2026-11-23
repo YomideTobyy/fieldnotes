@@ -10,7 +10,7 @@ Offline-first survey and fieldwork collection platform.
 | Shared Zod schemas + types | `packages/shared` | Forms, answers, auth, sync, job contracts |
 | Database: Prisma schema, migrations, client | `packages/db` | Used by the API and the worker |
 | Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3c: exports and AI theme analysis as background jobs |
-| Web admin (Next.js 16) | `apps/web` | Phase 3e: sign-in, form builder (create, edit drafts, publish) |
+| Web admin (Next.js 16) | `apps/web` | Phase 3f: sign-in, form builder, submissions, CSV exports, AI themes |
 | Mobile (Expo) | `apps/mobile` | Planned |
 
 ## Running locally
@@ -81,7 +81,7 @@ Check it is up: open http://localhost:3000/health; it should show `{"status":"ok
 
 Check the worker: with `pnpm worker:dev` running, run `pnpm worker:ping hello` in another terminal. It adds a `ping` job to Redis and prints the worker's answer (`pong: hello`). Stop the worker with Ctrl+C: it finishes the jobs it's running first. Press Ctrl+C again to stop at once; any cancelled job goes back to the queue and runs again later.
 
-Open the dashboard: with the API (and Redis) running, start `pnpm web:dev` and go to http://localhost:3001. Sign in with an **admin** account; enumerators are turned away, because the dashboard is for admins only. Under **Forms** you can create a form, add and arrange its questions, save the draft and publish it. Next.js sends anonymous usage data to Vercel unless you turn it off once with `pnpm --filter @fieldnotes/web exec next telemetry disable`.
+Open the dashboard: with the API (and Redis) running, start `pnpm web:dev` and go to http://localhost:3001. Sign in with an **admin** account; enumerators are turned away, because the dashboard is for admins only. Under **Forms** you can create a form, add and arrange its questions, save the draft and publish it. Each form also has **Submissions**, **Exports** (start a CSV, download it when ready) and **AI themes** (preview what would be sent, then analyse a text question). Next.js sends anonymous usage data to Vercel unless you turn it off once with `pnpm --filter @fieldnotes/web exec next telemetry disable`.
 
 ### Trying the API
 
@@ -199,7 +199,7 @@ This runs [scripts/smoke.ps1](scripts/smoke.ps1). It needs only Docker Desktop r
 3. Prints `[PASS]` or `[FAIL]` for every step and a final summary.
 4. Removes the containers and stops the API and the worker, even if a step fails.
 
-It also starts the built web dashboard and checks signing in and out. It then runs a **real browser test** of the form builder (Playwright, using the Microsoft Edge that comes with Windows; nothing is downloaded): create a form, add questions, catch a mistake, publish, and check that a new draft locks the published ids. Add `-SkipBrowser` on a machine without Edge.
+It also starts the built web dashboard and checks signing in and out. It then runs two **real browser tests** (Playwright, using the Microsoft Edge that comes with Windows; nothing is downloaded). One builds a form: add questions, catch a mistake, publish, and check that a new draft locks the published ids. The other uses the smoke test's own form: read a submission, export and download the CSV, and preview what an AI analysis would send (it never starts one, which would be a paid request). Add `-SkipBrowser` on a machine without Edge.
 
 The exit code is 0 only if every step passed. Add `-SkipBuild` (`powershell -File scripts/smoke.ps1 -SkipBuild`) to reuse the current build. If something fails, the logs are kept and their folder is printed.
 
@@ -479,3 +479,26 @@ Choices made where the requirements left room. Each one names the safer option, 
   - Unit tests cover the editor logic (ids, locks, validation, type switching) and the server commands (argument checks, API errors, ended sessions).
   - The browser test in `apps/web/e2e` runs in `pnpm smoke`. It isn't part of CI, because that would need a browser download on every run.
   - Breaking the editor's automatic ids makes the browser test fail, which shows it really exercises the page.
+
+### Web dashboard: data, exports and AI themes (Phase 3f)
+- **Each form has tabs:** Questions, Submissions, Exports and AI themes. **Submissions** in the top menu lists every form's interviews, with a form filter.
+- **Submissions:**
+  - 25 per page, newest first.
+  - "Next page" passes on the API's cursor (Phase 2d), so pages never shift while new interviews arrive.
+  - One submission shows each answer next to its question, **worded as in the version the enumerator used**.
+  - Answers are shown by the same shared function the CSV export uses (`formatAnswer`), so choices appear as their labels and yes/no as words, exactly as in the file.
+- **Exports:**
+  - "Export CSV" starts a background export. If one is already in progress for the form, you get that one.
+  - The list shows status, rows, size and expiry, and **updates by itself every 3 seconds** while something is in progress.
+  - **Downloads go through the web server** (`/exports/:id/download`), because the browser never talks to the API. The web server checks the session and that the user is an admin, asks the API with the session's token, and **streams** the file on without holding it in memory. It sends `Cache-Control: no-store`, so the browser doesn't keep a copy of personal data. Made-up ids are refused before the API is asked.
+- **AI themes:**
+  - The page lists the form's text questions. Personal ones are shown as "never sent".
+  - **Preview and analyse** shows the 10 most recent answers side by side: as collected, and exactly as they would be sent. It uses the same code as the analysis, with a count of what was removed.
+  - **Opening the preview sends nothing.** "Run the analysis" asks for confirmation (it's a paid request), then opens the analysis, which updates by itself until the themes arrive.
+  - Each theme shows its answer count, its checked quotes, and links to the submissions behind it.
+  - A note reminds that themes are suggestions to check, not facts.
+- **The buttons are server actions,** like the form builder's: each checks the session and its arguments, and shows the API's own message when it refuses (for example a personal question, or "no answers yet").
+- **Tests:**
+  - Unit tests cover the download pass-through, byte for byte including Excel's byte order mark: it passes on only the safe headers, never caches, and refuses non-admins without asking the API. They also cover the export and analysis requests.
+  - The browser test covers the whole flow in Edge.
+  - Removing the auto-refresh did **not** fail the browser test: with one row, the worker finishes before the page needs to refresh. So the auto-refresh has its own test, in a simulated browser (jsdom) with a fake clock. It checks that refreshing happens while something is in progress, stops afterwards, and never starts when idle.

@@ -19,7 +19,7 @@ const formIdSchema = z.uuid();
 const versionSchema = z.int().min(1).max(1_000_000_000);
 
 /** Turns an API reply into a result: the API's own message and field issues. */
-function failure(reply: ApiReply): CommandResult {
+export function failure(reply: ApiReply): CommandResult {
   if (reply.status === 401) return { ok: false, sessionEnded: true };
   const body = (reply.body ?? {}) as { message?: unknown; issues?: unknown };
   const issues = Array.isArray(body.issues)

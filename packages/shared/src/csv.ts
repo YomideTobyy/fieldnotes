@@ -82,8 +82,11 @@ export function exportRow(questions: Question[], row: ExportableSubmission): str
   ]);
 }
 
-/** How an answer appears in the CSV: choices as their labels, yes/no as words. */
-function formatAnswer(question: Question, value: unknown): string | number {
+/**
+ * How an answer is shown: choices as their labels, yes/no as words. Used by
+ * the CSV export and the dashboard, so both show answers the same way.
+ */
+export function formatAnswer(question: Question, value: unknown): string | number {
   if (value === null || value === undefined) {
     return '';
   }

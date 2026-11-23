@@ -1,7 +1,7 @@
 import type { PublicUser } from '@fieldnotes/shared';
 import { Redis } from 'ioredis';
 import { cookies } from 'next/headers';
-import { redirect } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { createApiClient, type ApiClient } from './api';
 import { SESSION_COOKIE, loginPageUrl } from './auth-flow';
 import { webEnv } from './env';
@@ -59,4 +59,16 @@ export async function requireAdmin(): Promise<AdminSession> {
     redirect(loginPageUrl('not_admin'));
   }
   return { user, accessToken };
+}
+
+/**
+ * GET from the API for a page: the body, or the right page for a problem
+ * (login page when the session ended, "not found" for 404).
+ */
+export async function load<T>(path: string, accessToken: string): Promise<T> {
+  const reply = await services().api.send('GET', path, accessToken);
+  if (reply.status === 401) redirect(loginPageUrl('expired'));
+  if (reply.status === 404 || reply.status === 400) notFound();
+  if (reply.status >= 300) throw new Error(`GET ${path} answered ${reply.status}`);
+  return reply.body as T;
 }

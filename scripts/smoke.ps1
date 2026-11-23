@@ -465,18 +465,21 @@ try {
   }
 
   if (-not $SkipBrowser) {
-    Step 'Web: build, check and publish a form in a real browser (Playwright + Edge)' {
+    Step 'Web: in a real browser (Playwright + Edge): build and publish a form; read, export and preview data' {
       Set-TempEnv 'E2E_BASE_URL' $script:webUrl
       Set-TempEnv 'E2E_ADMIN_EMAIL' $adminEmail
       Set-TempEnv 'E2E_ADMIN_PASSWORD' $adminPassword
+      Set-TempEnv 'E2E_DATA_FORM_TITLE' 'Smoke household survey'
       $browserLog = Join-Path $logDir 'browser.log'
       cmd /c "pnpm --filter @fieldnotes/web exec playwright test --output `"$logDir\playwright`" > `"$browserLog`" 2>&1"
       if ($LASTEXITCODE -ne 0) {
         $tail = (Get-Content $browserLog -Tail 15) -join ' | '
         return "the browser test failed (see $browserLog): $tail"
       }
-      # A skipped test also exits 0: make sure it really ran.
-      if (-not (Select-String -Path $browserLog -Pattern '\b1 passed\b' -Quiet)) { return "the browser test did not run (see $browserLog)" }
+      # A skipped test also exits 0: make sure both really ran.
+      if (-not (Select-String -Path $browserLog -Pattern '\b2 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
+        return "the browser tests did not all run (see $browserLog)"
+      }
       $true
     }
   }

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { loginPageUrl } from '../../../../lib/auth-flow';
 import { typeLabel } from '../../../../lib/form-editing';
 import { requireAdmin, services } from '../../../../lib/server';
+import { FormTabs } from '../../../../components/form-tabs';
 import { FormEditor } from './form-editor';
 import { StartDraftButton } from './start-draft';
 
@@ -30,6 +31,7 @@ export default async function FormPage({ params }: { params: Promise<{ id: strin
       </p>
       <h1>{form.title}</h1>
       {form.description && <p className="muted">{form.description}</p>}
+      <FormTabs formId={form.id} current="questions" />
 
       <h2>Versions</h2>
       <div className="card">

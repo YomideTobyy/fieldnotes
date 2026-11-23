@@ -26,6 +26,11 @@ export interface ApiClient {
   get<T>(path: string, accessToken: string): Promise<T | null>;
   /** An authenticated change. Returns the status and body (4xx included); throws on 5xx. */
   send(method: 'GET' | 'POST' | 'PUT', path: string, accessToken: string, body?: unknown): Promise<ApiReply>;
+  /**
+   * An authenticated GET whose body is passed on as a stream (a file
+   * download). No overall time limit: a large file may take a while.
+   */
+  download(path: string, accessToken: string): Promise<Response>;
 }
 
 export interface ApiReply {
@@ -97,6 +102,16 @@ export function createApiClient(baseUrl: string, fetchImpl: Fetch = fetch): ApiC
         parsed = text;
       }
       return { status: res.status, body: parsed };
+    },
+    async download(path, accessToken) {
+      try {
+        return await fetchImpl(`${baseUrl}${path}`, {
+          headers: { authorization: `Bearer ${accessToken}` },
+          cache: 'no-store',
+        });
+      } catch (error) {
+        throw new ApiUnavailableError(`The FieldNotes API at ${baseUrl} is not reachable (${(error as Error).message}).`);
+      }
     },
   };
 }

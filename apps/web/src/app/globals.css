@@ -383,3 +383,133 @@ label.inline {
   padding: 0.75rem 0;
   border-top: 1px solid var(--border);
 }
+
+/* Form sections, data pages */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border);
+  margin: 1rem 0;
+}
+
+.tabs a {
+  padding: 0.45rem 0.8rem;
+  text-decoration: none;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+
+.tabs a[aria-current='page'] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.badge.failed {
+  border-color: var(--danger-text);
+  color: var(--danger-text);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.mono {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 0.9em;
+  word-break: break-all;
+}
+
+.small-text {
+  font-size: 0.9rem;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1.25rem;
+}
+
+.facts dt,
+.answers dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.answers > div {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.answers > div:last-child {
+  border-bottom: none;
+}
+
+.answers dd {
+  margin: 0.15rem 0 0;
+  white-space: pre-wrap;
+}
+
+.plain-list {
+  list-style: none;
+  margin: 0;
+}
+
+.plain-list li {
+  padding: 0.4rem 0;
+}
+
+table.preview td {
+  vertical-align: top;
+  width: 50%;
+  white-space: pre-wrap;
+}
+
+.theme {
+  margin: 1rem 0;
+}
+
+.theme h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1.05rem;
+}
+
+blockquote {
+  margin: 0.5rem 0;
+  padding: 0.3rem 0.8rem;
+  border-left: 3px solid var(--accent);
+  color: var(--muted);
+}
+
+.action {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.inline-notice {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .facts {
+    grid-template-columns: 1fr;
+  }
+
+  th,
+  td {
+    padding: 0.4rem 0.25rem;
+    font-size: 0.9rem;
+  }
+}

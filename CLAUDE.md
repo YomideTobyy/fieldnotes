@@ -50,4 +50,9 @@ submissions) and apps/web (the admin web dashboard).
   component validated with the shared Zod rules, locked ids/types after
   publishing, server actions that re-check the session and arguments).
   Playwright browser test (apps/web/e2e, Edge) runs in `pnpm smoke`, not CI.
-- Next: 3f submissions/exports/analyses views, 3g users.
+- 3f done: form tabs (Questions, Submissions, Exports, AI themes),
+  submissions list/detail (shared formatAnswer), exports with auto-refresh
+  and downloads streamed through the web server (/exports/:id/download),
+  AI preview page (sends nothing) and analysis results. Browser tests never
+  start a (paid) analysis.
+- Next: 3g user management in the dashboard.
