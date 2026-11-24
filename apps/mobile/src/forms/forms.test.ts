@@ -3,7 +3,7 @@ import type { SyncFormsResponse, SyncFormVersion } from '@fieldnotes/shared';
 import { describe, expect, it } from 'vitest';
 import { nodeSqlite } from '../db/node-sqlite';
 import { migrate, SCHEMA_VERSION } from '../db/sql';
-import { getMeta, getVersion, listForms, saveVersions } from './form-store';
+import { getMeta, getVersion, listForms, saveVersions, switchServer } from './form-store';
 import { lastFormsSync, syncForms } from './sync-forms';
 
 const SERVER = 'http://192.168.18.3:3001';
@@ -55,8 +55,9 @@ describe('stored forms', () => {
     const w2 = version(water, 2);
     const h1 = version(health, 1, 'Health check');
 
-    expect(await saveVersions(db, [w1, h1])).toBe(2);
-    expect(await saveVersions(db, [w1, w2])).toBe(1); // w1 again: not stored twice
+    await switchServer(db, SERVER);
+    expect(await saveVersions(db, [w1, h1], SERVER)).toBe(2);
+    expect(await saveVersions(db, [w1, w2], SERVER)).toBe(1); // w1 again: not stored twice
 
     expect(await listForms(db)).toEqual([
       expect.objectContaining({ title: 'Health check', version: 1, questionCount: 2 }),

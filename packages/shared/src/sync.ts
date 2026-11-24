@@ -132,3 +132,33 @@ export interface SyncSubmissionsResponse {
   results: SyncSubmissionResult[];
   summary: { created: number; duplicate: number; rejected: number };
 }
+
+/**
+ * The response, as the phone reads it. Error codes are read as any string, so
+ * an older app keeps working when the server learns a new code.
+ */
+const syncItemErrorSchema = z.object({
+  questionId: z.string().nullable(),
+  code: z.string(),
+  message: z.string(),
+});
+export const syncSubmissionsResponseSchema = z.object({
+  results: z.array(
+    z.discriminatedUnion('status', [
+      z.object({ index: z.number().int(), id: z.string(), status: z.literal('created') }),
+      z.object({ index: z.number().int(), id: z.string(), status: z.literal('duplicate') }),
+      z.object({
+        index: z.number().int(),
+        id: z.string().nullable(),
+        status: z.literal('rejected'),
+        errors: z.array(syncItemErrorSchema),
+      }),
+    ]),
+  ),
+  summary: z.object({
+    created: z.number().int(),
+    duplicate: z.number().int(),
+    rejected: z.number().int(),
+  }),
+});
+export type SyncSubmissionsResponseParsed = z.infer<typeof syncSubmissionsResponseSchema>;

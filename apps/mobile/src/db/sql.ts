@@ -37,6 +37,27 @@ const MIGRATIONS: string[] = [
     value TEXT NOT NULL
   );
   `,
+  // 2: interviews filled in on this phone (drafts, waiting to send, sent), and
+  // which server each downloaded form came from.
+  `
+  ALTER TABLE form_versions ADD COLUMN server_url TEXT NOT NULL DEFAULT '';
+  UPDATE form_versions SET server_url = COALESCE((SELECT value FROM meta WHERE key = 'server_url'), '');
+  CREATE TABLE interviews (
+    id              TEXT PRIMARY KEY NOT NULL,  -- made on the phone; the submission id on the server
+    user_id         TEXT NOT NULL,              -- who filled it in (only they can send it)
+    form_version_id TEXT NOT NULL,
+    form_title      TEXT NOT NULL,              -- copied, so lists work even without the form
+    form_version    INTEGER NOT NULL,
+    answers         TEXT NOT NULL,              -- JSON: { questionId: answer }
+    status          TEXT NOT NULL CHECK (status IN ('draft', 'queued', 'sent', 'rejected')),
+    started_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    finished_at     TEXT,                       -- when it was completed: sent as collectedAt
+    sent_at         TEXT,
+    problems        TEXT                        -- JSON: why the server refused it (status rejected)
+  );
+  CREATE INDEX interviews_by_user ON interviews (user_id, status, finished_at);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

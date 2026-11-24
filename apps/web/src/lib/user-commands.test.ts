@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ApiClient, ApiReply } from './api';
 import { generatePassword, PASSWORD_ALPHABET } from './passwords';
-import { createUser, resetPassword, setActive, updateUser } from './user-commands';
+import { createUser, replaceJoinCode, resetPassword, setActive, turnOffJoinCode, updateUser } from './user-commands';
 
 function fakeApi(reply: ApiReply) {
   const calls: unknown[][] = [];
@@ -94,5 +94,20 @@ describe('generated passwords', () => {
     };
     expect(generatePassword(4, random)).toBe('aaaa');
     expect(calls).toBe(2);
+  });
+
+  it('join code: replace and turn off call the API, and pass on refusals', async () => {
+    const replaced = fakeApi({ status: 200, body: { code: 'K7MPQ2XR', createdAt: new Date().toISOString() } });
+    expect(await replaceJoinCode(replaced.api, 't')).toEqual({ ok: true });
+    expect(replaced.calls).toEqual([['POST', '/join-code']]);
+
+    const off = fakeApi({ status: 204, body: null });
+    expect(await turnOffJoinCode(off.api, 't')).toEqual({ ok: true });
+    expect(off.calls).toEqual([['DELETE', '/join-code']]);
+
+    const ended = fakeApi({ status: 401, body: null });
+    expect(await replaceJoinCode(ended.api, 't')).toEqual({ ok: false, sessionEnded: true });
+    const refused = fakeApi({ status: 403, body: { message: 'Forbidden resource' } });
+    expect(await turnOffJoinCode(refused.api, 't')).toMatchObject({ ok: false, message: 'Forbidden resource' });
   });
 });

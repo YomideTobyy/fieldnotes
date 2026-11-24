@@ -50,6 +50,48 @@ export const registerSchema = z.object({
 });
 export type RegisterInput = z.infer<typeof registerSchema>;
 
+// ---------------------------------------------------------------------------
+// Join codes: people create their own ENUMERATOR account in the mobile app
+// with a code an admin shares with the field team.
+// ---------------------------------------------------------------------------
+
+/** Letters and digits that can't be mistaken for each other (no 0/O, 1/I/L). */
+export const JOIN_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const JOIN_CODE_LENGTH = 8;
+
+/** " k7mp-q2xr " -> "K7MPQ2XR": how codes are stored and compared. */
+export function normalizeJoinCode(input: string): string {
+  return input.toUpperCase().replace(/[\s-]+/g, '');
+}
+
+/** "K7MPQ2XR" -> "K7MP-Q2XR": easier to read out and type. */
+export function formatJoinCode(code: string): string {
+  return code.replace(/(.{4})(?=.)/g, '$1-');
+}
+
+/** What the person types; the server compares it normalized. */
+export const joinCodeInputSchema = z
+  .string()
+  .max(64)
+  .transform(normalizeJoinCode)
+  .pipe(z.string().min(1, 'Required'));
+
+/** POST /auth/join: creates an ENUMERATOR account with the server's join code. */
+export const joinSchema = z.object({
+  email: emailSchema,
+  password: newPasswordSchema,
+  name: nameSchema,
+  joinCode: joinCodeInputSchema,
+});
+export type JoinInput = z.infer<typeof joinSchema>;
+
+/** GET/POST /join-code (admin only). code null: sign-up from the app is off. */
+export const joinCodeStatusSchema = z.object({
+  code: z.string().nullable(),
+  createdAt: z.iso.datetime().nullable(),
+});
+export type JoinCodeStatus = z.infer<typeof joinCodeStatusSchema>;
+
 /**
  * POST /auth/login. The password only gets a max length, not the new-password rules:
  * a wrong login must always produce the same generic 401, never a hint about the rules.

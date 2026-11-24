@@ -11,17 +11,21 @@
     "export:web": "expo export --platform web --output-dir dist-web",
     "serve:web": "node scripts/serve-web.mjs",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "build:apk": "npx eas-cli@27.5.0 build --platform android --profile preview"
   },
   "dependencies": {
     "@fieldnotes/shared": "workspace:*",
     "expo": "58.0.23",
+    "expo-build-properties": "~58.0.12",
     "expo-constants": "~58.0.16",
+    "expo-crypto": "58.0.7",
     "expo-linking": "~58.0.17",
     "expo-router": "~58.0.32",
     "expo-secure-store": "~58.0.3",
     "expo-sqlite": "~58.0.18",
     "expo-status-bar": "~58.0.5",
+    "expo-system-ui": "~58.0.7",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",

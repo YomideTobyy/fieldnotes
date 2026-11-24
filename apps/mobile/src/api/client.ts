@@ -2,9 +2,11 @@ import {
   authResponseSchema,
   publicUserSchema,
   syncFormsResponseSchema,
+  syncSubmissionsResponseSchema,
   type AuthResponse,
   type PublicUser,
   type SyncFormsResponse,
+  type SyncSubmissionsResponseParsed,
 } from '@fieldnotes/shared';
 
 // Talking to the FieldNotes API from the phone. Plain functions over fetch,
@@ -36,6 +38,18 @@ export class ServerError extends Error {
 
 export type LoginResult = AuthResponse | 'invalid' | 'rate_limited';
 
+/** Creating an account: signed in, or why not (with the server's explanation). */
+export type JoinResult =
+  | AuthResponse
+  | { refused: 'join_code' | 'email_taken' | 'rate_limited'; message: string };
+
+export interface JoinDetails {
+  name: string;
+  email: string;
+  password: string;
+  joinCode: string;
+}
+
 export interface ApiClient {
   readonly serverUrl: string;
   login(email: string, password: string): Promise<LoginResult>;
@@ -46,6 +60,10 @@ export interface ApiClient {
   me(accessToken: string): Promise<PublicUser | null>;
   /** GET /sync/forms: versions published since `since`. null: the token is not accepted. */
   syncForms(accessToken: string, since: string | undefined): Promise<SyncFormsResponse | null>;
+  /** POST /auth/join: creates an ENUMERATOR account with the server's join code. */
+  join(details: JoinDetails): Promise<JoinResult>;
+  /** POST /sync/submissions: one result per interview. null: the token is not accepted. */
+  submit(accessToken: string, submissions: unknown[]): Promise<SyncSubmissionsResponseParsed | null>;
 }
 
 /**
@@ -129,6 +147,24 @@ export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, tim
       if (res.status === 401) return null;
       if (!res.ok) throw new ServerError(await messageOf(res), res.status);
       return syncFormsResponseSchema.parse(await res.json());
+    },
+    async join(details) {
+      const res = await post('/auth/join', details);
+      if (res.status === 403) return { refused: 'join_code', message: await messageOf(res) };
+      if (res.status === 409) return { refused: 'email_taken', message: await messageOf(res) };
+      if (res.status === 429) return { refused: 'rate_limited', message: await messageOf(res) };
+      if (!res.ok) throw new ServerError(await messageOf(res), res.status);
+      return authResponseSchema.parse(await res.json());
+    },
+    async submit(accessToken, submissions) {
+      const res = await call('/sync/submissions', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ submissions }),
+      });
+      if (res.status === 401) return null;
+      if (!res.ok) throw new ServerError(await messageOf(res), res.status);
+      return syncSubmissionsResponseSchema.parse(await res.json());
     },
   };
 }

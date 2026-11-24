@@ -53,6 +53,16 @@ export async function resetPasswordAction(userId: string, _previous: UserFormSta
   return asState(result, 'Password changed. All of this user\'s sessions have ended: they sign in again with the new password.');
 }
 
+export async function replaceJoinCodeAction() {
+  const { accessToken } = await requireAdmin();
+  return settle(await commands.replaceJoinCode(services().api, accessToken));
+}
+
+export async function turnOffJoinCodeAction() {
+  const { accessToken } = await requireAdmin();
+  return settle(await commands.turnOffJoinCode(services().api, accessToken));
+}
+
 export async function setActiveAction(userId: string, active: boolean) {
   const { accessToken } = await requireAdmin();
   return settle(await commands.setActive(services().api, accessToken, userId, active));

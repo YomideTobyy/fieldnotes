@@ -39,6 +39,7 @@ model User {
   sessions          Session[]
   exportsRequested  Export[]
   analysesRequested Analysis[]
+  joinCodesCreated  JoinCode[]
 }
 
 // One login on one device. Revoking it ends every token it issued: logout,
@@ -213,4 +214,18 @@ model Analysis {
   // At most one analysis in progress per question.
   @@unique([formId, questionId], map: "Analysis_one_in_progress_per_question", where: raw("(status = ANY (ARRAY['QUEUED'::\"AnalysisStatus\", 'RUNNING'::\"AnalysisStatus\"]))"))
   @@index([formId, createdAt])
+}
+
+// The code people type to create their own ENUMERATOR account in the mobile
+// app. At most one row (a CHECK keeps id = 1): no row means sign-up is off.
+// Admins share the code with their field team and can replace it at any time;
+// accounts already created keep working.
+model JoinCode {
+  id          Int      @id @default(1)
+  // Stored normalized: upper-case letters and digits only ("K7MPQ2XR").
+  code        String
+  createdById String   @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
 }

@@ -524,3 +524,12 @@ blockquote {
   flex: 1;
   min-width: 0;
 }
+
+/* The join code for sign-up in the app: big enough to read out to a team. */
+.join-code {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 1.6rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  margin: 0.5rem 0;
+}

@@ -11,13 +11,28 @@
       "supportsTablet": true
     },
     "android": {
-      "package": "org.fieldnotes.app"
+      "package": "org.fieldnotes.app",
+      "versionCode": 1,
+      "allowBackup": false
     },
     "web": {
       "bundler": "metro",
       "output": "single"
     },
-    "plugins": ["expo-router", "expo-secure-store", "expo-status-bar"],
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-status-bar",
+      "expo-sqlite",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ],
     "experiments": {
       "typedRoutes": false
     }

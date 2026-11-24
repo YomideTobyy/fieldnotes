@@ -26,7 +26,7 @@ export async function syncForms(
   await switchServer(db, serverUrl);
   const since = (await getMeta(db, 'forms_since')) ?? undefined;
   const response = await fetchSince(since);
-  const added = await saveVersions(db, response.versions);
+  const added = await saveVersions(db, response.versions, serverUrl);
   await setMeta(db, 'forms_since', response.serverTime);
   await setMeta(db, 'forms_synced_at', response.serverTime);
   return { added, forms: await listForms(db), syncedAt: response.serverTime };

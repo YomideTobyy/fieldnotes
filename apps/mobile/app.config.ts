@@ -16,6 +16,8 @@ if (existsSync(rootEnv)) {
   process.loadEnvFile(rootEnv);
 }
 
+const apiUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: config.name ?? 'FieldNotes',
@@ -23,6 +25,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   extra: {
     ...config.extra,
     apiPort: Number(process.env.API_PORT) || 3000,
-    apiUrl: process.env.EXPO_PUBLIC_API_URL?.trim() || null,
+    // Left out when not set. (Not null: Expo turns a null here into {} on the
+    // phone, which once crashed the sign-in screen.)
+    ...(apiUrl ? { apiUrl } : {}),
   },
 });

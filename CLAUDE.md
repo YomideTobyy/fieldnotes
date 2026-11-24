@@ -68,5 +68,13 @@ GET /sync/forms and POST /sync/submissions.
   uses a small SqlDb interface, tested with node:sqlite), synced with the
   server's serverTime as the position, versions stored once by id, cleared
   when the server changes, schema versioned with PRAGMA user_version.
-- Next: 4c fill in forms offline (shared validateAnswers, drafts saved on
-  the phone), 4d upload queue (client UUIDs, per-item results), 4e polish.
+- 4c-4e done together (the user asked for one complete build, tested once):
+  sign-up in the app with a join code (user's choice: admin shares a code
+  from the dashboard's Users page; POST /auth/join, ENUMERATOR only, rate
+  limited; JoinCode table, one row), interviews on the phone (drafts saved
+  as you type, finish checked with shared validateAnswers, client UUIDs),
+  automatic sending queue (batches by count and UTF-8 size, per-item
+  results, split on 413, offline-safe), several accounts per phone, forms
+  kept per server, 30-day cleanup of sent ones, installable Android APK via
+  EAS Build (`pnpm mobile:apk`, cleartext HTTP allowed for LAN, backup off).
+Phase 4 complete. There is no Phase 5 in the plan yet: ask the user.

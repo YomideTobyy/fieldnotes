@@ -7,10 +7,12 @@ import { ConfigService } from '@nestjs/config';
 import {
   normalizeEmail,
   type AuthResponse,
+  type JoinInput,
   type LoginInput,
   type RegisterInput,
 } from '@fieldnotes/shared';
 import type { Env } from '../config/env.js';
+import { JoinCodesService } from '../join-codes/join-codes.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PasswordService } from '../users/password.service.js';
 import { toPublicUser, UsersService } from '../users/users.service.js';
@@ -28,6 +30,7 @@ export class AuthService {
     failuresPerEmailAndIp: number;
     failuresPerEmail: number;
     refreshPerIp: number;
+    joinPerIp: number;
   };
 
   constructor(
@@ -36,6 +39,7 @@ export class AuthService {
     private readonly passwords: PasswordService,
     private readonly sessions: SessionsService,
     private readonly limiter: RateLimiter,
+    private readonly joinCodes: JoinCodesService,
     config: ConfigService<Env, true>,
   ) {
     this.limits = {
@@ -44,6 +48,7 @@ export class AuthService {
       failuresPerEmailAndIp: config.get('LOGIN_FAILURES_PER_EMAIL_AND_IP', { infer: true }),
       failuresPerEmail: config.get('LOGIN_FAILURES_PER_EMAIL', { infer: true }),
       refreshPerIp: config.get('REFRESH_LIMIT_PER_IP', { infer: true }),
+      joinPerIp: config.get('JOIN_LIMIT_PER_IP', { infer: true }),
     };
   }
 
@@ -65,6 +70,29 @@ export class AuthService {
         throw new ForbiddenException('Registration is closed');
       }
       return this.users.insert({ ...rest, role: 'ADMIN', passwordHash }, tx);
+    });
+    return this.sessions.start(user);
+  }
+
+  /**
+   * Creates an ENUMERATOR account, if joinCode is the server's current join
+   * code, and signs it in. Every attempt counts against the caller's IP, so
+   * codes can't be guessed by trying many.
+   */
+  async join(input: JoinInput, ip: string): Promise<AuthResponse> {
+    const { windowMs, joinPerIp } = this.limits;
+    this.limiter.consume(`join-ip:${ipBucket(ip)}`, joinPerIp, windowMs, 'Too many sign-up attempts.');
+    // joinSchema has already normalized the code (and the email).
+    const { joinCode, password, email, name } = input;
+
+    // A wrong code is refused before any hashing work.
+    await this.joinCodes.check(joinCode);
+    const passwordHash = await this.passwords.hash(password);
+    const user = await this.prisma.$transaction(async (tx) => {
+      // Checked again under a lock: the code may have been replaced or turned
+      // off while the password was hashed.
+      await this.joinCodes.check(joinCode, tx);
+      return this.users.insert({ email, name, role: 'ENUMERATOR', passwordHash }, tx);
     });
     return this.sessions.start(user);
   }

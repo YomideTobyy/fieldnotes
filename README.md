@@ -11,7 +11,7 @@ Offline-first survey and fieldwork collection platform.
 | Database: Prisma schema, migrations, client | `packages/db` | Used by the API and the worker |
 | Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3c: exports and AI theme analysis as background jobs |
 | Web admin (Next.js 16) | `apps/web` | Phase 3 done: sign-in, form builder, submissions, CSV exports, AI themes, users |
-| Mobile (Expo SDK 58, React Native) | `apps/mobile` | Phase 4b: sign-in, forms downloaded to the phone (SQLite), usable offline |
+| Mobile (Expo SDK 58, React Native) | `apps/mobile` | Phase 4 complete: sign in or create an account (join code), forms on the phone, interviews filled in offline and sent automatically; installable Android app (APK) |
 
 ## Running locally
 
@@ -88,7 +88,26 @@ Try the mobile app on your phone:
 2. Put the phone and this computer on the **same Wi-Fi**, and keep the API running (`pnpm api:dev`).
 3. Run `pnpm mobile:start` and scan the QR code it shows: with the iPhone camera, or from inside Expo Go on Android.
 4. The sign-in screen fills in the **server address** by itself: the computer running Expo, which Expo already knows from the QR code, with the API's port (`API_PORT` from `.env`). Change it only if your API runs elsewhere. The first time, Windows Firewall asks whether Node.js may accept connections: allow it on **private** networks only.
-5. Sign in with an enumerator (or admin) account.
+5. Sign in with an enumerator (or admin) account, or tap **Create an account**: first turn on sign-up under **Users** in the dashboard, then type the join code it shows.
+6. Open a form, tap **Start interview**, fill it in and tap **Finish interview**. It's sent by itself; with no connection it waits on the phone and goes as soon as there is one (or tap **Send now**).
+
+### The Android app (installable APK)
+
+Expo Go is for developing. To put FieldNotes on phones as a normal app, build an **APK** (an Android install file) with Expo's build service, **EAS Build**. The build runs on Expo's servers, so you don't need Android Studio. The free plan is enough.
+
+1. Create a free account at https://expo.dev/signup.
+2. In the repository folder, sign in and link the project (once):
+   ```powershell
+   npx eas-cli@27.5.0 login
+   cd apps/mobile
+   npx eas-cli@27.5.0 init
+   ```
+   If `init` says it can't write to the dynamic config, copy the `projectId` it prints into `apps/mobile/app.json`, under `expo.extra.eas.projectId`.
+3. Build: run `pnpm mobile:apk` (from the repository root). It takes about 10 to 20 minutes and ends with a link and a QR code to download the APK.
+4. On the phone, open the link, download the APK and install it. Android asks you, once, to allow installing apps from that source.
+5. Open FieldNotes and type the server address once, e.g. `192.168.18.3:3000`. The app remembers it. (An installed app can't know your computer's address the way Expo Go does.)
+
+To build the address in instead, set `EXPO_PUBLIC_API_URL` for the build: add an `env` entry to the `preview` profile in `apps/mobile/eas.json`. Your `.env` is never uploaded, because EAS leaves out everything `.gitignore` lists.
 
 ### Trying the API
 
@@ -206,7 +225,13 @@ This runs [scripts/smoke.ps1](scripts/smoke.ps1). It needs only Docker Desktop r
 3. Prints `[PASS]` or `[FAIL]` for every step and a final summary.
 4. Removes the containers and stops the API and the worker, even if a step fails.
 
-It also starts the built web dashboard and checks signing in and out. It then runs three **real browser tests** (Playwright, using the Microsoft Edge that comes with Windows; nothing is downloaded). One builds a form: add questions, catch a mistake, publish, and check that a new draft locks the published ids. A second uses the smoke test's own form: read a submission, export and download the CSV, and preview what an AI analysis would send (it never starts one, which would be a paid request). A third manages a user, checking each step from a second browser: what the login page says to that user. Add `-SkipBrowser` on a machine without Edge.
+It also turns on sign-up from the app (a join code) and creates an account with it; a wrong code must be refused. It starts the built web dashboard and checks signing in and out. It then runs four **real browser tests** (Playwright, using the Microsoft Edge that comes with Windows; nothing is downloaded). One builds a form: add questions, catch a mistake, publish, and check that a new draft locks the published ids. A second uses the smoke test's own form: read a submission, export and download the CSV, and preview what an AI analysis would send (it never starts one, which would be a paid request). A third manages a user, checking each step from a second browser: what the login page says to that user. A fourth turns sign-up on, replaces the join code, and turns it off.
+
+Then it builds the **mobile app for the web** and drives it at phone size, in two runs:
+- sign in, download forms, and go offline;
+- create an account with the join code and fill in interviews: one with mistakes that get caught, one while offline, and one left as a draft. Then send them.
+
+The last step checks, as the admin, that those interviews reached the server. Add `-SkipBrowser` on a machine without Edge.
 
 The exit code is 0 only if every step passed. Add `-SkipBuild` (`powershell -File scripts/smoke.ps1 -SkipBuild`) to reuse the current build. If something fails, the logs are kept and their folder is printed.
 
@@ -277,6 +302,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm worker:ping [message]` | Send a `ping` job and wait for the worker's answer |
 | `pnpm web:dev` | Run the admin dashboard on http://localhost:3001 with auto-reload |
 | `pnpm mobile:start` | Start the mobile app's development server (scan the QR code with Expo Go) |
+| `pnpm mobile:apk` | Build the installable Android app (APK) on Expo's servers (EAS Build; needs a free Expo account, see above) |
 | `pnpm ai:check` | Check that the AI key works (`OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` with `AI_PROVIDER=anthropic`): one tiny paid request with made-up answers |
 | `pnpm build` | Build every package in dependency order |
 | `pnpm test` | Run all tests: shared unit tests, the API's end-to-end tests on throwaway databases, and the worker's tests |
@@ -303,6 +329,9 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 - **The mobile app can't sign in.** Read the red box's heading:
   - **"Can't reach the server"** means nothing answered at the address shown. Check that `pnpm api:dev` is running, that the phone is on the same Wi-Fi, and the firewall (below). When the API starts, it prints the address phones should use (`from phones on the same network: http://…`).
   - **"Wrong email or password"** means the server answered and said no. The account may not exist in your dev database: `pnpm seed:dev` creates a test enumerator and prints its password.
+- **"Create an account" says "Join code not accepted"**: sign-up is off, or the code was replaced. In the dashboard, go to **Users**: the **Sign-up from the app** box shows the current code, or a button to turn sign-up on.
+- **Expo Go shows "undefined is not a function" in `server-address.ts`**: an older version of the app crashed when `EXPO_PUBLIC_API_URL` wasn't set. Phase 4 fixed it: pull the latest code and restart `pnpm mobile:start`.
+- **The installed APK says "Can't reach the server", but Expo Go works**: check the address typed in the app (an installed app can't fill it in by itself), that the API is running, and that the firewall rule below exists.
 - **Windows Firewall for the phone** (run in PowerShell **as administrator**; replace 3000 with your `API_PORT`):
   ```powershell
   # Only if Windows calls your home Wi-Fi "Public" (check with: Get-NetConnectionProfile)
@@ -588,3 +617,52 @@ Choices made where the requirements left room. Each one names the safer option, 
   - The storage code runs its **real SQL in Node's built-in SQLite**: the app's database code depends on a small interface, which `expo-sqlite` provides on phones and `node:sqlite` provides in tests. The tests cover the table setup, versions stored once, latest-per-form, the sync position, the overlap, a failed sync, and switching servers. Three deliberate bugs were all caught: ignoring the position, keeping another server's forms, and using the phone's clock.
   - The browser test signs in, sees the smoke form downloaded, opens its questions, goes back, then switches the browser **offline** and checks the forms stay with the offline message.
   - It also found a real navigation bug: going back from a form opened a *second* home screen on top of the first, which on a phone would pile up with every round trip. "‹ Forms" now goes back instead.
+
+### Mobile app: accounts, interviews and sending (Phase 4c-4e)
+- **Creating an account in the app needs a join code.** The choice was between open sign-up, admin approval and a join code. Open sign-up would let anyone who can reach the server read the forms and send fake answers. Approval makes people wait. A **join code** is low-friction and keeps strangers out:
+  - An admin turns sign-up on under **Users** in the dashboard and shares the code (e.g. `K7MP-Q2XR`) with the field team.
+  - **New code** stops the old one at once, and **Turn off sign-up** stops new accounts. Either way, accounts already created keep working.
+  - The code is 8 characters from 31 that can't be confused (no `0/O`, `1/I/L`): about 850 billion possibilities. It works in lower case, and with or without the dash.
+  - Sign-up only ever creates an **ENUMERATOR**. A `role` sent along is ignored, so nobody can make themselves an admin.
+  - Each IP gets 10 tries per 15 minutes (`JOIN_LIMIT_PER_IP`), right or wrong, so the code can't be guessed by trying many. It's compared in constant time, and a wrong code is refused before any password-hashing work.
+  - If an admin replaces the code while someone is signing up, the sign-up re-checks the code under a database lock, so no account is created with a code that just stopped working.
+  - One code at a time: a database rule allows only one row, with an 8-32 character upper-case code.
+  - `POST /auth/register` still only creates the **first admin**.
+- **Interviews are always saved on the phone first** (SQLite table `interviews`). Each goes `draft` -> `queued` -> `sent`, or ends up `rejected`. Nothing depends on a signal.
+  - **Drafts save as you type** (about 0.3 seconds after each change, and when you leave the screen). Leave, and continue later from **Not finished** on the home screen.
+  - **Finish** checks the answers with **the same code the server uses** (`validateAnswers` in `packages/shared`). The problems show at once, next to each question, even offline, e.g. `"Household size" must be a number`. Once you've tried to finish, they update as you fix them.
+  - Only real answers are sent: blank ones are left out and text is trimmed. A number box keeps what you typed while you type, so "2." on the way to "2.5" isn't lost. "2,5" counts as 2.5.
+  - **The id is made on the phone when the interview starts** (`expo-crypto`, a random UUID). It becomes the submission's id on the server. Sending twice (e.g. the answer got lost on a bad line) never stores it twice: the server answers `duplicate`, which the phone counts as sent.
+  - A **draft can be deleted** (after a confirmation). Finished interviews can't be changed or deleted on the phone: they're waiting to be sent.
+- **Sending happens by itself:** right after you finish, when the app opens or comes back on screen, and every 3 minutes while something is waiting. **Send now** and pull-to-refresh send at once.
+  - **One send at a time:** a second request waits for the run in progress.
+  - **Batches** stay within the server's limits: at most 100 interviews, and under 1 MB measured in real UTF-8 bytes. If the server still answers "too large", the batch is split in half and tried again. An interview too large on its own is marked, so it can't block the rest.
+  - **Each interview gets the server's own answer.** `created` or `duplicate` means sent. `rejected` keeps the server's reasons and shows the interview under **Needs fixing**, where it can be edited and finished again. If the server already holds that id with other content (`id_conflict`), finishing again gives it a new id.
+  - **Offline mid-way:** what was sent stays sent, and the rest waits. Trying again is always safe.
+- **Several accounts on one phone:** each sees and sends only their own interviews. Signing out with unsent work shows a warning first. The work stays on the phone and is sent when that account signs in again; the home screen tells other accounts it's there.
+- **Switching server never loses work.** Forms now record which server they came from, and the list shows only the current server's forms. Versions that an unsent interview still needs are kept; the rest are removed. (Phase 4b cleared everything.)
+- **Sent interviews are kept for 30 days**, so the count can be shown, and are then deleted from the phone. The server has them.
+- **Polish:**
+  - The server address is remembered after the first sign-in, for the installed app.
+  - Forms update when the app comes back on screen.
+  - Pull-to-refresh.
+  - Dark mode on Android (`expo-system-ui`).
+  - Screen-reader labels on every control and choice.
+- **The installable app (APK)** is built by **EAS Build** (`apps/mobile/eas.json`, profile `preview`; `pnpm mobile:apk`). The CLI is pinned to `eas-cli@27.5.0`, released more than two weeks ago.
+  - **Plain `http://` is allowed** (`usesCleartextTraffic`, through `expo-build-properties`). Installed Android apps block it by default, and a server on your Wi-Fi has no HTTPS certificate. For a real deployment, put the API behind HTTPS and turn this off.
+  - **Android backup is off** (`allowBackup: false`). The phone's database holds people's answers, and Android's cloud backup would otherwise copy it off the phone.
+  - **Checked locally** with `expo prebuild`: the generated Android manifest has `usesCleartextTraffic="true"`. The generated project was then deleted, and `android/` and `ios/` are now in `.gitignore`. The cloud build itself needs your Expo account, so it hasn't been run here.
+- **The Expo Go crash** ("undefined is not a function" in `server-address.ts`) had a simple cause. When `EXPO_PUBLIC_API_URL` wasn't set, `app.config.ts` put `apiUrl: null` in the app's settings, and **Expo turned that `null` into `{}`** on the phone. The code then called `.trim()` on an object.
+  - Now the value is left out when it isn't set.
+  - The pre-fill ignores anything that isn't text, and can never stop the app from opening.
+  - `npx expo config` confirms the fix: with no variable, there is no `apiUrl` setting.
+- **Tests:**
+  - **API:** 10 for sign-up. They cover that sign-up is off at first, the right code typed any way, never creating an admin, wrong and replaced codes, turning sign-up off, a taken email, invalid details, the rate limit, the admin-only routes, and the one-row rule.
+  - **Phone:** interviews and sending run their real SQL in Node. The tests cover drafts, the finishing checks, trimming, deleting, separate accounts, sent, duplicate, refused-then-fixed, a new id after `id_conflict`, going offline mid-way, an ended session, splitting on "too large", batch sizes in UTF-8 bytes, the 30-day cleanup, switching server, and upgrading a phone's database from schema 1. Sign-up in the app has its own tests.
+  - **Dashboard:** unit tests for the sign-up buttons.
+  - **Browser tests:** `pnpm smoke` turns sign-up on and off in the dashboard. On the phone build it creates an account and fills in interviews: a mistake caught, one finished offline, a draft continued and deleted, the sign-out warning. Then it sends them, and checks as the admin that both arrived.
+  - **Deliberate bugs:** four were planted and all four caught: accepting any join code, marking refused interviews as sent, finishing without the checks, and deleting the forms an unsent interview needs.
+  - **Real bugs the browser test found, now fixed:**
+    - A draft left straight after typing showed "0 answers" on the home screen. It was saved, but the list wasn't refreshed. Leaving now saves first and refreshes the list, including with Android's back button.
+    - Sign-up's password box was announced as "Password" instead of "Choose a password". Boxes were labelled by pointing at an element id, and the hidden sign-in screen underneath has the same ids. They're now labelled directly.
+    - An older dashboard test read a generated password before it appeared, on a slow machine. It now waits for it.

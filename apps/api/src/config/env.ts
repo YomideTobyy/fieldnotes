@@ -107,6 +107,8 @@ export const envSchema = z.looseObject({
   LOGIN_FAILURES_PER_EMAIL_AND_IP: whole(10),
   LOGIN_FAILURES_PER_EMAIL: whole(50),
   REFRESH_LIMIT_PER_IP: whole(60),
+  /** Sign-ups with a join code (POST /auth/join), right or wrong code. */
+  JOIN_LIMIT_PER_IP: whole(10),
 });
 export type Env = z.output<typeof envSchema>;
 

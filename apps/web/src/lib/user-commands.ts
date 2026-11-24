@@ -75,4 +75,16 @@ export async function resetPassword(
   return reply.status === 200 ? { ok: true } : failure(reply);
 }
 
+/** Turns sign-up from the app on with a new join code, or replaces the code. */
+export async function replaceJoinCode(api: ApiClient, token: string): Promise<CommandResult> {
+  const reply = await api.send('POST', '/join-code', token);
+  return reply.status === 200 ? { ok: true } : failure(reply);
+}
+
+/** Turns sign-up from the app off (existing accounts keep working). */
+export async function turnOffJoinCode(api: ApiClient, token: string): Promise<CommandResult> {
+  const reply = await api.send('DELETE', '/join-code', token);
+  return reply.status === 204 ? { ok: true } : failure(reply);
+}
+
 export const ROLES = roleSchema.options;

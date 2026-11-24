@@ -382,6 +382,26 @@ try {
     $true
   }
 
+  Step 'Turn on sign-up from the app (a join code)' {
+    $r = Invoke-Api POST '/join-code' $null $admin.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    if ($r.Json.code -notmatch '^[A-Z2-9]{8}$') { return "unexpected code '$($r.Json.code)'" }
+    $script:joinCode = $r.Json.code
+    $true
+  }
+
+  Step 'Create an account with the join code (a wrong code is refused)' {
+    $joiner = @{ email = 'smoke.joiner@example.com'; password = 'smoke-joiner-password-1'; name = 'Smoke Joiner' }
+    $wrong = Invoke-Api POST '/auth/join' ($joiner + @{ joinCode = 'ZZZZZZZZ' })
+    if ($wrong.Status -ne 403) { return "a wrong code got HTTP $($wrong.Status)" }
+    # Typed in lower case with a dash, as people do.
+    $typed = $script:joinCode.Substring(0, 4).ToLower() + '-' + $script:joinCode.Substring(4).ToLower()
+    $r = Invoke-Api POST '/auth/join' ($joiner + @{ joinCode = $typed })
+    $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
+    if ($r.Json.user.role -ne 'ENUMERATOR' -or -not $r.Json.accessToken) { return "not a signed-in enumerator: $($r.Text)" }
+    $true
+  }
+
   # No AI request is made here (it would need an API key and cost money); this
   # checks what an analysis WOULD send, with personal details removed.
   Step 'Preview what an AI analysis would send (personal details removed)' {
@@ -495,7 +515,7 @@ try {
         return "the browser test failed (see $browserLog): $tail"
       }
       # A skipped test also exits 0: make sure both really ran.
-      if (-not (Select-String -Path $browserLog -Pattern '\b3 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
+      if (-not (Select-String -Path $browserLog -Pattern '\b4 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
         return "the browser tests did not all run (see $browserLog)"
       }
       $true
@@ -503,20 +523,34 @@ try {
   }
 
   if (-not $SkipBrowser) {
-    Step 'Mobile app (web build, in a real browser): sign in, download forms, work offline, sign out' {
+    Step 'Mobile app (web build, in a real browser): sign in, create an account, fill in interviews offline, send them' {
+      # The dashboard's browser test turns sign-up off at its end: on again, with a fresh code.
+      $code = Invoke-Api POST '/join-code' $null $admin.accessToken
+      $ok = Expect $code 200; if ($ok -ne $true) { return "could not turn on sign-up: $ok" }
       Set-TempEnv 'E2E_MOBILE_URL' "http://127.0.0.1:$mobilePort"
       Set-TempEnv 'E2E_API_URL' "http://127.0.0.1:$apiPort"
       Set-TempEnv 'E2E_ENUM_EMAIL' $enumEmail
       Set-TempEnv 'E2E_ENUM_PASSWORD' $enumPassword
+      Set-TempEnv 'E2E_JOIN_CODE' $code.Json.code
+      Set-TempEnv 'E2E_JOINER_NAME' 'Phone Tester'
       $mobileTestLog = Join-Path $logDir 'mobile-browser.log'
       cmd /c "pnpm --filter @fieldnotes/mobile exec playwright test --output `"$logDir\playwright-mobile`" > `"$mobileTestLog`" 2>&1"
       if ($LASTEXITCODE -ne 0) {
         $tail = (Get-Content $mobileTestLog -Tail 15) -join ' | '
         return "the mobile browser test failed (see $mobileTestLog): $tail"
       }
-      if (-not (Select-String -Path $mobileTestLog -Pattern '\b1 passed\b' -Quiet) -or (Select-String -Path $mobileTestLog -Pattern '\bskipped\b' -Quiet)) {
-        return "the mobile browser test did not run (see $mobileTestLog)"
+      if (-not (Select-String -Path $mobileTestLog -Pattern '\b2 passed\b' -Quiet) -or (Select-String -Path $mobileTestLog -Pattern '\bskipped\b' -Quiet)) {
+        return "the mobile browser tests did not all run (see $mobileTestLog)"
       }
+      $true
+    }
+
+    Step "The app's interviews reached the server (as the admin sees them)" {
+      $r = Invoke-Api GET "/submissions?formId=$formId" $null $admin.accessToken
+      $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+      $fromPhone = @(@($r.Json.items) | Where-Object { $_.enumeratorName -eq 'Phone Tester' })
+      if ($fromPhone.Count -ne 2) { return "expected 2 interviews from the app, found $($fromPhone.Count)" }
+      $script:stepNote = 'household sizes: ' + ((@($fromPhone) | ForEach-Object { $_.answers.household_size } | Sort-Object) -join ', ')
       $true
     }
   }

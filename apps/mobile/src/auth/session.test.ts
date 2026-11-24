@@ -22,7 +22,7 @@ function auth(n: number, role: 'ADMIN' | 'ENUMERATOR' = 'ENUMERATOR'): AuthRespo
 function fakeServer() {
   let issued = 1;
   const valid = new Set(['refresh-1']);
-  const calls = { login: 0, refresh: 0, logout: [] as string[], reuse: false };
+  const calls = { login: 0, refresh: 0, logout: [] as string[], reuse: false, join: [] as unknown[] };
   let offline = false;
   const api: ApiClient = {
     serverUrl: SERVER,
@@ -52,6 +52,16 @@ function fakeServer() {
     },
     me: async () => null,
     syncForms: async () => null,
+    async join(details) {
+      calls.join.push(details);
+      if (offline) throw new OfflineError(SERVER, new Error('no signal'));
+      if (details.joinCode.toUpperCase().replace(/-/g, '') !== 'K7MPQ2XR') {
+        return { refused: 'join_code', message: "That join code isn't right." };
+      }
+      if (details.email === 'taken@example.com') return { refused: 'email_taken', message: 'already exists' };
+      return auth(1);
+    },
+    submit: async () => null,
   };
   return {
     api,
@@ -226,5 +236,70 @@ describe('server addresses and the API client', () => {
     await expect(malformed.login('a@example.com', 'x')).rejects.toThrow('Validation failed');
     const limited = createApiClient(SERVER, async () => new Response('{}', { status: 429 }));
     expect(await limited.login('a@example.com', 'x')).toBe('rate_limited');
+  });
+});
+
+describe('creating an account (join code)', () => {
+  const details = { name: ' New Person ', email: ' new@example.com ', password: 'a-good-password', joinCode: ' k7mp-q2xr ' };
+
+  it('creates the account, signs in, and remembers the server', async () => {
+    const { server, make } = setup();
+    const session = make();
+    await session.load();
+    expect(await session.lastServer()).toBeNull();
+    expect(await session.signUp('192.168.1.20:3000', details)).toEqual({ ok: true });
+    expect(session.state()).toMatchObject({ status: 'signed_in', serverUrl: SERVER });
+    // Sent trimmed; the server normalizes the email and code itself.
+    expect(server.calls.join).toEqual([
+      { name: 'New Person', email: 'new@example.com', password: 'a-good-password', joinCode: 'k7mp-q2xr' },
+    ]);
+
+    await session.signOut();
+    expect(await session.lastServer()).toBe(SERVER); // kept after signing out
+  });
+
+  it('checks the details on the phone first (nothing is sent)', async () => {
+    const { server, make } = setup();
+    const session = make();
+    await session.load();
+    expect(await session.signUp(SERVER, { ...details, password: 'short' })).toMatchObject({
+      ok: false,
+      error: 'details',
+      message: expect.stringMatching(/^Password: /),
+    });
+    expect(await session.signUp(SERVER, { ...details, joinCode: ' ' })).toMatchObject({
+      ok: false,
+      error: 'details',
+      message: 'Join code: Required',
+    });
+    expect(await session.signUp('', details)).toEqual({ ok: false, error: 'bad_address' });
+    expect(server.calls.join).toEqual([]);
+  });
+
+  it("explains the server's refusals and being offline", async () => {
+    const { server, make } = setup();
+    const session = make();
+    await session.load();
+    const wrongCode = await session.signUp(SERVER, { ...details, joinCode: 'ZZZZ-ZZZZ' });
+    expect(wrongCode).toMatchObject({ ok: false, error: 'join_code' });
+    expect(signInMessage(wrongCode as never)).toEqual({ title: 'Join code not accepted', detail: "That join code isn't right." });
+
+    const taken = await session.signUp(SERVER, { ...details, email: 'taken@example.com' });
+    expect(signInMessage(taken as never).title).toBe('This email already has an account');
+
+    server.goOffline();
+    const offline = await session.signUp(SERVER, details);
+    expect(signInMessage(offline as never).title).toBe("Can't reach the server");
+    expect(session.state()).toEqual({ status: 'signed_out' });
+  });
+
+  it('the API client reads the refusals by status', async () => {
+    const reply = (status: number, message: string) =>
+      createApiClient(SERVER, async () => new Response(JSON.stringify({ message }), { status }));
+    const body = { name: 'N', email: 'n@example.com', password: 'a-good-password', joinCode: 'X' };
+    expect(await reply(403, 'Sign-up is turned off').join(body)).toEqual({ refused: 'join_code', message: 'Sign-up is turned off' });
+    expect(await reply(409, 'exists').join(body)).toEqual({ refused: 'email_taken', message: 'exists' });
+    expect(await reply(429, 'slow down').join(body)).toEqual({ refused: 'rate_limited', message: 'slow down' });
+    await expect(reply(400, 'Validation failed').join(body)).rejects.toThrow('Validation failed');
   });
 });

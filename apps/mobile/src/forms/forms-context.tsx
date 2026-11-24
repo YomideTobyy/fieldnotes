@@ -1,5 +1,6 @@
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import { OfflineError } from '../api/client';
 import { useSession, useSessionState } from '../auth/session-context';
 import { migrate, type SqlDb } from '../db/sql';
@@ -85,9 +86,15 @@ export function FormsProvider({ children }: { children: ReactNode }) {
     }
   }, [db, serverUrl, session]);
 
-  // Check for new forms each time the app opens signed in.
+  // Check for new forms each time the app opens signed in, and when it comes
+  // back on screen.
   useEffect(() => {
-    if (serverUrl) void update();
+    if (!serverUrl) return;
+    void update();
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void update();
+    });
+    return () => subscription.remove();
   }, [serverUrl, update]);
 
   const value = useMemo(() => ({ forms, syncedAt, status, update }), [forms, syncedAt, status, update]);

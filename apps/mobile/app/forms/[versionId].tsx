@@ -1,4 +1,5 @@
 import type { Question } from '@fieldnotes/shared';
+import * as Crypto from 'expo-crypto';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
@@ -6,6 +7,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSessionState } from '../../src/auth/session-context';
 import { getVersion, type LocalFormVersion } from '../../src/forms/form-store';
 import { useDb } from '../../src/forms/forms-context';
+import { startInterview } from '../../src/interviews/interview-store';
+import { useInterviews } from '../../src/interviews/interviews-context';
 import { usePalette, useStyles } from '../../src/ui/theme';
 
 const TYPE_LABELS: Record<Question['type'], string> = {
@@ -18,20 +21,32 @@ const TYPE_LABELS: Record<Question['type'], string> = {
   yes_no: 'Yes / no',
 };
 
-/** One form, read from the phone (works offline): its questions. Filling it in comes in the next step. */
+/** One form, read from the phone (works offline): start an interview, or look through its questions. */
 export default function FormScreen() {
   const { versionId } = useLocalSearchParams<{ versionId: string }>();
   const db = useDb();
   const state = useSessionState();
   const styles = useStyles();
   const palette = usePalette();
+  const interviews = useInterviews();
   const [form, setForm] = useState<LocalFormVersion | null | undefined>(undefined);
+  const [starting, setStarting] = useState(false);
 
   useEffect(() => {
     void getVersion(db, String(versionId)).then(setForm);
   }, [db, versionId]);
 
   if (state.status === 'signed_out') return <Redirect href="/sign-in" />;
+
+  async function start() {
+    if (!form || state.status !== 'signed_in') return;
+    setStarting(true);
+    const interview = await startInterview(db, { userId: state.user.id, version: form, newId: Crypto.randomUUID });
+    interviews.setLastFinished(null);
+    await interviews.reload();
+    // Replaces this screen: "back" from the interview goes home.
+    router.replace({ pathname: '/interviews/[id]', params: { id: interview.id } });
+  }
   if (form === undefined) {
     return (
       <View style={[styles.screen, { justifyContent: 'center' }]}>
@@ -59,13 +74,23 @@ export default function FormScreen() {
               {form.title}
             </Text>
             <Text style={styles.muted}>{`Version ${form.version} · saved on this phone, works offline`}</Text>
+            <Pressable
+              style={styles.button}
+              onPress={start}
+              disabled={starting}
+              accessibilityRole="button"
+              accessibilityLabel="Start interview"
+              accessibilityState={{ busy: starting, disabled: starting }}
+            >
+              {starting ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>Start interview</Text>}
+            </Pressable>
+            <Text style={styles.sectionTitle}>Questions</Text>
             {(form.definition.questions as Question[]).map((q, index) => (
               <View key={q.id} style={styles.card} testID="question-preview">
                 <Text style={styles.cardTitle}>{`${index + 1}. ${q.label}`}</Text>
                 <Text style={styles.muted}>{`${TYPE_LABELS[q.type]}${q.required ? ' · required' : ''}`}</Text>
               </View>
             ))}
-            <Text style={styles.muted}>Filling in interviews comes in the next step.</Text>
           </>
         )}
       </ScrollView>

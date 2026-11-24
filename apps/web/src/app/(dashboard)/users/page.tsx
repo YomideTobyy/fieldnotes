@@ -1,11 +1,16 @@
-import type { PublicUser } from '@fieldnotes/shared';
+import { formatJoinCode, type JoinCodeStatus, type PublicUser } from '@fieldnotes/shared';
 import Link from 'next/link';
+import { ActionButton } from '../../../components/action-button';
 import { when } from '../../../lib/format';
 import { load, requireAdmin } from '../../../lib/server';
+import { replaceJoinCodeAction, turnOffJoinCodeAction } from './actions';
 
 export default async function UsersPage() {
   const { user: me, accessToken } = await requireAdmin();
-  const users = await load<PublicUser[]>('/users', accessToken);
+  const [users, joinCode] = await Promise.all([
+    load<PublicUser[]>('/users', accessToken),
+    load<JoinCodeStatus>('/join-code', accessToken),
+  ]);
   const sorted = [...users].sort(
     (a, b) => Number(b.isActive) - Number(a.isActive) || a.role.localeCompare(b.role) || a.name.localeCompare(b.name),
   );
@@ -22,6 +27,44 @@ export default async function UsersPage() {
         Admins use this dashboard; enumerators collect interviews with the mobile app. A deactivated user can no longer
         sign in, and their sessions end at once.
       </p>
+      <section className="card" aria-labelledby="join-code-heading">
+        <h2 id="join-code-heading">Sign-up from the app</h2>
+        {joinCode.code ? (
+          <>
+            <p>
+              People with this code can create their own enumerator account in the mobile app ("Create an account"):
+            </p>
+            <p className="join-code" data-testid="join-code">
+              {formatJoinCode(joinCode.code)}
+            </p>
+            <p className="muted">
+              Share it with your field team only. A new code stops the old one from working; accounts already created
+              keep working. {joinCode.createdAt && `Created ${when(joinCode.createdAt)} (UTC).`}
+            </p>
+            <ActionButton
+              label="New code"
+              busyLabel="Making a new code..."
+              confirmText="Make a new code? The current one stops working at once."
+              run={replaceJoinCodeAction}
+            />{' '}
+            <ActionButton
+              label="Turn off sign-up"
+              busyLabel="Turning off..."
+              secondary
+              confirmText="Turn off sign-up? Nobody can create an account in the app until you turn it on again."
+              run={turnOffJoinCodeAction}
+            />
+          </>
+        ) : (
+          <>
+            <p className="muted" data-testid="join-code-off">
+              Sign-up is off: only you can create accounts ("New user"). Turn it on to get a join code your field team
+              can use to create their own enumerator accounts in the mobile app.
+            </p>
+            <ActionButton label="Turn on sign-up" busyLabel="Turning on..." run={replaceJoinCodeAction} />
+          </>
+        )}
+      </section>
       <div className="card">
         <table>
           <thead>

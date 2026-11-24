@@ -22,4 +22,10 @@ describe('pre-filled server address', () => {
     expect(defaultServerAddress({ hostUri: '192.168.18.3:8081', apiPort: 70_000 })).toBe('');
     expect(defaultServerAddress({ hostUri: 'bad host!:8081', apiPort: 3000 })).toBe('');
   });
+
+  it('ignores values that are not text instead of crashing (it runs as the app opens)', () => {
+    expect(defaultServerAddress({ explicitUrl: {}, hostUri: '192.168.18.3:8081', apiPort: 3000 })).toBe('192.168.18.3:3000');
+    expect(defaultServerAddress({ explicitUrl: 42, hostUri: { host: 'x' }, apiPort: 3000 })).toBe('');
+    expect(defaultServerAddress({ explicitUrl: null, hostUri: null, apiPort: null })).toBe('');
+  });
 });
