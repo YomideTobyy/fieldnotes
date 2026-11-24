@@ -70,6 +70,9 @@ export function useStyles() {
     },
     secondaryButtonText: { color: c.accent, fontSize: 16, fontWeight: '600' },
     error: { backgroundColor: c.dangerBg, color: c.danger, padding: 12, borderRadius: 8, fontSize: 15 },
+    errorBox: { backgroundColor: c.dangerBg, padding: 12, borderRadius: 8, gap: 4, borderLeftWidth: 4, borderLeftColor: c.danger },
+    errorTitle: { color: c.danger, fontSize: 16, fontWeight: '700' },
+    errorText: { color: c.danger, fontSize: 15 },
     card: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 16, gap: 6 },
   });
 }

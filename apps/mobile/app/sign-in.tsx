@@ -9,22 +9,26 @@ import {
   ScrollView,
   Text,
   TextInput,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSession, useSessionState } from '../src/auth/session-context';
-import { SIGN_IN_MESSAGES } from '../src/auth/session';
+import { signInMessage } from '../src/auth/session';
 import { defaultServerAddress } from '../src/config/server-address';
 import { usePalette, useStyles } from '../src/ui/theme';
 
 /**
- * Pre-filled: a built-in address (EXPO_PUBLIC_API_URL), or while developing,
- * the computer running Expo with the API's port. The enumerator can change it.
+ * Pre-filled: EXPO_PUBLIC_API_URL (built in, or from the repository's .env
+ * through app.config.ts), or while developing, the computer running Expo
+ * with the API's port. The enumerator can change it.
  */
 const DEFAULT_SERVER = defaultServerAddress({
-  explicitUrl: process.env.EXPO_PUBLIC_API_URL,
+  explicitUrl: process.env.EXPO_PUBLIC_API_URL || (Constants.expoConfig?.extra?.apiUrl as string | null) || undefined,
   hostUri: Constants.expoConfig?.hostUri,
   apiPort: Constants.expoConfig?.extra?.apiPort,
 });
+
+type Problem = { title: string; detail: string };
 
 export default function SignIn() {
   const session = useSession();
@@ -34,8 +38,10 @@ export default function SignIn() {
   const [server, setServer] = useState(DEFAULT_SERVER);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(
-    state.status === 'signed_out' && state.reason === 'ended' ? 'Your session has ended. Please sign in again.' : null,
+  const [error, setError] = useState<Problem | null>(
+    state.status === 'signed_out' && state.reason === 'ended'
+      ? { title: 'Signed out', detail: 'Your session has ended. Please sign in again.' }
+      : null,
   );
   const [busy, setBusy] = useState(false);
 
@@ -46,7 +52,7 @@ export default function SignIn() {
     setError(null);
     const result = await session.signIn(server, email, password);
     setBusy(false);
-    if (!result.ok) setError(result.message ?? SIGN_IN_MESSAGES[result.error]);
+    if (!result.ok) setError(signInMessage(result));
   }
 
   return (
@@ -59,9 +65,12 @@ export default function SignIn() {
           <Text style={styles.muted}>Sign in once with a connection. After that, the app works offline.</Text>
 
           {error && (
-            <Text style={styles.error} accessibilityRole="alert" testID="sign-in-error">
-              {error}
-            </Text>
+            <View style={styles.errorBox} accessibilityRole="alert" testID="sign-in-error">
+              <Text style={styles.errorTitle} testID="sign-in-error-title">
+                {error.title}
+              </Text>
+              <Text style={styles.errorText}>{error.detail}</Text>
+            </View>
           )}
 
           <Text style={styles.label} nativeID="server-label">

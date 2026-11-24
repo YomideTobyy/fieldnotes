@@ -19,13 +19,15 @@ test('sign in, explain failures, sign out', async ({ page }) => {
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByTestId('sign-in-error')).toHaveText(/^Can't reach the server\./);
+  await expect(page.getByTestId('sign-in-error-title')).toHaveText("Can't reach the server");
+  await expect(page.getByTestId('sign-in-error')).toContainText('Nothing answered at http://127.0.0.1:9.');
 
   // The right server, the wrong password.
   await page.getByLabel('Server address').fill(apiUrl);
   await page.getByLabel('Password').fill('not-the-password');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByTestId('sign-in-error')).toHaveText('Wrong email or password.');
+  await expect(page.getByTestId('sign-in-error-title')).toHaveText('Wrong email or password');
+  await expect(page.getByTestId('sign-in-error')).toContainText(`The server at ${apiUrl} answered`);
 
   // Signed in.
   await page.getByLabel('Password').fill(password);

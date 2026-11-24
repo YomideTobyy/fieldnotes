@@ -1,5 +1,5 @@
 import { expect, test, type Browser } from '@playwright/test';
-import { admin, signIn } from './helpers';
+import { admin, fillLogin, signIn } from './helpers';
 
 // User management in a real browser, checked from the other side too: what
 // the login page says to the user in question (a second, separate browser).
@@ -8,10 +8,7 @@ import { admin, signIn } from './helpers';
 async function loginMessage(browser: Browser, email: string, password: string) {
   const context = await browser.newContext({ baseURL: process.env.E2E_BASE_URL });
   const page = await context.newPage();
-  await page.goto('/login');
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await fillLogin(page, email, password);
   // (Not getByRole('alert'): Next.js adds its own hidden route announcer with that role.)
   const message = (await page.locator('p.notice').textContent())?.trim();
   await context.close();

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AuthResponse } from '@fieldnotes/shared';
 import { describe, expect, it } from 'vitest';
 import { createApiClient, normalizeServerUrl, OfflineError, type ApiClient } from '../api/client';
-import { createSession } from './session';
+import { createSession, signInMessage } from './session';
 import { memoryStore } from './storage';
 
 const SERVER = 'http://192.168.1.20:3000';
@@ -91,9 +91,9 @@ describe('phone session', () => {
     await session.load();
     expect(await session.signIn('', 'e@example.com', 'x')).toEqual({ ok: false, error: 'bad_address' });
     expect(await session.signIn('ftp://server', 'e@example.com', 'x')).toEqual({ ok: false, error: 'bad_address' });
-    expect(await session.signIn(SERVER, 'e@example.com', 'wrong')).toEqual({ ok: false, error: 'invalid' });
+    expect(await session.signIn(SERVER, 'e@example.com', 'wrong')).toEqual({ ok: false, error: 'invalid', serverUrl: SERVER });
     server.goOffline();
-    expect(await session.signIn(SERVER, 'e@example.com', 'right-password')).toEqual({ ok: false, error: 'offline' });
+    expect(await session.signIn(SERVER, 'e@example.com', 'right-password')).toEqual({ ok: false, error: 'offline', serverUrl: SERVER });
     expect(session.state()).toEqual({ status: 'signed_out' });
   });
 
@@ -169,6 +169,17 @@ describe('phone session', () => {
   });
 });
 
+describe('sign-in messages', () => {
+  it('never confuse "nothing answered" with "the server said no", and name the server tried', () => {
+    const offline = signInMessage({ ok: false, error: 'offline', serverUrl: SERVER });
+    const wrong = signInMessage({ ok: false, error: 'invalid', serverUrl: SERVER });
+    expect(offline.title).toBe("Can't reach the server");
+    expect(offline.detail).toContain(`Nothing answered at ${SERVER}.`);
+    expect(wrong.title).toBe('Wrong email or password');
+    expect(wrong.detail).toBe(`The server at ${SERVER} answered, but didn't accept this email and password.`);
+  });
+});
+
 describe('server addresses and the API client', () => {
   it('normalises what an enumerator types', () => {
     expect(normalizeServerUrl('192.168.1.20:3000')).toBe('http://192.168.1.20:3000');
@@ -187,6 +198,9 @@ describe('server addresses and the API client', () => {
     await expect(busy.refresh('t')).rejects.toThrow(OfflineError);
     const wrong = createApiClient(SERVER, async () => new Response('{}', { status: 401 }));
     expect(await wrong.login('a@example.com', 'x')).toBe('invalid');
+    // Only 401 is a wrong password; a malformed request says what went wrong.
+    const malformed = createApiClient(SERVER, async () => new Response(JSON.stringify({ message: 'Validation failed' }), { status: 400 }));
+    await expect(malformed.login('a@example.com', 'x')).rejects.toThrow('Validation failed');
     const limited = createApiClient(SERVER, async () => new Response('{}', { status: 429 }));
     expect(await limited.login('a@example.com', 'x')).toBe('rate_limited');
   });

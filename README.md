@@ -284,6 +284,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm db:migrate` | Create + apply migrations (dev database) |
 | `pnpm db:generate` | Regenerate the Prisma Client |
 | `pnpm db:deploy` | Apply pending migrations without creating new ones (what a server does) |
+| `pnpm seed:dev` | Create (or give a new password to) the test enumerator `enumerator@example.com` in your **local** dev database; prints the password once. Refuses any database that isn't on this computer |
 | `pnpm db:studio` | Browse the database in your browser |
 | `docker compose down -v` | Stop the containers **and delete all data** |
 
@@ -299,6 +300,17 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 - **`password authentication failed` even though `.env` hasn't changed**: another project's Postgres container is probably holding port 5432. It may restart by itself when Docker Desktop starts. FieldNotes' container then runs, but with no port on your machine. To check, run `docker ps` and look for which container shows `0.0.0.0:5432->5432/tcp`. Stop the other container, or move FieldNotes to another port with `POSTGRES_PORT`. Then run `pnpm infra:down` and `pnpm infra:up`.
 - **The worker says `cannot reach Redis`**: Redis isn't running, or `REDIS_URL` points at the wrong port. Run `pnpm infra:up`. The worker keeps retrying on its own and carries on once Redis is back. It repeats the message every 30 seconds until then.
 - **`pnpm worker:ping` says `No worker answered`**: start the worker first (`pnpm worker:dev`) in another terminal.
+- **The mobile app can't sign in.** Read the red box's heading:
+  - **"Can't reach the server"** means nothing answered at the address shown. Check that `pnpm api:dev` is running, that the phone is on the same Wi-Fi, and the firewall (below). When the API starts, it prints the address phones should use (`from phones on the same network: http://…`).
+  - **"Wrong email or password"** means the server answered and said no. The account may not exist in your dev database: `pnpm seed:dev` creates a test enumerator and prints its password.
+- **Windows Firewall for the phone** (run in PowerShell **as administrator**; replace 3000 with your `API_PORT`):
+  ```powershell
+  # Only if Windows calls your home Wi-Fi "Public" (check with: Get-NetConnectionProfile)
+  Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private
+  # Let phones on private networks reach the API and Expo's server
+  New-NetFirewallRule -DisplayName "FieldNotes API (TCP 3000)" -Direction Inbound -Protocol TCP -LocalPort 3000 -Action Allow -Profile Private
+  New-NetFirewallRule -DisplayName "Expo dev server (TCP 8081)" -Direction Inbound -Protocol TCP -LocalPort 8081 -Action Allow -Profile Private
+  ```
 - **An analysis fails with `Set OPENAI_API_KEY`, `refused the credentials` or `no credit left`**: add your key to `.env` (see `.env.example`), or add API credit at platform.openai.com. Then restart the worker, run `pnpm ai:check`, and request the analysis again. A ChatGPT subscription doesn't include API use.
 - **Prisma suggests updating to 8.x**: ignore it for now. Prisma 8 is a pre-release; this project pins the stable 7.10.1.
 
@@ -551,3 +563,11 @@ Choices made where the requirements left room. Each one names the safer option, 
   - The screens, in a **real browser**: `pnpm smoke` builds the app for the web, serves it, lets its origin through the API's CORS (only in the smoke test), and drives it in Edge at phone size. The test tries a wrong address, then a wrong password, signs in, and signs out.
   - Real phones aren't tested automatically. Use Expo Go to try it.
 - **Portability:** request time limits use `AbortController` with a timer, not `AbortSignal.timeout()`, which not every phone's JavaScript engine has.
+- **Getting a phone signed in (added after the first try on a real phone):**
+  - **The API listens on every network interface:** it calls `app.listen(port, "::")`, which covers IPv6 and IPv4 (`0.0.0.0`). This can be restricted with `API_HOST`. At startup it prints the address(es) phones should use.
+  - **CORS can't block the app:** it's a browser rule, and a phone app isn't a browser. Only the app's web build, used in `pnpm smoke`, needs a CORS entry.
+  - **The app's API address** can be set with `EXPO_PUBLIC_API_URL` in the root `.env` (passed on by `app.config.ts`). Otherwise it's this computer's Wi-Fi address with `API_PORT`. It's never `localhost`.
+  - **The two kinds of sign-in failure now look different.** "Can't reach the server" means nothing answered at the address shown. "Wrong email or password" means the server at that address answered no. Only a 401 counts as a wrong password; any other refusal shows the server's own message.
+  - **`pnpm seed:dev` creates a test enumerator** (`enumerator@example.com`) with a random password, printed once. Running it again sets a new password and ends that account's old sessions.
+    - It only writes to a database on this computer (`localhost`, `127.0.0.1`, `::1`). Anything else is refused before connecting, and the refusal doesn't print the URL's password.
+    - It won't touch the account if that email belongs to an admin.

@@ -35,18 +35,44 @@ export type SessionState =
   | { status: 'signed_out'; reason?: 'ended' }
   | { status: 'signed_in'; serverUrl: string; user: SessionUser };
 
+export type SignInError = 'bad_address' | 'invalid' | 'rate_limited' | 'offline' | 'server' | 'not_allowed';
+
 export type SignInResult =
   | { ok: true }
-  | { ok: false; error: 'bad_address' | 'invalid' | 'rate_limited' | 'offline' | 'server' | 'not_allowed'; message?: string };
+  | { ok: false; error: SignInError; serverUrl?: string; message?: string };
 
-export const SIGN_IN_MESSAGES: Record<Exclude<SignInResult, { ok: true }>['error'], string> = {
-  bad_address: 'Enter the server address, e.g. 192.168.1.20:3000.',
-  invalid: 'Wrong email or password.',
-  rate_limited: 'Too many attempts. Please wait a few minutes and try again.',
-  offline: "Can't reach the server. Check the address, and that this phone has a connection (or is on the same Wi-Fi).",
-  server: 'The server could not sign you in. Please try again later.',
-  not_allowed: 'This account cannot collect interviews.',
-};
+/**
+ * What the sign-in screen shows: a title that says which kind of problem it
+ * is, then what to do. "Can't reach the server" (nothing answered) and
+ * "Wrong email or password" (the server answered: no) never look alike, and
+ * both name the server that was tried.
+ */
+export function signInMessage(result: Exclude<SignInResult, { ok: true }>): { title: string; detail: string } {
+  const at = result.serverUrl ? ` at ${result.serverUrl}` : '';
+  switch (result.error) {
+    case 'bad_address':
+      return { title: 'Check the server address', detail: 'Enter it like 192.168.1.20:3000.' };
+    case 'offline':
+      return {
+        title: "Can't reach the server",
+        detail: `Nothing answered${at}. Check the address, that the server is running, and that this phone is on the same Wi-Fi as it (or has a connection).`,
+      };
+    case 'invalid':
+      return {
+        title: 'Wrong email or password',
+        detail: `The server${at} answered, but didn't accept this email and password.`,
+      };
+    case 'rate_limited':
+      return { title: 'Too many attempts', detail: 'Please wait a few minutes and try again.' };
+    case 'not_allowed':
+      return { title: 'Not allowed', detail: 'This account cannot collect interviews.' };
+    case 'server':
+      return {
+        title: 'The server refused the sign-in',
+        detail: result.message ?? `The server${at} could not sign you in. Please try again later.`,
+      };
+  }
+}
 
 export interface Session {
   state(): SessionState;
@@ -141,13 +167,13 @@ export function createSession(deps: {
       try {
         result = await api.login(email.trim(), password);
       } catch (error) {
-        if (error instanceof OfflineError) return { ok: false, error: 'offline' };
-        return { ok: false, error: 'server', message: (error as Error).message };
+        if (error instanceof OfflineError) return { ok: false, error: 'offline', serverUrl };
+        return { ok: false, error: 'server', serverUrl, message: (error as Error).message };
       }
-      if (result === 'invalid' || result === 'rate_limited') return { ok: false, error: result };
+      if (result === 'invalid' || result === 'rate_limited') return { ok: false, error: result, serverUrl };
       if (result.user.role !== 'ENUMERATOR' && result.user.role !== 'ADMIN') {
         await api.logout(result.refreshToken).catch(() => undefined);
-        return { ok: false, error: 'not_allowed' };
+        return { ok: false, error: 'not_allowed', serverUrl };
       }
       const next = fromAuth(serverUrl, result);
       await save(next);

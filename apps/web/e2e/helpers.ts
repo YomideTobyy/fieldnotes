@@ -5,10 +5,22 @@ export const admin = {
   password: process.env.E2E_ADMIN_PASSWORD ?? '',
 };
 
-export async function signIn(page: Page) {
+/**
+ * Fills the login form and signs in. Waits for the page to finish loading
+ * its scripts first, and checks the fields hold what was typed: a robot can
+ * type before the page is ready, and lose what it typed (people can't).
+ */
+export async function fillLogin(page: Page, email: string, password: string) {
   await page.goto('/login');
-  await page.getByLabel('Email').fill(admin.email);
-  await page.getByLabel('Password').fill(admin.password);
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill(password);
+  await expect(page.getByLabel('Email')).toHaveValue(email);
+  await expect(page.getByLabel('Password')).toHaveValue(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
+}
+
+export async function signIn(page: Page) {
+  await fillLogin(page, admin.email, admin.password);
   await expect(page.getByRole('heading', { name: /^Welcome, / })).toBeVisible();
 }

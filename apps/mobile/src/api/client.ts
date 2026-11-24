@@ -93,7 +93,9 @@ export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, tim
     async login(email, password) {
       const res = await post('/auth/login', { email, password });
       if (res.status === 429) return 'rate_limited';
-      if (res.status === 401 || res.status === 400) return 'invalid';
+      // Only 401 means "wrong email or password". Anything else (e.g. 400, a
+      // request the server didn't understand) is reported with its message.
+      if (res.status === 401) return 'invalid';
       if (!res.ok) throw new ServerError(await messageOf(res), res.status);
       return authResponseSchema.parse(await res.json());
     },
