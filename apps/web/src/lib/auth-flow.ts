@@ -1,4 +1,4 @@
-import { loginSchema } from '@fieldnotes/shared';
+import { loginSchema, registerSchema } from '@fieldnotes/shared';
 import { ApiUnavailableError, type ApiClient } from './api';
 import type { SessionStore } from './session-store';
 
@@ -19,7 +19,9 @@ export function sessionCookieOptions(secure: boolean) {
 /** What the login page says for each error code (only these are ever shown). */
 export const LOGIN_ERRORS = {
   invalid: 'Wrong email or password.',
-  not_admin: 'This dashboard is for admins. Enumerators use the mobile app.',
+  // Creating an account (the sign-up page shows these):
+  email_taken: 'An account with this email already exists. Sign in instead.',
+  details: 'Check the details: a valid email, your name, and a password of at least 8 characters.',
   rate_limited: 'Too many attempts. Please wait a few minutes and try again.',
   unavailable: 'The FieldNotes server is not reachable. Please try again shortly.',
   expired: 'Your session has ended. Please sign in again.',
@@ -63,6 +65,30 @@ export function isSameOrigin(headers: Headers): boolean {
 }
 
 export type LoginOutcome = { ok: true; sessionId: string; next: string } | { ok: false; error: LoginError; next: string };
+
+/**
+ * Creates an account (anyone can; the API rate-limits it) and signs it in.
+ * The new account belongs to no project yet: the home page offers to create
+ * or join one.
+ */
+export async function signUp(
+  form: { email: unknown; password: unknown; name: unknown },
+  deps: { api: ApiClient; store: SessionStore },
+): Promise<LoginOutcome> {
+  const next = '/';
+  const input = registerSchema.safeParse({ email: form.email, password: form.password, name: form.name });
+  if (!input.success) return { ok: false, error: 'details', next };
+  let auth;
+  try {
+    auth = await deps.api.register(input.data);
+  } catch (error) {
+    if (error instanceof ApiUnavailableError) return { ok: false, error: 'unavailable', next };
+    throw error;
+  }
+  if (auth === 'email_taken' || auth === 'rate_limited') return { ok: false, error: auth, next };
+  if (auth === 'invalid') return { ok: false, error: 'details', next };
+  return { ok: true, sessionId: await deps.store.create(auth), next };
+}
 
 export async function signIn(
   form: { email: unknown; password: unknown; next: unknown },

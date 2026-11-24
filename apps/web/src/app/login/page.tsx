@@ -18,7 +18,7 @@ export default async function LoginPage({
     <main className="login">
       <div className="card">
         <h1>FieldNotes</h1>
-        <p className="muted">Sign in to the admin dashboard.</p>
+        <p className="muted">Sign in to your research projects.</p>
         {message && (
           <p className={`notice ${isInfo ? 'info' : 'error'}`} role={isInfo ? 'status' : 'alert'}>
             {message}
@@ -34,6 +34,9 @@ export default async function LoginPage({
             Sign in
           </button>
         </form>
+        <p className="muted">
+          New here? <a href="/signup">Create an account</a>
+        </p>
       </div>
     </main>
   );

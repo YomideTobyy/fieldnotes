@@ -533,3 +533,17 @@ blockquote {
   letter-spacing: 0.12em;
   margin: 0.5rem 0;
 }
+
+/* The project switcher in the top bar, and the project's own heading. */
+.switcher select {
+  max-width: 16rem;
+}
+.project-head {
+  margin-bottom: 1rem;
+}
+.project-head .project-name {
+  margin: 0.1rem 0 0.5rem;
+}
+td.actions {
+  white-space: nowrap;
+}

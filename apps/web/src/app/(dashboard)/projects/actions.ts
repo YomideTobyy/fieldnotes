@@ -1,0 +1,78 @@
+'use server';
+
+import { redirect } from 'next/navigation';
+import { loginPageUrl } from '../../../lib/auth-flow';
+import type { CommandResult } from '../../../lib/form-commands';
+import * as commands from '../../../lib/project-commands';
+import { requireUser, services } from '../../../lib/server';
+
+// Server actions for projects. Each checks the session itself, the commands
+// check every argument, and the API decides who may do what (only research
+// leads of a project manage it).
+
+export type ProjectFormState =
+  | { ok: true; message: string }
+  | { ok: false; message: string; issues: { path: string; message: string }[] }
+  | null;
+
+function settle<T extends object>(result: CommandResult<T>): CommandResult<T> {
+  if (!result.ok && 'sessionEnded' in result) redirect(loginPageUrl('expired'));
+  return result;
+}
+
+const asState = (result: CommandResult, okMessage: string): ProjectFormState =>
+  result.ok ? { ok: true, message: okMessage } : 'message' in result ? result : null;
+
+export async function createProjectAction(_previous: ProjectFormState, formData: FormData): Promise<ProjectFormState> {
+  const { accessToken } = await requireUser();
+  const result = settle(
+    await commands.createProject(services().api, accessToken, {
+      name: formData.get('name'),
+      description: formData.get('description'),
+    }),
+  );
+  if (result.ok) redirect(`/projects/${result.projectId}/forms?created=1`);
+  return asState(result, '');
+}
+
+export async function joinProjectAction(_previous: ProjectFormState, formData: FormData): Promise<ProjectFormState> {
+  const { accessToken } = await requireUser();
+  const result = settle(await commands.joinProject(services().api, accessToken, formData.get('code')));
+  if (result.ok) redirect(`/projects/${result.project.id}`);
+  return asState(result, '');
+}
+
+export async function updateProjectAction(
+  projectId: string,
+  _previous: ProjectFormState,
+  formData: FormData,
+): Promise<ProjectFormState> {
+  const { accessToken } = await requireUser();
+  const result = settle(
+    await commands.updateProject(services().api, accessToken, projectId, {
+      name: formData.get('name'),
+      description: formData.get('description'),
+    }),
+  );
+  return asState(result, 'Saved.');
+}
+
+export async function replaceJoinCodeAction(projectId: string) {
+  const { accessToken } = await requireUser();
+  return settle(await commands.replaceJoinCode(services().api, accessToken, projectId));
+}
+
+export async function turnOffJoinCodeAction(projectId: string) {
+  const { accessToken } = await requireUser();
+  return settle(await commands.turnOffJoinCode(services().api, accessToken, projectId));
+}
+
+export async function setMemberRoleAction(projectId: string, userId: string, role: string) {
+  const { accessToken } = await requireUser();
+  return settle(await commands.setMemberRole(services().api, accessToken, projectId, userId, role));
+}
+
+export async function removeMemberAction(projectId: string, userId: string) {
+  const { accessToken } = await requireUser();
+  return settle(await commands.removeMember(services().api, accessToken, projectId, userId));
+}

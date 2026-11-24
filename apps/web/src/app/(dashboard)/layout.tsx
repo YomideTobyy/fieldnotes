@@ -1,21 +1,23 @@
+import type { ProjectSummary } from '@fieldnotes/shared';
 import type { ReactNode } from 'react';
-import { requireAdmin } from '../../lib/server';
+import { ProjectSwitcher } from '../../components/project-switcher';
+import { load, requireUser } from '../../lib/server';
 
-// The frame around every dashboard page: brand, sections, who is signed in.
-// (Each page checks the session itself as well; see requireAdmin.)
+// The frame around every dashboard page: brand, the project switcher, who is
+// signed in. (Each page checks the session and its project itself as well.)
 
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
-  const { user } = await requireAdmin();
+  const { user, accessToken } = await requireUser();
+  const projects = await load<ProjectSummary[]>('/projects', accessToken);
   return (
     <>
       <header className="topbar">
         <span className="brand">FieldNotes</span>
         <nav aria-label="Sections">
-          <a href="/">Home</a>
-          <a href="/forms">Forms</a>
-          <a href="/submissions">Submissions</a>
-          <a href="/users">Users</a>
+          <a href="/">Projects</a>
+          {user.isPlatformOwner && <a href="/users">Accounts</a>}
         </nav>
+        <ProjectSwitcher projects={projects} />
         <span className="muted">{user.name}</span>
         <form method="post" action="/auth/logout">
           <button className="button secondary" type="submit">

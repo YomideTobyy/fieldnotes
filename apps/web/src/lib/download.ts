@@ -8,7 +8,7 @@ import type { SessionStore } from './session-store';
 // session's token, and streams it straight on (never holding the whole file
 // in memory).
 
-const loginRedirect = (code: 'expired' | 'not_admin') =>
+const loginRedirect = (code: 'expired') =>
   new Response(null, { status: 303, headers: { location: loginPageUrl(code) } });
 
 function plain(status: number, text: string) {
@@ -21,9 +21,12 @@ function plain(status: number, text: string) {
 export async function proxyExportDownload(
   deps: { api: ApiClient; store: SessionStore },
   sessionId: string | undefined,
+  projectId: string,
   exportId: string,
 ): Promise<Response> {
-  if (!z.uuid().safeParse(exportId).success) return plain(404, 'Export not found.');
+  if (!z.uuid().safeParse(exportId).success || !z.uuid().safeParse(projectId).success) {
+    return plain(404, 'Export not found.');
+  }
   if (!sessionId) return loginRedirect('expired');
   const token = await deps.store.accessToken(sessionId);
   if (!token) return loginRedirect('expired');
@@ -31,7 +34,7 @@ export async function proxyExportDownload(
   const user = await deps.api.me(token);
   if (!user || !user.isActive) return loginRedirect('expired');
 
-  const upstream = await deps.api.download(`/exports/${exportId}/download`, token);
+  const upstream = await deps.api.download(`/projects/${projectId}/exports/${exportId}/download`, token);
   if (upstream.status === 401) return loginRedirect('expired');
   if (!upstream.ok) {
     // 404, 409 (not ready / failed), 410 (expired): pass on the API's message.

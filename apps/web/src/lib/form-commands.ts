@@ -4,8 +4,9 @@ import type { ApiClient, ApiReply } from './api';
 import { editorPath, type Issue } from './form-editing';
 
 // What the form builder's buttons do on the server, as plain functions (the
-// server actions in app/(dashboard)/forms/actions.ts wrap them), so they can
-// be tested with a fake API.
+// server actions in app/(dashboard)/projects/[projectId]/forms/actions.ts
+// wrap them), so they can be tested with a fake API. Everything happens in
+// one project: its id comes first, checked like every other argument.
 //
 // Server actions can be called by anyone who can send a request, with any
 // arguments: every input is checked here, whatever the page would send.
@@ -16,6 +17,8 @@ export type CommandResult<T = object> =
   | { ok: false; sessionEnded: true };
 
 const formIdSchema = z.uuid();
+const projectIdSchema = z.uuid();
+const inProject = (projectId: unknown) => (projectIdSchema.safeParse(projectId).success ? `/projects/${projectId}` : null);
 const versionSchema = z.int().min(1).max(1_000_000_000);
 
 /** Turns an API reply into a result: the API's own message and field issues. */
@@ -42,8 +45,11 @@ const ok2xx = (reply: ApiReply) => reply.status >= 200 && reply.status < 300;
 export async function createForm(
   api: ApiClient,
   token: string,
+  projectId: unknown,
   input: { title: unknown; description: unknown },
 ): Promise<CommandResult<{ formId: string }>> {
+  const base = inProject(projectId);
+  if (!base) return invalid('Unknown project.') as CommandResult<{ formId: string }>;
   const parsed = createFormSchema.safeParse({
     title: typeof input.title === 'string' ? input.title : '',
     description: typeof input.description === 'string' ? input.description : null,
@@ -55,7 +61,7 @@ export async function createForm(
       issues: parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.'), message: i.message })),
     };
   }
-  const reply = await api.send('POST', '/forms', token, parsed.data);
+  const reply = await api.send('POST', `${base}/forms`, token, parsed.data);
   if (!ok2xx(reply)) return failure(reply) as CommandResult<{ formId: string }>;
   return { ok: true, formId: (reply.body as { id: string }).id };
 }
@@ -63,11 +69,13 @@ export async function createForm(
 export async function saveDraft(
   api: ApiClient,
   token: string,
+  projectId: unknown,
   formId: unknown,
   version: unknown,
   definition: unknown,
 ): Promise<CommandResult> {
-  if (!formIdSchema.safeParse(formId).success || !versionSchema.safeParse(version).success) {
+  const base = inProject(projectId);
+  if (!base || !formIdSchema.safeParse(formId).success || !versionSchema.safeParse(version).success) {
     return invalid('Unknown form or version.');
   }
   const parsed = formDefinitionSchema.safeParse(definition);
@@ -78,20 +86,28 @@ export async function saveDraft(
       issues: parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.'), message: i.message })),
     };
   }
-  const reply = await api.send('PUT', `/forms/${formId}/versions/${version}`, token, { schemaJson: parsed.data });
+  const reply = await api.send('PUT', `${base}/forms/${formId}/versions/${version}`, token, { schemaJson: parsed.data });
   return ok2xx(reply) ? { ok: true } : failure(reply);
 }
 
-export async function publish(api: ApiClient, token: string, formId: unknown, version: unknown): Promise<CommandResult> {
-  if (!formIdSchema.safeParse(formId).success || !versionSchema.safeParse(version).success) {
+export async function publish(
+  api: ApiClient,
+  token: string,
+  projectId: unknown,
+  formId: unknown,
+  version: unknown,
+): Promise<CommandResult> {
+  const base = inProject(projectId);
+  if (!base || !formIdSchema.safeParse(formId).success || !versionSchema.safeParse(version).success) {
     return invalid('Unknown form or version.');
   }
-  const reply = await api.send('POST', `/forms/${formId}/versions/${version}/publish`, token);
+  const reply = await api.send('POST', `${base}/forms/${formId}/versions/${version}/publish`, token);
   return ok2xx(reply) ? { ok: true } : failure(reply);
 }
 
-export async function startDraft(api: ApiClient, token: string, formId: unknown): Promise<CommandResult> {
-  if (!formIdSchema.safeParse(formId).success) return invalid('Unknown form.');
-  const reply = await api.send('POST', `/forms/${formId}/versions`, token);
+export async function startDraft(api: ApiClient, token: string, projectId: unknown, formId: unknown): Promise<CommandResult> {
+  const base = inProject(projectId);
+  if (!base || !formIdSchema.safeParse(formId).success) return invalid('Unknown form.');
+  const reply = await api.send('POST', `${base}/forms/${formId}/versions`, token);
   return ok2xx(reply) ? { ok: true } : failure(reply);
 }

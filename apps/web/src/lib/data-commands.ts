@@ -8,14 +8,18 @@ import { failure, type CommandResult } from './form-commands';
 // directly, with anything.
 
 const formIdSchema = z.uuid();
+const projectIdSchema = z.uuid();
 
 export async function requestExport(
   api: ApiClient,
   token: string,
+  projectId: unknown,
   formId: unknown,
 ): Promise<CommandResult<{ exportId: string; created: boolean }>> {
-  if (!formIdSchema.safeParse(formId).success) return { ok: false, message: 'Unknown form.', issues: [] };
-  const reply = await api.send('POST', `/forms/${formId}/exports`, token);
+  if (!projectIdSchema.safeParse(projectId).success || !formIdSchema.safeParse(formId).success) {
+    return { ok: false, message: 'Unknown form.', issues: [] };
+  }
+  const reply = await api.send('POST', `/projects/${projectId}/forms/${formId}/exports`, token);
   if (reply.status !== 200 && reply.status !== 202) {
     return failure(reply) as CommandResult<{ exportId: string; created: boolean }>;
   }
@@ -26,13 +30,18 @@ export async function requestExport(
 export async function requestAnalysis(
   api: ApiClient,
   token: string,
+  projectId: unknown,
   formId: unknown,
   questionId: unknown,
 ): Promise<CommandResult<{ analysisId: string; created: boolean }>> {
-  if (!formIdSchema.safeParse(formId).success || !stableIdSchema.safeParse(questionId).success) {
+  if (
+    !projectIdSchema.safeParse(projectId).success ||
+    !formIdSchema.safeParse(formId).success ||
+    !stableIdSchema.safeParse(questionId).success
+  ) {
     return { ok: false, message: 'Unknown form or question.', issues: [] };
   }
-  const reply = await api.send('POST', `/forms/${formId}/analyses`, token, { questionId });
+  const reply = await api.send('POST', `/projects/${projectId}/forms/${formId}/analyses`, token, { questionId });
   if (reply.status !== 200 && reply.status !== 202) {
     return failure(reply) as CommandResult<{ analysisId: string; created: boolean }>;
   }

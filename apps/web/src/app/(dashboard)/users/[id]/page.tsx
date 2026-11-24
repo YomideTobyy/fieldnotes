@@ -55,7 +55,7 @@ export default async function UserPage({
 
       <h2>Access</h2>
       {isMe ? (
-        <p className="muted">You can't deactivate your own account. Another admin can.</p>
+        <p className="muted">You can't deactivate your own account. Another platform owner can.</p>
       ) : user.isActive ? (
         <>
           <p className="muted">Deactivating stops this user signing in and ends all their sessions at once. Their data stays.</p>

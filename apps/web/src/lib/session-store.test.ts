@@ -36,6 +36,7 @@ function fakeApi(delayMs = 50) {
   const api: ApiClient = {
     login: async () => null,
     me: async () => null,
+    register: async () => 'invalid',
     get: async () => null,
     send: async () => ({ status: 500, body: null }),
     download: async () => new Response(null, { status: 500 }),

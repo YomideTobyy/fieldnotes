@@ -8,6 +8,7 @@ import type { SessionStore } from './session-store';
 
 const admin = { id: randomUUID(), email: 'a@example.com', name: 'A', isPlatformOwner: false, isActive: true } as PublicUser;
 const exportId = randomUUID();
+const projectId = randomUUID();
 
 function deps(options: { token?: string | null; user?: PublicUser | null; upstream?: Response }) {
   const asked: string[] = [];
@@ -33,9 +34,9 @@ describe('export download through the web server', () => {
       },
     });
     const { deps: d, asked } = deps({ upstream });
-    const res = await proxyExportDownload(d, 'session', exportId);
+    const res = await proxyExportDownload(d, 'session', projectId, exportId);
 
-    expect(asked).toEqual([`/exports/${exportId}/download as tok`]);
+    expect(asked).toEqual([`/projects/${projectId}/exports/${exportId}/download as tok`]);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-disposition')).toBe('attachment; filename="water-submissions.csv"');
     expect(res.headers.get('cache-control')).toBe('no-store');
@@ -54,7 +55,7 @@ describe('export download through the web server', () => {
       ['s', { user: { ...admin, isActive: false } }, 'expired'],
     ] as const) {
       const { deps: d, asked } = deps(opts as Parameters<typeof deps>[0]);
-      const res = await proxyExportDownload(d, sessionId, exportId);
+      const res = await proxyExportDownload(d, sessionId, projectId, exportId);
       expect(res.status).toBe(303);
       expect(res.headers.get('location')).toBe(`/login?error=${code}`);
       expect(asked).toEqual([]);
@@ -63,12 +64,12 @@ describe('export download through the web server', () => {
 
   it("passes on the API's refusal (not ready, expired), and rejects made-up ids", async () => {
     const gone = new Response(JSON.stringify({ message: 'This export has expired. Request a new one.' }), { status: 410 });
-    const res = await proxyExportDownload(deps({ upstream: gone }).deps, 's', exportId);
+    const res = await proxyExportDownload(deps({ upstream: gone }).deps, 's', projectId, exportId);
     expect(res.status).toBe(410);
     expect(await res.text()).toBe('This export has expired. Request a new one.');
 
     const { deps: d, asked } = deps({});
-    expect((await proxyExportDownload(d, 's', '../../users')).status).toBe(404);
+    expect((await proxyExportDownload(d, 's', projectId, '../../users')).status).toBe(404);
     expect(asked).toEqual([]);
   });
 });
@@ -90,24 +91,24 @@ describe('export and analysis requests', () => {
 
   it('202 is a new export, 200 the one already in progress', async () => {
     const id = randomUUID();
-    expect(await requestExport(api(202, { id }).client, 't', formId)).toEqual({ ok: true, exportId: id, created: true });
-    expect(await requestExport(api(200, { id }).client, 't', formId)).toEqual({ ok: true, exportId: id, created: false });
+    expect(await requestExport(api(202, { id }).client, 't', projectId, formId)).toEqual({ ok: true, exportId: id, created: true });
+    expect(await requestExport(api(200, { id }).client, 't', projectId, formId)).toEqual({ ok: true, exportId: id, created: false });
   });
 
   it('sends the question to analyse, and checks the arguments first', async () => {
     const { client, calls } = api(202, { id: randomUUID() });
-    await requestAnalysis(client, 't', formId, 'problems');
-    expect(calls).toEqual([['POST', `/forms/${formId}/analyses`, { questionId: 'problems' }]]);
+    await requestAnalysis(client, 't', projectId, formId, 'problems');
+    expect(calls).toEqual([['POST', `/projects/${projectId}/forms/${formId}/analyses`, { questionId: 'problems' }]]);
 
     const untouched = api(202, {});
-    expect(await requestAnalysis(untouched.client, 't', formId, '../x')).toMatchObject({ ok: false });
-    expect(await requestExport(untouched.client, 't', 'nope')).toMatchObject({ ok: false });
+    expect(await requestAnalysis(untouched.client, 't', projectId, formId, '../x')).toMatchObject({ ok: false });
+    expect(await requestExport(untouched.client, 't', projectId, 'nope')).toMatchObject({ ok: false });
     expect(untouched.calls).toEqual([]);
   });
 
   it("shows the API's reason, e.g. a personal question", async () => {
     const { client } = api(400, { message: 'This question holds personal details (e.g. names or phone numbers), so it is never sent for AI analysis.' });
-    expect(await requestAnalysis(client, 't', formId, 'respondent')).toMatchObject({
+    expect(await requestAnalysis(client, 't', projectId, formId, 'respondent')).toMatchObject({
       ok: false,
       message: expect.stringMatching(/holds personal details/),
     });

@@ -1,4 +1,4 @@
-import { authResponseSchema, publicUserSchema, type AuthResponse, type PublicUser } from '@fieldnotes/shared';
+import { authResponseSchema, meResponseSchema, type AuthResponse, type MeResponse } from '@fieldnotes/shared';
 
 // Talking to the FieldNotes API from the web server. The browser never calls
 // the API: it only talks to this server, which adds the access token here.
@@ -21,7 +21,9 @@ export interface ApiClient {
   /** POST /auth/logout. Never fails for a bad token (the API always answers 204). */
   logout(refreshToken: string): Promise<void>;
   /** GET /me. null if the access token is not (or no longer) accepted. */
-  me(accessToken: string): Promise<PublicUser | null>;
+  me(accessToken: string): Promise<MeResponse | null>;
+  /** POST /auth/register: a new account, signed in; or why not. */
+  register(input: { email: string; password: string; name: string }): Promise<AuthResponse | 'email_taken' | 'rate_limited' | 'invalid'>;
   /** Any authenticated GET, parsed as JSON. null on 401. */
   get<T>(path: string, accessToken: string): Promise<T | null>;
   /** An authenticated change. Returns the status and body (4xx included); throws on 5xx. */
@@ -76,11 +78,18 @@ export function createApiClient(baseUrl: string, fetchImpl: Fetch = fetch): ApiC
     async logout(refreshToken) {
       await post('/auth/logout', { refreshToken });
     },
+    async register(input) {
+      const res = await post('/auth/register', input);
+      if (res.status === 409) return 'email_taken';
+      if (res.status === 429) return 'rate_limited';
+      if (!res.ok) return 'invalid';
+      return authResponseSchema.parse(await res.json());
+    },
     async me(accessToken) {
       const res = await call('/me', { headers: { authorization: `Bearer ${accessToken}` } });
       if (res.status === 401) return null;
       if (!res.ok) throw new ApiUnavailableError(`GET /me answered ${res.status}.`);
-      return publicUserSchema.parse(await res.json());
+      return meResponseSchema.parse(await res.json());
     },
     async get<T>(path: string, accessToken: string) {
       const res = await call(path, { headers: { authorization: `Bearer ${accessToken}` } });

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AuthResponse } from '@fieldnotes/shared';
 import { describe, expect, it } from 'vitest';
 import { ApiUnavailableError, createApiClient, type ApiClient } from './api';
-import { isSameOrigin, loginMessage, loginPageUrl, safeNextPath, sessionCookieOptions, signIn } from './auth-flow';
+import { isSameOrigin, loginMessage, loginPageUrl, safeNextPath, sessionCookieOptions, signIn, signUp } from './auth-flow';
 import type { SessionStore } from './session-store';
 
 const user = (isPlatformOwner = false) =>
@@ -18,6 +18,7 @@ function deps(login: ApiClient['login']) {
       loggedOut.push(t);
     },
     me: async () => null,
+    register: async () => 'invalid',
     get: async () => null,
     send: async () => ({ status: 500, body: null }),
     download: async () => new Response(null, { status: 500 }),
@@ -128,5 +129,37 @@ describe('API client (fake network)', () => {
     await client.get('/forms', 'tok');
     expect(new Headers(seen?.headers).get('authorization')).toBe('Bearer tok');
     expect(seen?.cache).toBe('no-store');
+  });
+});
+
+describe('creating an account', () => {
+  function withRegister(register: ApiClient['register']) {
+    const d = deps(async () => null);
+    d.api.register = register;
+    return d;
+  }
+  const form = { email: ' New@Example.com ', password: 'a-good-password', name: ' New ' };
+
+  it('creates the account and signs it in (it belongs to no project yet)', async () => {
+    const sent: unknown[] = [];
+    const d = withRegister(async (input) => {
+      sent.push(input);
+      return response();
+    });
+    expect(await signUp(form, d)).toEqual({ ok: true, sessionId: 'new-session-id', next: '/' });
+    expect(sent).toEqual([{ email: 'new@example.com', password: 'a-good-password', name: 'New' }]);
+  });
+
+  it('explains a taken email, too many attempts, bad details and an unreachable server', async () => {
+    expect(await signUp(form, withRegister(async () => 'email_taken'))).toMatchObject({ ok: false, error: 'email_taken' });
+    expect(await signUp(form, withRegister(async () => 'rate_limited'))).toMatchObject({ ok: false, error: 'rate_limited' });
+    const unused = withRegister(async () => response());
+    expect(await signUp({ ...form, password: 'short' }, unused)).toMatchObject({ ok: false, error: 'details' });
+    expect(unused.created).toEqual([]);
+    const down = withRegister(async () => {
+      throw new ApiUnavailableError('down');
+    });
+    expect(await signUp(form, down)).toMatchObject({ ok: false, error: 'unavailable' });
+    expect(loginMessage('email_taken')).toMatch(/already exists/);
   });
 });

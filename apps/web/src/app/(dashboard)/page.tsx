@@ -1,50 +1,58 @@
-import type { FormSummary } from '@fieldnotes/shared';
-import { redirect } from 'next/navigation';
-import { loginPageUrl } from '../../lib/auth-flow';
-import { requireAdmin, services } from '../../lib/server';
+import { PROJECT_ROLE_LABELS, type ProjectSummary } from '@fieldnotes/shared';
+import Link from 'next/link';
+import { load, requireUser } from '../../lib/server';
+import { JoinProjectForm } from './projects/join-form';
 
-/** Home: who is signed in, and the forms (proves the whole chain works). */
+/** Home: the projects this account belongs to, and how to start or join one. */
 export default async function HomePage() {
-  const { user, accessToken } = await requireAdmin();
-  const forms = await services().api.get<FormSummary[]>('/forms', accessToken);
-  if (!forms) redirect(loginPageUrl('expired'));
+  const { user, accessToken } = await requireUser();
+  const projects = await load<ProjectSummary[]>('/projects', accessToken);
 
   return (
     <>
       <h1>{`Welcome, ${user.name}`}</h1>
       <p className="muted">{`Signed in as ${user.email}.`}</p>
 
-      <h2>Forms</h2>
-      {forms.length === 0 ? (
-        <p className="muted">No forms yet. The form builder arrives in the next phase.</p>
+      <div className="page-head">
+        <h2>Your projects</h2>
+        {user.canCreateProjects && (
+          <Link className="button" href="/projects/new">
+            Create a project
+          </Link>
+        )}
+      </div>
+      {projects.length === 0 ? (
+        <p className="muted" data-testid="no-projects">
+          {user.canCreateProjects
+            ? 'You are not in any project yet. Create one to start your own study, or join one with the code its research lead gave you.'
+            : "You are not in any project yet. Join one with the code its research lead gave you. (Starting new projects is turned off on this server.)"}
+        </p>
       ) : (
         <div className="card">
           <table>
             <thead>
               <tr>
-                <th scope="col">Title</th>
-                <th scope="col">Latest version</th>
-                <th scope="col">Status</th>
+                <th scope="col">Project</th>
+                <th scope="col">Your role</th>
               </tr>
             </thead>
             <tbody>
-              {forms.map((form) => (
-                <tr key={form.id}>
-                  <td>{form.title}</td>
-                  <td>{form.latestVersion ? `v${form.latestVersion.version}` : '-'}</td>
+              {projects.map((p) => (
+                <tr key={p.id} data-testid="project-row">
                   <td>
-                    {form.latestVersion?.isPublished ? (
-                      <span className="badge live">Published</span>
-                    ) : (
-                      <span className="badge">Draft</span>
-                    )}
+                    <Link href={`/projects/${p.id}`}>{p.name}</Link>
+                    {p.description && <div className="muted">{p.description}</div>}
                   </td>
+                  <td>{PROJECT_ROLE_LABELS[p.role]}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+
+      <h2>Join a project</h2>
+      <JoinProjectForm />
     </>
   );
 }

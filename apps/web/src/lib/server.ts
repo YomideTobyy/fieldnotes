@@ -1,4 +1,4 @@
-import type { PublicUser } from '@fieldnotes/shared';
+import type { MeResponse, ProjectDetail } from '@fieldnotes/shared';
 import { Redis } from 'ioredis';
 import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
@@ -6,6 +6,7 @@ import { createApiClient, type ApiClient } from './api';
 import { SESSION_COOKIE, loginPageUrl } from './auth-flow';
 import { webEnv } from './env';
 import { createSessionStore, type SessionStore } from './session-store';
+import { z } from 'zod';
 
 // The server-side pieces, created once per server process. (Kept on
 // globalThis so the dev server's hot reload doesn't open a new Redis
@@ -29,19 +30,25 @@ export function services(): Services {
   return holder.__fieldnotesServices;
 }
 
-export interface AdminSession {
-  user: PublicUser;
+export interface UserSession {
+  user: MeResponse;
   accessToken: string;
 }
 
+export interface ProjectSession extends UserSession {
+  /** The project in the URL, as the API shows it to this user (with their role). */
+  project: ProjectDetail;
+}
+
 /**
- * The signed-in admin, checked with the API on every page (so a deactivated
- * or demoted admin is out at once), or a redirect to the login page.
+ * The signed-in account, checked with the API on every page (so a
+ * deactivated account is out at once), or a redirect to the login page.
+ * What the account may see is decided per project (requireProject).
  *
  * Every page calls this itself: Next.js docs advise against relying on the
  * proxy (or a layout) alone, which can be skipped.
  */
-export async function requireAdmin(): Promise<AdminSession> {
+export async function requireUser(): Promise<UserSession> {
   const { api, store } = services();
   const sessionId = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!sessionId) redirect('/login');
@@ -59,6 +66,31 @@ export async function requireAdmin(): Promise<AdminSession> {
     redirect(loginPageUrl('expired'));
   }
   return { user, accessToken };
+}
+
+/** @deprecated The old name: every account may sign in now. Use requireUser. */
+export const requireAdmin = requireUser;
+
+/**
+ * A page inside a project: the signed-in account must be a member. The API
+ * answers 404 to non-members (and for projects that don't exist), so this
+ * shows "not found" either way, revealing nothing.
+ */
+export async function requireProject(projectId: string): Promise<ProjectSession> {
+  const session = await requireUser();
+  if (!z.uuid().safeParse(projectId).success) notFound();
+  const project = await load<ProjectDetail>(`/projects/${projectId.toLowerCase()}`, session.accessToken);
+  return { ...session, project };
+}
+
+/**
+ * A research-lead page of a project. A field worker of the project is sent to
+ * the part they can use (their own submissions); the API refuses them anyway.
+ */
+export async function requireLead(projectId: string): Promise<ProjectSession> {
+  const session = await requireProject(projectId);
+  if (session.project.role !== 'OWNER') redirect(`/projects/${session.project.id}/submissions`);
+  return session;
 }
 
 /**
