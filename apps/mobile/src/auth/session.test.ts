@@ -1,0 +1,193 @@
+import { randomUUID } from 'node:crypto';
+import type { AuthResponse } from '@fieldnotes/shared';
+import { describe, expect, it } from 'vitest';
+import { createApiClient, normalizeServerUrl, OfflineError, type ApiClient } from '../api/client';
+import { createSession } from './session';
+import { memoryStore } from './storage';
+
+const SERVER = 'http://192.168.1.20:3000';
+
+function auth(n: number, role: 'ADMIN' | 'ENUMERATOR' = 'ENUMERATOR'): AuthResponse {
+  return {
+    accessToken: `access-${n}`,
+    tokenType: 'Bearer',
+    expiresIn: 900,
+    refreshToken: `refresh-${n}`,
+    refreshExpiresIn: 30 * 24 * 3600,
+    user: { id: randomUUID(), email: 'eno@example.com', name: 'Eno', role, isActive: true, createdAt: new Date().toISOString() },
+  };
+}
+
+/** A fake server: refresh tokens work once (like the real API); can be switched "offline". */
+function fakeServer() {
+  let issued = 1;
+  const valid = new Set(['refresh-1']);
+  const calls = { login: 0, refresh: 0, logout: [] as string[], reuse: false };
+  let offline = false;
+  const api: ApiClient = {
+    serverUrl: SERVER,
+    async login(email, password) {
+      calls.login += 1;
+      if (offline) throw new OfflineError(SERVER, new Error('no signal'));
+      if (password !== 'right-password') return 'invalid';
+      return auth(1, email.startsWith('admin') ? 'ADMIN' : 'ENUMERATOR');
+    },
+    async refresh(token) {
+      calls.refresh += 1;
+      await new Promise((r) => setTimeout(r, 20));
+      if (offline) throw new OfflineError(SERVER, new Error('no signal'));
+      if (!valid.has(token)) {
+        calls.reuse = true;
+        valid.clear();
+        return null;
+      }
+      valid.delete(token);
+      issued += 1;
+      valid.add(`refresh-${issued}`);
+      return auth(issued);
+    },
+    async logout(token) {
+      if (offline) throw new OfflineError(SERVER, new Error('no signal'));
+      calls.logout.push(token);
+    },
+    me: async () => null,
+  };
+  return {
+    api,
+    calls,
+    goOffline: () => (offline = true),
+    endAllSessions: () => valid.clear(),
+  };
+}
+
+function setup() {
+  const server = fakeServer();
+  const store = memoryStore();
+  let clock = 1_000_000;
+  const make = () => createSession({ store, apiFor: () => server.api, now: () => clock });
+  return { server, store, make, advance: (ms: number) => (clock += ms) };
+}
+
+describe('phone session', () => {
+  it('signs in, and the next app start is signed in without any network call', async () => {
+    const { server, make } = setup();
+    const first = make();
+    await first.load();
+    expect(first.state()).toEqual({ status: 'signed_out' });
+    expect(await first.signIn(' 192.168.1.20:3000/ ', ' eno@example.com ', 'right-password')).toEqual({ ok: true });
+    expect(first.state()).toMatchObject({ status: 'signed_in', serverUrl: SERVER, user: { name: 'Eno' } });
+
+    server.goOffline();
+    const restarted = make(); // the app is closed and opened again, offline
+    await restarted.load();
+    expect(restarted.state()).toMatchObject({ status: 'signed_in', user: { name: 'Eno' } });
+    expect(await restarted.accessToken()).toBe('access-1');
+    expect(server.calls.login).toBe(1);
+  });
+
+  it('explains failed sign-ins', async () => {
+    const { server, make } = setup();
+    const session = make();
+    await session.load();
+    expect(await session.signIn('', 'e@example.com', 'x')).toEqual({ ok: false, error: 'bad_address' });
+    expect(await session.signIn('ftp://server', 'e@example.com', 'x')).toEqual({ ok: false, error: 'bad_address' });
+    expect(await session.signIn(SERVER, 'e@example.com', 'wrong')).toEqual({ ok: false, error: 'invalid' });
+    server.goOffline();
+    expect(await session.signIn(SERVER, 'e@example.com', 'right-password')).toEqual({ ok: false, error: 'offline' });
+    expect(session.state()).toEqual({ status: 'signed_out' });
+  });
+
+  it('refreshes once for many simultaneous requests (a second use would end the session)', async () => {
+    const { server, make, advance } = setup();
+    const session = make();
+    await session.load();
+    await session.signIn(SERVER, 'eno@example.com', 'right-password');
+    advance(16 * 60 * 1000); // the 15-minute access token has expired
+
+    const tokens = await Promise.all(Array.from({ length: 6 }, () => session.accessToken()));
+    expect(tokens).toEqual(Array(6).fill('access-2'));
+    expect(server.calls.refresh).toBe(1);
+    expect(server.calls.reuse).toBe(false);
+  });
+
+  it('being offline never signs the phone out (the refresh is simply tried again later)', async () => {
+    const { server, make, advance } = setup();
+    const session = make();
+    await session.load();
+    await session.signIn(SERVER, 'eno@example.com', 'right-password');
+    advance(16 * 60 * 1000);
+
+    server.goOffline();
+    await expect(session.accessToken()).rejects.toThrow(OfflineError);
+    expect(session.state().status).toBe('signed_in');
+    // A failed attempt doesn't block the next one.
+    await expect(session.accessToken()).rejects.toThrow(OfflineError);
+    expect(server.calls.refresh).toBe(2);
+  });
+
+  it('a session ended at the server signs the phone out and forgets the tokens', async () => {
+    const { server, store, make, advance } = setup();
+    const session = make();
+    await session.load();
+    await session.signIn(SERVER, 'eno@example.com', 'right-password');
+    server.endAllSessions(); // deactivated, or password reset by an admin
+    advance(16 * 60 * 1000);
+
+    expect(await session.accessToken()).toBeNull();
+    expect(session.state()).toEqual({ status: 'signed_out', reason: 'ended' });
+    const restarted = make();
+    await restarted.load();
+    expect(restarted.state()).toEqual({ status: 'signed_out' });
+    expect(await store.get('fieldnotes.session.v1')).toBeNull();
+  });
+
+  it('signing out works offline too, and ends the server session when it can', async () => {
+    const { server, make } = setup();
+    const online = make();
+    await online.load();
+    await online.signIn(SERVER, 'eno@example.com', 'right-password');
+    await online.signOut();
+    expect(server.calls.logout).toEqual(['refresh-1']);
+    expect(online.state()).toEqual({ status: 'signed_out' });
+
+    const offline = setup();
+    const s = offline.make();
+    await s.load();
+    await s.signIn(SERVER, 'eno@example.com', 'right-password');
+    offline.server.goOffline();
+    await s.signOut();
+    expect(s.state()).toEqual({ status: 'signed_out' });
+  });
+
+  it('a damaged stored session is discarded instead of crashing the app', async () => {
+    const store = memoryStore();
+    await store.set('fieldnotes.session.v1', '{"serverUrl": 42}');
+    const session = createSession({ store, apiFor: () => fakeServer().api });
+    await session.load();
+    expect(session.state()).toEqual({ status: 'signed_out' });
+    expect(await store.get('fieldnotes.session.v1')).toBeNull();
+  });
+});
+
+describe('server addresses and the API client', () => {
+  it('normalises what an enumerator types', () => {
+    expect(normalizeServerUrl('192.168.1.20:3000')).toBe('http://192.168.1.20:3000');
+    expect(normalizeServerUrl(' https://fieldnotes.example.org/api/ ')).toBe('https://fieldnotes.example.org/api');
+    for (const bad of ['', '   ', 'ftp://x', 'http://user:pw@host', 'http://host/?q=1', 'http://exa mple']) {
+      expect(normalizeServerUrl(bad), bad).toBeNull();
+    }
+  });
+
+  it('treats network failures and server errors (5xx) as offline, 401 as wrong password', async () => {
+    const down = createApiClient(SERVER, async () => {
+      throw new TypeError('Network request failed');
+    });
+    await expect(down.login('a@example.com', 'x')).rejects.toThrow(OfflineError);
+    const busy = createApiClient(SERVER, async () => new Response('{}', { status: 503 }));
+    await expect(busy.refresh('t')).rejects.toThrow(OfflineError);
+    const wrong = createApiClient(SERVER, async () => new Response('{}', { status: 401 }));
+    expect(await wrong.login('a@example.com', 'x')).toBe('invalid');
+    const limited = createApiClient(SERVER, async () => new Response('{}', { status: 429 }));
+    expect(await limited.login('a@example.com', 'x')).toBe('rate_limited');
+  });
+});

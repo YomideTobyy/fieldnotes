@@ -1,0 +1,116 @@
+import { authResponseSchema, publicUserSchema, type AuthResponse, type PublicUser } from '@fieldnotes/shared';
+
+// Talking to the FieldNotes API from the phone. Plain functions over fetch,
+// so they can be tested without a phone (tests pass a fake fetch).
+
+export type Fetch = typeof fetch;
+
+/**
+ * The server could not be reached (no signal, wrong address, server down).
+ * Offline is normal for this app: callers keep their data and try later.
+ */
+export class OfflineError extends Error {
+  constructor(serverUrl: string, cause: unknown) {
+    super(`Can't reach the server at ${serverUrl}.`, { cause });
+    this.name = 'OfflineError';
+  }
+}
+
+/** The server answered with an error that waiting won't fix. */
+export class ServerError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'ServerError';
+  }
+}
+
+export type LoginResult = AuthResponse | 'invalid' | 'rate_limited';
+
+export interface ApiClient {
+  readonly serverUrl: string;
+  login(email: string, password: string): Promise<LoginResult>;
+  /** null: the refresh token is no longer accepted (the session ended). */
+  refresh(refreshToken: string): Promise<AuthResponse | null>;
+  logout(refreshToken: string): Promise<void>;
+  /** null: the access token is not accepted. */
+  me(accessToken: string): Promise<PublicUser | null>;
+}
+
+/**
+ * "192.168.1.20:3000" -> "http://192.168.1.20:3000"; trailing slashes go.
+ * null if it isn't an http(s) address.
+ */
+export function normalizeServerUrl(input: string): string | null {
+  let text = input.trim();
+  if (!text) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = `http://${text}`;
+  try {
+    const url = new URL(text);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (url.search || url.hash || url.username || url.password) return null;
+    return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, timeoutMs = 20_000): ApiClient {
+  async function call(path: string, init: RequestInit): Promise<Response> {
+    // A time limit, so a dead connection doesn't hang the app. (AbortController
+    // plus a timer, rather than AbortSignal.timeout(), which not every phone's
+    // JavaScript engine has.)
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeoutMs);
+    let response: Response;
+    try {
+      response = await fetchImpl(`${serverUrl}${path}`, {
+        ...init,
+        headers: { 'content-type': 'application/json', ...init.headers },
+        signal: abort.signal,
+      });
+    } catch (error) {
+      throw new OfflineError(serverUrl, error);
+    } finally {
+      clearTimeout(timer);
+    }
+    // A gateway or overloaded server is as good as offline: try again later.
+    if (response.status >= 500) throw new OfflineError(serverUrl, new Error(`HTTP ${response.status}`));
+    return response;
+  }
+
+  const post = (path: string, body: unknown) => call(path, { method: 'POST', body: JSON.stringify(body) });
+
+  async function messageOf(res: Response): Promise<string> {
+    const body = (await res.json().catch(() => null)) as { message?: unknown } | null;
+    return typeof body?.message === 'string' ? body.message : `The server answered ${res.status}.`;
+  }
+
+  return {
+    serverUrl,
+    async login(email, password) {
+      const res = await post('/auth/login', { email, password });
+      if (res.status === 429) return 'rate_limited';
+      if (res.status === 401 || res.status === 400) return 'invalid';
+      if (!res.ok) throw new ServerError(await messageOf(res), res.status);
+      return authResponseSchema.parse(await res.json());
+    },
+    async refresh(refreshToken) {
+      const res = await post('/auth/refresh', { refreshToken });
+      if (res.status === 401 || res.status === 400) return null;
+      if (!res.ok) throw new ServerError(await messageOf(res), res.status);
+      return authResponseSchema.parse(await res.json());
+    },
+    async logout(refreshToken) {
+      await post('/auth/logout', { refreshToken });
+    },
+    async me(accessToken) {
+      const res = await call('/me', { headers: { authorization: `Bearer ${accessToken}` } });
+      if (res.status === 401) return null;
+      if (!res.ok) throw new ServerError(await messageOf(res), res.status);
+      return publicUserSchema.parse(await res.json());
+    },
+  };
+}

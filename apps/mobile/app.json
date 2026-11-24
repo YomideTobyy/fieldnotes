@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "FieldNotes",
+    "slug": "fieldnotes",
+    "scheme": "fieldnotes",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "org.fieldnotes.app",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "org.fieldnotes.app"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": ["expo-router", "expo-secure-store", "expo-status-bar"],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

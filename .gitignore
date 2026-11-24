@@ -36,3 +36,9 @@ next-env.d.ts
 # Playwright reports and traces
 apps/web/test-results/
 apps/web/playwright-report/
+
+# Mobile app web build (for the browser tests) and Expo files
+apps/mobile/dist-web/
+apps/mobile/.expo/
+apps/mobile/expo-env.d.ts
+apps/mobile/test-results/

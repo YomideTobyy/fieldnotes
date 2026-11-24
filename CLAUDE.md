@@ -59,5 +59,11 @@ of submissions) and apps/web (the admin web dashboard).
   rename, change role, reset password, deactivate/reactivate; your own page
   offers nothing the API would refuse). Browser test checks each step from
   a second browser (what the login page says to that user).
-Phase 4 (not started; wait for the user): apps/mobile (Expo), the
-enumerators' offline app using GET /sync/forms and POST /sync/submissions.
+Phase 4: apps/mobile (Expo SDK 58), the enumerators' offline app using
+GET /sync/forms and POST /sync/submissions.
+- 4a done: sign-in with an offline-first session (secure store; offline
+  never signs out; single-flight refresh), server address on the sign-in
+  screen, web build tested in Edge by `pnpm smoke`.
+- Next: 4b download forms into on-device storage, 4c fill in forms offline
+  (shared validateAnswers), 4d upload queue (client UUIDs, per-item
+  results), 4e polish (sync status, edge cases).

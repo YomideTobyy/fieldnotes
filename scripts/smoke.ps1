@@ -34,6 +34,7 @@ $container = "fieldnotes-smoke-" + [guid]::NewGuid().ToString('N').Substring(0, 
 $apiProcess = $null
 $workerProcess = $null
 $webProcess = $null
+$mobileProcess = $null
 $redisContainer = "$container-redis"
 $logDir = Join-Path ([IO.Path]::GetTempPath()) $container
 $savedEnv = @{}
@@ -194,6 +195,10 @@ try {
   Set-TempEnv 'REDIS_URL' "redis://127.0.0.1:$redisPort"
   Set-TempEnv 'QUEUE_PREFIX' 'smoke'
   Set-TempEnv 'EXPORTS_DIR' (Join-Path $logDir 'exports')
+  # The mobile app's web build calls the API from a browser, so the API must
+  # allow its origin (a real phone needs no CORS).
+  $mobilePort = Get-FreePort
+  Set-TempEnv 'CORS_ORIGINS' "http://127.0.0.1:$mobilePort"
 
   if (-not $SkipBuild) {
     Write-Host 'Setup: building (pnpm build)...'
@@ -245,6 +250,19 @@ try {
     if (-not $up) { Start-Sleep -Seconds 1 }
   }
   if (-not $up) { throw 'The web dashboard did not answer within 60 seconds.' }
+
+  if (-not $SkipBrowser) {
+    Write-Host 'Setup: building the mobile app for the web (for the browser test)...'
+    Set-TempEnv 'EXPO_PUBLIC_API_URL' "http://127.0.0.1:$apiPort"
+    $mobileLog = Join-Path $logDir 'mobile-build.log'
+    cmd /c "pnpm --filter @fieldnotes/mobile export:web > `"$mobileLog`" 2>&1"
+    if ($LASTEXITCODE -ne 0) { throw "The mobile web build failed. See $mobileLog" }
+    $mobileProcess = Start-Process node -ArgumentList 'scripts/serve-web.mjs', "$mobilePort" `
+      -WorkingDirectory (Join-Path $root 'apps/mobile') -PassThru -NoNewWindow `
+      -RedirectStandardOutput (Join-Path $logDir 'mobile.log') -RedirectStandardError (Join-Path $logDir 'mobile-errors.log')
+    Start-Sleep -Seconds 1
+    if ($mobileProcess.HasExited) { throw "The mobile web server stopped. See $logDir\mobile-errors.log" }
+  }
   Write-Host ''
 
   # -------------------------------------------------------------------------
@@ -484,6 +502,25 @@ try {
     }
   }
 
+  if (-not $SkipBrowser) {
+    Step 'Mobile app (web build, in a real browser): sign in, explain failures, sign out' {
+      Set-TempEnv 'E2E_MOBILE_URL' "http://127.0.0.1:$mobilePort"
+      Set-TempEnv 'E2E_API_URL' "http://127.0.0.1:$apiPort"
+      Set-TempEnv 'E2E_ENUM_EMAIL' $enumEmail
+      Set-TempEnv 'E2E_ENUM_PASSWORD' $enumPassword
+      $mobileTestLog = Join-Path $logDir 'mobile-browser.log'
+      cmd /c "pnpm --filter @fieldnotes/mobile exec playwright test --output `"$logDir\playwright-mobile`" > `"$mobileTestLog`" 2>&1"
+      if ($LASTEXITCODE -ne 0) {
+        $tail = (Get-Content $mobileTestLog -Tail 15) -join ' | '
+        return "the mobile browser test failed (see $mobileTestLog): $tail"
+      }
+      if (-not (Select-String -Path $mobileTestLog -Pattern '\b1 passed\b' -Quiet) -or (Select-String -Path $mobileTestLog -Pattern '\bskipped\b' -Quiet)) {
+        return "the mobile browser test did not run (see $mobileTestLog)"
+      }
+      $true
+    }
+  }
+
   Step 'Web: signing out ends the session (the old cookie no longer works)' {
     if (-not $webCookie) { return 'no signed-in session to sign out of (the sign-in step failed)' }
     $r = Invoke-Web POST '/auth/logout' -Cookie $webCookie
@@ -530,6 +567,7 @@ finally {
   if ($apiProcess -and -not $apiProcess.HasExited) { Stop-Process -Id $apiProcess.Id -Force -ErrorAction SilentlyContinue }
   if ($workerProcess -and -not $workerProcess.HasExited) { Stop-Process -Id $workerProcess.Id -Force -ErrorAction SilentlyContinue }
   if ($webProcess -and -not $webProcess.HasExited) { Stop-Process -Id $webProcess.Id -Force -ErrorAction SilentlyContinue }
+  if ($mobileProcess -and -not $mobileProcess.HasExited) { Stop-Process -Id $mobileProcess.Id -Force -ErrorAction SilentlyContinue }
   docker rm -f $container 2>$null | Out-Null
   docker rm -f $redisContainer 2>$null | Out-Null
   foreach ($name in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process') }
