@@ -503,7 +503,7 @@ try {
   }
 
   if (-not $SkipBrowser) {
-    Step 'Mobile app (web build, in a real browser): sign in, explain failures, sign out' {
+    Step 'Mobile app (web build, in a real browser): sign in, download forms, work offline, sign out' {
       Set-TempEnv 'E2E_MOBILE_URL' "http://127.0.0.1:$mobilePort"
       Set-TempEnv 'E2E_API_URL' "http://127.0.0.1:$apiPort"
       Set-TempEnv 'E2E_ENUM_EMAIL' $enumEmail

@@ -51,6 +51,7 @@ function fakeServer() {
       calls.logout.push(token);
     },
     me: async () => null,
+    syncForms: async () => null,
   };
   return {
     api,
@@ -157,6 +158,28 @@ describe('phone session', () => {
     offline.server.goOffline();
     await s.signOut();
     expect(s.state()).toEqual({ status: 'signed_out' });
+  });
+
+  it('authorized(): a refused token gets one refresh and one retry; an ended session signs out', async () => {
+    const { server, make } = setup();
+    const session = make();
+    await session.load();
+    await session.signIn(SERVER, 'eno@example.com', 'right-password');
+
+    // The server refuses the first token once (e.g. the phone's clock is off).
+    const seen: string[] = [];
+    const result = await session.authorized(async (_api, token) => {
+      seen.push(token);
+      return token === 'access-1' ? null : 'forms';
+    });
+    expect(result).toBe('forms');
+    expect(seen).toEqual(['access-1', 'access-2']);
+    expect(server.calls.refresh).toBe(1);
+
+    // The session was ended at the server: the retry can't happen, and the phone signs out.
+    server.endAllSessions();
+    expect(await session.authorized(async () => null)).toBeNull();
+    expect(session.state()).toEqual({ status: 'signed_out', reason: 'ended' });
   });
 
   it('a damaged stored session is discarded instead of crashing the app', async () => {

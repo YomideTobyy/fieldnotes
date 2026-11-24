@@ -11,7 +11,7 @@ Offline-first survey and fieldwork collection platform.
 | Database: Prisma schema, migrations, client | `packages/db` | Used by the API and the worker |
 | Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3c: exports and AI theme analysis as background jobs |
 | Web admin (Next.js 16) | `apps/web` | Phase 3 done: sign-in, form builder, submissions, CSV exports, AI themes, users |
-| Mobile (Expo SDK 58, React Native) | `apps/mobile` | Phase 4a: sign-in (offline-first session, secure token storage) |
+| Mobile (Expo SDK 58, React Native) | `apps/mobile` | Phase 4b: sign-in, forms downloaded to the phone (SQLite), usable offline |
 
 ## Running locally
 
@@ -571,3 +571,20 @@ Choices made where the requirements left room. Each one names the safer option, 
   - **`pnpm seed:dev` creates a test enumerator** (`enumerator@example.com`) with a random password, printed once. Running it again sets a new password and ends that account's old sessions.
     - It only writes to a database on this computer (`localhost`, `127.0.0.1`, `::1`). Anything else is refused before connecting, and the refusal doesn't print the URL's password.
     - It won't touch the account if that email belongs to an admin.
+
+### Mobile app: forms on the phone (Phase 4b)
+- **Forms are stored on the phone** in SQLite (`expo-sqlite`, the database built into every phone), in `fieldnotes.db`. The home screen lists them and opening one shows its questions, **with no connection at all**.
+- **Updating:**
+  - The app checks for new forms each time it opens signed in, and when "Update forms" is tapped.
+  - It asks only for what was published since the last time, using the **server's own clock** from the previous answer. The phone's clock may be wrong.
+  - The server may send a version again (its 60-second overlap, Phase 2c). Versions are stored by id and never change, so a repeat is simply ignored.
+  - The sync position moves forward only after the new versions are saved, so an interrupted update just asks again next time.
+- **Older versions are kept,** because an interview started on version 1 must still be finishable after version 2 arrives (Phase 4c). The list shows each form at its latest version.
+- **One server's forms never mix with another's:** if the phone signs in to a different server, the old server's forms and sync position are cleared first.
+- **Offline is normal, not an error:** the list stays, and the app says "Offline: can't reach the server. Forms downloaded … They work without a connection." If the server ends the session (deactivated, password reset), the phone signs out.
+- **The tables have a version number** (`PRAGMA user_version`). Each change to them in a later app version is a new step that runs once, inside a transaction with its version bump, so updating the app never loses what's on the phone. A database from a *newer* app version is refused rather than misread.
+- **The web build** (used by `pnpm smoke`) runs SQLite as WebAssembly. That needs two headers that let the browser use shared memory (`Cross-Origin-Embedder-Policy: credentialless`, `Cross-Origin-Opener-Policy: same-origin`): `metro.config.js` sends them for the web dev server, and `scripts/serve-web.mjs` for the test server. Phones don't need them.
+- **Tests:**
+  - The storage code runs its **real SQL in Node's built-in SQLite**: the app's database code depends on a small interface, which `expo-sqlite` provides on phones and `node:sqlite` provides in tests. The tests cover the table setup, versions stored once, latest-per-form, the sync position, the overlap, a failed sync, and switching servers. Three deliberate bugs were all caught: ignoring the position, keeping another server's forms, and using the phone's clock.
+  - The browser test signs in, sees the smoke form downloaded, opens its questions, goes back, then switches the browser **offline** and checks the forms stay with the offline message.
+  - It also found a real navigation bug: going back from a form opened a *second* home screen on top of the first, which on a phone would pile up with every round trip. "‹ Forms" now goes back instead.

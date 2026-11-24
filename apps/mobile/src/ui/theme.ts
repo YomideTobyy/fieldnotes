@@ -74,5 +74,8 @@ export function useStyles() {
     errorTitle: { color: c.danger, fontSize: 16, fontWeight: '700' },
     errorText: { color: c.danger, fontSize: 15 },
     card: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 16, gap: 6 },
+    cardTitle: { fontSize: 17, fontWeight: '600', color: c.text },
+    warning: { fontSize: 15, color: c.danger },
+    link: { fontSize: 16, color: c.accent, fontWeight: '600', paddingVertical: 6 },
   });
 }

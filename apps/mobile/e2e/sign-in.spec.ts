@@ -35,6 +35,30 @@ test('sign in, explain failures, sign out', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /^Hello, / })).toBeVisible();
   await expect(page.getByTestId('signed-in-as')).toHaveText(`Signed in as ${email}`);
 
+  // The forms are downloaded on sign-in (the smoke test published this one).
+  const smokeForm = page.getByTestId('form-card').filter({ hasText: 'Smoke household survey' });
+  await expect(smokeForm).toBeVisible();
+  await expect(smokeForm).toContainText('Version 1 · 3 questions');
+  await smokeForm.click();
+  await expect(page.getByRole('heading', { name: 'Smoke household survey' })).toBeVisible();
+  await expect(page.getByTestId('question-preview')).toHaveText([
+    /1\. Household size.*Number · required/,
+    /2\. Main water source.*One choice · required/,
+    /3\. Notes.*Short text/,
+  ]);
+  await page.getByRole('link', { name: 'Back to forms' }).click();
+  // Back to the same forms screen, not a second one stacked on top.
+  await expect(page.getByTestId('forms-status')).toHaveCount(1);
+
+  // Offline: the forms stay, and the app says why it can't update them.
+  await page.context().setOffline(true);
+  await page.getByRole('button', { name: 'Update forms' }).click();
+  await expect(page.getByTestId('forms-status')).toContainText("Offline: can't reach the server.");
+  await expect(smokeForm).toBeVisible();
+  await page.context().setOffline(false);
+  await page.getByRole('button', { name: 'Update forms' }).click();
+  await expect(page.getByTestId('forms-status')).toHaveText(/^Up to date/);
+
   // Signed out: back to the sign-in screen.
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();

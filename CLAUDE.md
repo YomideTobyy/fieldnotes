@@ -64,6 +64,9 @@ GET /sync/forms and POST /sync/submissions.
 - 4a done: sign-in with an offline-first session (secure store; offline
   never signs out; single-flight refresh), server address on the sign-in
   screen, web build tested in Edge by `pnpm smoke`.
-- Next: 4b download forms into on-device storage, 4c fill in forms offline
-  (shared validateAnswers), 4d upload queue (client UUIDs, per-item
-  results), 4e polish (sync status, edge cases).
+- 4b done: forms stored on the phone in SQLite (expo-sqlite; storage code
+  uses a small SqlDb interface, tested with node:sqlite), synced with the
+  server's serverTime as the position, versions stored once by id, cleared
+  when the server changes, schema versioned with PRAGMA user_version.
+- Next: 4c fill in forms offline (shared validateAnswers, drafts saved on
+  the phone), 4d upload queue (client UUIDs, per-item results), 4e polish.

@@ -1,4 +1,11 @@
-import { authResponseSchema, publicUserSchema, type AuthResponse, type PublicUser } from '@fieldnotes/shared';
+import {
+  authResponseSchema,
+  publicUserSchema,
+  syncFormsResponseSchema,
+  type AuthResponse,
+  type PublicUser,
+  type SyncFormsResponse,
+} from '@fieldnotes/shared';
 
 // Talking to the FieldNotes API from the phone. Plain functions over fetch,
 // so they can be tested without a phone (tests pass a fake fetch).
@@ -37,6 +44,8 @@ export interface ApiClient {
   logout(refreshToken: string): Promise<void>;
   /** null: the access token is not accepted. */
   me(accessToken: string): Promise<PublicUser | null>;
+  /** GET /sync/forms: versions published since `since`. null: the token is not accepted. */
+  syncForms(accessToken: string, since: string | undefined): Promise<SyncFormsResponse | null>;
 }
 
 /**
@@ -113,6 +122,13 @@ export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, tim
       if (res.status === 401) return null;
       if (!res.ok) throw new ServerError(await messageOf(res), res.status);
       return publicUserSchema.parse(await res.json());
+    },
+    async syncForms(accessToken, since) {
+      const query = since ? `?${new URLSearchParams({ since })}` : '';
+      const res = await call(`/sync/forms${query}`, { headers: { authorization: `Bearer ${accessToken}` } });
+      if (res.status === 401) return null;
+      if (!res.ok) throw new ServerError(await messageOf(res), res.status);
+      return syncFormsResponseSchema.parse(await res.json());
     },
   };
 }

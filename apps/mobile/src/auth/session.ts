@@ -85,6 +85,13 @@ export interface Session {
    * ended (the phone is then signed out). Throws OfflineError when offline.
    */
   accessToken(): Promise<string | null>;
+  /**
+   * Runs an API call with a valid token. If the server still rejects it
+   * (`call` returns null), refreshes once and tries again; if the session has
+   * ended, the phone is signed out and this returns null. Throws OfflineError
+   * when offline.
+   */
+  authorized<T>(call: (api: ApiClient, accessToken: string) => Promise<T | null>): Promise<T | null>;
   signOut(): Promise<void>;
 }
 
@@ -125,6 +132,20 @@ export function createSession(deps: {
   async function ended() {
     await save(null);
     setState({ status: 'signed_out', reason: 'ended' });
+  }
+
+  async function accessToken(): Promise<string | null> {
+    if (!stored) return null;
+    if (stored.accessExpiresAt - now() > REFRESH_MARGIN_MS) return stored.accessToken;
+    return refreshOnce(stored);
+  }
+
+  /** Single-flight: everyone needing a refresh at the same moment shares one. */
+  function refreshOnce(current: Stored): Promise<string | null> {
+    refreshing ??= refresh(current).finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
   }
 
   async function refresh(current: Stored): Promise<string | null> {
@@ -181,14 +202,20 @@ export function createSession(deps: {
       return { ok: true };
     },
 
-    async accessToken() {
-      if (!stored) return null;
-      if (stored.accessExpiresAt - now() > REFRESH_MARGIN_MS) return stored.accessToken;
-      // Single-flight: everyone waiting gets the same refresh.
-      refreshing ??= refresh(stored).finally(() => {
-        refreshing = null;
-      });
-      return refreshing;
+    accessToken,
+
+    async authorized(call) {
+      const first = await accessToken();
+      if (!first || !stored) return null;
+      const api = deps.apiFor(stored.serverUrl);
+      const result = await call(api, first);
+      if (result !== null) return result;
+      // The token was refused although it looked valid (e.g. the session was
+      // revoked, or the phone's clock is off): one refresh decides.
+      const current = stored as Stored | null;
+      if (!current || current.accessToken !== first) return null;
+      const second = await refreshOnce(current);
+      return second ? call(api, second) : null;
     },
 
     async signOut() {
