@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { Redirect } from 'expo-router';
 import { useState } from 'react';
 import {
@@ -12,10 +13,18 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSession, useSessionState } from '../src/auth/session-context';
 import { SIGN_IN_MESSAGES } from '../src/auth/session';
+import { defaultServerAddress } from '../src/config/server-address';
 import { usePalette, useStyles } from '../src/ui/theme';
 
-/** Set at build time (EXPO_PUBLIC_API_URL); the enumerator can change it. */
-const DEFAULT_SERVER = process.env.EXPO_PUBLIC_API_URL ?? '';
+/**
+ * Pre-filled: a built-in address (EXPO_PUBLIC_API_URL), or while developing,
+ * the computer running Expo with the API's port. The enumerator can change it.
+ */
+const DEFAULT_SERVER = defaultServerAddress({
+  explicitUrl: process.env.EXPO_PUBLIC_API_URL,
+  hostUri: Constants.expoConfig?.hostUri,
+  apiPort: Constants.expoConfig?.extra?.apiPort,
+});
 
 export default function SignIn() {
   const session = useSession();

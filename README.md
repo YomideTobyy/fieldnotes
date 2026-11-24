@@ -87,7 +87,7 @@ Try the mobile app on your phone:
 1. Install **Expo Go** from the App Store or Google Play. It runs this app without building it.
 2. Put the phone and this computer on the **same Wi-Fi**, and keep the API running (`pnpm api:dev`).
 3. Run `pnpm mobile:start` and scan the QR code it shows: with the iPhone camera, or from inside Expo Go on Android.
-4. On the sign-in screen, enter the **server address**: this computer's address on the Wi-Fi plus the API port, e.g. `192.168.1.20:3000`. `ipconfig` shows it under "IPv4 Address". `localhost` would mean the phone itself. The first time, Windows Firewall asks whether Node.js may accept connections: allow it on **private** networks only.
+4. The sign-in screen fills in the **server address** by itself: the computer running Expo, which Expo already knows from the QR code, with the API's port (`API_PORT` from `.env`). Change it only if your API runs elsewhere. The first time, Windows Firewall asks whether Node.js may accept connections: allow it on **private** networks only.
 5. Sign in with an enumerator (or admin) account.
 
 ### Trying the API
@@ -532,7 +532,10 @@ Choices made where the requirements left room. Each one names the safer option, 
 
 ### Mobile app: sign-in (Phase 4a)
 - **Expo SDK 58** (React Native 0.88, Expo Router), in `apps/mobile`. You try it with **Expo Go** on your phone, which needs no app build. The SDK version is pinned to the one Expo Go runs. Expo's own `expo install` chose the matching versions of the other Expo packages.
-- **The phone talks to the API directly.** Phones aren't browsers, so CORS doesn't apply; the web dashboard's server is not involved. The server address is typed on the sign-in screen, e.g. `192.168.1.20:3000`, which becomes `http://192.168.1.20:3000`, because a phone reaches your computer by its network address, not `localhost`. A default can be built in with `EXPO_PUBLIC_API_URL`.
+- **The phone talks to the API directly.** Phones aren't browsers, so CORS doesn't apply; the web dashboard's server is not involved. The server address is typed on the sign-in screen, e.g. `192.168.1.20:3000`, which becomes `http://192.168.1.20:3000`, because a phone reaches your computer by its network address, not `localhost`. It's **filled in automatically**:
+  - `EXPO_PUBLIC_API_URL`, if the app is built with one;
+  - otherwise, while developing, Expo's own address for this computer (`hostUri`, the one in the QR code), with the API's port from `API_PORT` in `.env`. `app.config.ts` copies only that port into the app; nothing else from `.env` may go there, because it would end up inside the app;
+  - left empty through Expo's tunnel, which carries only the app's code.
 - **Offline-first session:**
   - Signing in needs a connection once.
   - After that the app opens signed in **without any network**: the session is kept on the phone.
