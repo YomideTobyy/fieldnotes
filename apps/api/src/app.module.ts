@@ -11,7 +11,7 @@ import { TooManyRequestsFilter } from './common/too-many-requests.filter.js';
 import { validateEnv } from './config/env.js';
 import { FormsModule } from './forms/forms.module.js';
 import { HealthModule } from './health/health.module.js';
-import { JoinCodesModule } from './join-codes/join-codes.module.js';
+import { ProjectsModule } from './projects/projects.module.js';
 import { MeModule } from './me/me.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { QueuesModule } from './queues/queues.module.js';
@@ -35,7 +35,7 @@ import { UsersModule } from './users/users.module.js';
     HealthModule,
     AuthModule,
     UsersModule,
-    JoinCodesModule,
+    ProjectsModule,
     MeModule,
     AdminModule,
     FormsModule,

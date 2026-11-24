@@ -1,0 +1,108 @@
+import { z } from 'zod';
+
+// Research projects (Phase 5). Everything belongs to one project, and only
+// its members can see it. A user's role is per project:
+//
+//   OWNER     "Research lead": manages forms, members and the join code,
+//             sees every submission, exports, analyses; can also collect.
+//   COLLECTOR "Field worker": downloads forms, sends interviews, sees only
+//             their own submissions.
+
+export const PROJECT_ROLES = ['OWNER', 'COLLECTOR'] as const;
+export const projectRoleSchema = z.enum(PROJECT_ROLES);
+export type ProjectRole = z.infer<typeof projectRoleSchema>;
+
+/** The words people see for each role. */
+export const PROJECT_ROLE_LABELS: Record<ProjectRole, string> = {
+  OWNER: 'Research lead',
+  COLLECTOR: 'Field worker',
+};
+
+const projectNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Required')
+  .max(120)
+  .regex(/^\P{Cc}*$/u, 'Must not contain control characters');
+
+const projectDescriptionSchema = z
+  .string()
+  .trim()
+  .max(2000)
+  .regex(/^[^\0]*$/, 'Must not contain NUL characters');
+
+// ---------------------------------------------------------------------------
+// Requests
+// ---------------------------------------------------------------------------
+
+/** POST /projects: the creator becomes its OWNER. */
+export const createProjectSchema = z.strictObject({
+  name: projectNameSchema,
+  description: projectDescriptionSchema.optional(),
+});
+export type CreateProjectInput = z.infer<typeof createProjectSchema>;
+
+/** PATCH /projects/:projectId (OWNER). Send what changes; description null clears it. */
+export const updateProjectSchema = z
+  .strictObject({
+    name: projectNameSchema.optional(),
+    description: projectDescriptionSchema.nullable().optional(),
+  })
+  .refine((body) => body.name !== undefined || body.description !== undefined, {
+    message: 'Send name and/or description',
+  });
+export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
+
+/** PATCH /projects/:projectId/members/:userId (OWNER): promote or demote. */
+export const updateMemberSchema = z.strictObject({
+  role: projectRoleSchema,
+});
+export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;
+
+// ---------------------------------------------------------------------------
+// Responses
+// ---------------------------------------------------------------------------
+
+/** A project as one of its members sees it in a list (GET /projects). */
+export const projectSummarySchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  description: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  /** The caller's role in this project. */
+  role: projectRoleSchema,
+});
+export type ProjectSummary = z.infer<typeof projectSummarySchema>;
+
+/** GET /projects/:projectId. The join code is shown to OWNERs only (null for others). */
+export const projectDetailSchema = projectSummarySchema.extend({
+  /** null: joining by code is off (or the caller is not an OWNER). */
+  joinCode: z.string().nullable(),
+  joinCodeCreatedAt: z.iso.datetime().nullable(),
+  memberCount: z.number().int().nonnegative(),
+});
+export type ProjectDetail = z.infer<typeof projectDetailSchema>;
+
+/** GET /projects/:projectId/members (OWNER). */
+export const projectMemberSchema = z.object({
+  userId: z.uuid(),
+  name: z.string(),
+  email: z.email(),
+  role: projectRoleSchema,
+  /** false: the account was deactivated by the platform owner. */
+  isActive: z.boolean(),
+  joinedAt: z.iso.datetime(),
+});
+export type ProjectMember = z.infer<typeof projectMemberSchema>;
+
+/** GET /me: the account, and whether it may create projects (LEAD_SIGNUP or platform owner). */
+export const meResponseSchema = z.object({
+  id: z.uuid(),
+  email: z.email(),
+  name: z.string(),
+  isPlatformOwner: z.boolean(),
+  isActive: z.boolean(),
+  createdAt: z.iso.datetime(),
+  canCreateProjects: z.boolean(),
+});
+export type MeResponse = z.infer<typeof meResponseSchema>;

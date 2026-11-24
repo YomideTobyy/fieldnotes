@@ -1,27 +1,50 @@
 import {
   createParamDecorator,
   ExecutionContext,
+  InternalServerErrorException,
   SetMetadata,
 } from '@nestjs/common';
-import type { PublicUser, Role } from '@fieldnotes/shared';
-import type { AuthenticatedRequest } from './authenticated-request.js';
+import type { ProjectRole, PublicUser } from '@fieldnotes/shared';
+import type { AuthenticatedRequest, Membership } from './authenticated-request.js';
 
 export const IS_PUBLIC_KEY = 'isPublic';
-export const ROLES_KEY = 'roles';
+export const PLATFORM_OWNER_KEY = 'platformOwner';
+export const PROJECT_ROLES_KEY = 'projectRoles';
 
 /** Opt a route (or a whole controller) out of the global JwtAuthGuard. */
 export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
 
+/** Only the platform owner (who runs this server) may call the route. Checked by AccessGuard. */
+export const PlatformOwner = () => SetMetadata(PLATFORM_OWNER_KEY, true);
+
 /**
- * Only users with one of these roles may call the route. Checked by RolesGuard.
- * At least one role is required: an empty @Roles() on a method would otherwise
- * override a class-level @Roles('ADMIN') and open the route to everyone.
+ * The route works inside one project: its path has :projectId, and the caller
+ * must be a member with one of these roles. Checked by AccessGuard, which
+ * answers 404 to non-members (whether the project exists is nobody else's
+ * business) and 403 to members with another role.
+ *
+ * At least one role is required: an empty list would otherwise be easy to
+ * mistake for "any member".
  */
-export const Roles = (...roles: [Role, ...Role[]]) =>
-  SetMetadata(ROLES_KEY, roles);
+export const ProjectRoles = (...roles: [ProjectRole, ...ProjectRole[]]) =>
+  SetMetadata(PROJECT_ROLES_KEY, roles);
 
 /** Injects the user that JwtAuthGuard loaded for this request. */
 export const CurrentUser = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): PublicUser | undefined =>
     ctx.switchToHttp().getRequest<AuthenticatedRequest>().user,
 );
+
+/**
+ * Injects the caller's membership of the project in the URL, as AccessGuard
+ * checked it. Services take the project id from here, never from the request
+ * body, so every query is limited to a project the caller belongs to.
+ */
+export const CurrentMembership = createParamDecorator((_data: unknown, ctx: ExecutionContext): Membership => {
+  const membership = ctx.switchToHttp().getRequest<AuthenticatedRequest>().membership;
+  if (!membership) {
+    // A route using this without @ProjectRoles: a programming error, never "allow".
+    throw new InternalServerErrorException('Route has no project check');
+  }
+  return membership;
+});

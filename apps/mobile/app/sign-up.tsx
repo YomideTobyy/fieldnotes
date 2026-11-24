@@ -10,8 +10,8 @@ import { Field, ProblemBox, type Problem } from '../src/ui/field';
 import { usePalette, useStyles } from '../src/ui/theme';
 
 /**
- * Create an account: an enumerator account on the server, with the join code
- * an admin shares (Users page of the dashboard). Signed in straight away.
+ * Create an account on the server (anyone can). Signed in straight away; the
+ * next step is joining a project with the code its research lead shares.
  */
 export default function SignUp() {
   const session = useSession();
@@ -22,7 +22,6 @@ export default function SignUp() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [joinCode, setJoinCode] = useState('');
   const [error, setError] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -31,7 +30,7 @@ export default function SignUp() {
   async function submit() {
     setBusy(true);
     setError(null);
-    const result = await session.signUp(server, { name, email, password, joinCode });
+    const result = await session.signUp(server, { name, email, password });
     setBusy(false);
     if (!result.ok) setError(signInMessage(result));
   }
@@ -51,8 +50,8 @@ export default function SignUp() {
             Create an account
           </Text>
           <Text style={styles.muted}>
-            For collecting interviews. You need the join code your coordinator gave you, and a connection to the server
-            (once).
+            One account for every project you work on. Next, you join your project with the code your research lead
+            gives you. Needs a connection, once.
           </Text>
 
           {error && <ProblemBox problem={error} testID="sign-up-error" />}
@@ -66,15 +65,6 @@ export default function SignUp() {
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
-          />
-          <Field
-            id="join-code"
-            label="Join code"
-            value={joinCode}
-            onChangeText={setJoinCode}
-            placeholder="e.g. K7MP-Q2XR"
-            autoCapitalize="characters"
-            autoCorrect={false}
           />
           <Field id="name" label="Your name" value={name} onChangeText={setName} autoComplete="name" textContentType="name" />
           <Field

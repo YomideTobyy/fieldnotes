@@ -13,6 +13,7 @@ import {
 } from '@fieldnotes/shared';
 import { z } from 'zod';
 import { csvExportLines, loadExportForm, Prisma } from '@fieldnotes/db';
+import type { Membership } from '../auth/authenticated-request.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 // Everything a SubmissionView needs, and nothing else (no user passwordHash).
@@ -29,6 +30,17 @@ const viewSelect = {
 
 type ViewRow = Prisma.SubmissionGetPayload<{ select: typeof viewSelect }>;
 
+/**
+ * What `membership` may see: the project's submissions, and for a field
+ * worker only their own. Every query below starts from this.
+ */
+function visibleTo(membership: Membership): Prisma.SubmissionWhereInput {
+  return {
+    formVersion: { form: { projectId: membership.projectId } },
+    ...(membership.role === 'COLLECTOR' ? { enumeratorId: membership.userId } : {}),
+  };
+}
+
 @Injectable()
 export class SubmissionsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -38,7 +50,7 @@ export class SubmissionsService {
    * page continues strictly after the last row of the previous one, so rows
    * arriving meanwhile never shift or repeat pages.
    */
-  async list(query: ListSubmissionsQuery): Promise<SubmissionPage> {
+  async list(membership: Membership, query: ListSubmissionsQuery): Promise<SubmissionPage> {
     const after = query.cursor ? decodeCursor(query.cursor) : null;
 
     const where: Prisma.SubmissionWhereInput = {
@@ -46,6 +58,8 @@ export class SubmissionsService {
       enumeratorId: query.enumeratorId,
       formVersion: query.formId ? { formId: query.formId } : undefined,
       AND: [
+        // The filters above narrow; this limits (it can't be widened by them).
+        visibleTo(membership),
         {
           collectedAt: {
             gte: query.collectedFrom ? new Date(query.collectedFrom) : undefined,
@@ -78,8 +92,8 @@ export class SubmissionsService {
     };
   }
 
-  async findOne(id: string): Promise<SubmissionView> {
-    const row = await this.prisma.submission.findUnique({ where: { id }, select: viewSelect });
+  async findOne(membership: Membership, id: string): Promise<SubmissionView> {
+    const row = await this.prisma.submission.findFirst({ where: { id, ...visibleTo(membership) }, select: viewSelect });
     if (!row) {
       throw new NotFoundException(`Submission ${id} not found.`);
     }
@@ -92,8 +106,10 @@ export class SubmissionsService {
    * so a large export never sits in memory. Checks run before streaming starts,
    * so errors still get a proper status code. (Same file as an export job.)
    */
-  async exportCsv(formId: string): Promise<{ filename: string; stream: Readable }> {
-    const form = await loadExportForm(this.prisma, formId);
+  async exportCsv(projectId: string, formId: string): Promise<{ filename: string; stream: Readable }> {
+    // Only a form of this project (one of another project is "not found").
+    const inProject = await this.prisma.form.findFirst({ where: { id: formId, projectId }, select: { id: true } });
+    const form = inProject ? await loadExportForm(this.prisma, formId) : ({ status: 'not_found' } as const);
     if (form.status === 'not_found') {
       throw new NotFoundException(`Form ${formId} not found.`);
     }

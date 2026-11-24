@@ -7,11 +7,13 @@ import { getMeta, getVersion, listForms, saveVersions, switchServer } from './fo
 import { lastFormsSync, syncForms } from './sync-forms';
 
 const SERVER = 'http://192.168.18.3:3001';
+const PROJECT = randomUUID();
 
 function version(formId: string, n: number, title = 'Water survey'): SyncFormVersion {
   return {
     id: randomUUID(),
     formId,
+    projectId: PROJECT,
     title,
     version: n,
     schemaJson: {
@@ -71,7 +73,7 @@ describe('stored forms', () => {
 
 describe('syncing forms', () => {
   /** A fake server: answers with what it is given, and remembers what it was asked. */
-  function server(...answers: SyncFormsResponse[]) {
+  function server(...answers: Omit<SyncFormsResponse, 'projects'>[]) {
     const asked: (string | undefined)[] = [];
     return {
       asked,
@@ -79,7 +81,7 @@ describe('syncing forms', () => {
         asked.push(since);
         const answer = answers.shift();
         if (!answer) throw new Error('no more answers');
-        return answer;
+        return { projects: [{ id: PROJECT, name: 'Test project', role: 'COLLECTOR' as const }], ...answer };
       },
     };
   }

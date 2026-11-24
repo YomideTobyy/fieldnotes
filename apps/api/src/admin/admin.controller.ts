@@ -1,9 +1,9 @@
 import { Controller, Get } from '@nestjs/common';
-import { Roles } from '../auth/decorators.js';
+import { PlatformOwner } from '../auth/decorators.js';
 
-// Test route for the role check. Real admin endpoints will live alongside it.
+// Test route for the platform-owner check.
 @Controller('admin')
-@Roles('ADMIN')
+@PlatformOwner()
 export class AdminController {
   @Get('ping')
   ping() {

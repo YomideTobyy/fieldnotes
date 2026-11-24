@@ -54,9 +54,9 @@ export async function requireAdmin(): Promise<AdminSession> {
     await store.destroy(sessionId);
     redirect(loginPageUrl('expired'));
   }
-  if (user.role !== 'ADMIN' || !user.isActive) {
+  if (!user.isActive) {
     await store.destroy(sessionId);
-    redirect(loginPageUrl('not_admin'));
+    redirect(loginPageUrl('expired'));
   }
   return { user, accessToken };
 }

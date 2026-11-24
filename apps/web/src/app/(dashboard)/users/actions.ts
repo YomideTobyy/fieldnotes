@@ -6,7 +6,7 @@ import type { CommandResult } from '../../../lib/form-commands';
 import { requireAdmin, services } from '../../../lib/server';
 import * as commands from '../../../lib/user-commands';
 
-// Server actions for user management. Each checks the session itself; the
+// Server actions for account management (platform owner only; the API checks). Each checks the session itself; the
 // commands check every argument; the API enforces the admin rules.
 
 export type UserFormState =
@@ -28,7 +28,6 @@ export async function createUserAction(_previous: UserFormState, formData: FormD
     await commands.createUser(services().api, accessToken, {
       email: formData.get('email'),
       name: formData.get('name'),
-      role: formData.get('role'),
       password: formData.get('password'),
     }),
   );
@@ -41,7 +40,6 @@ export async function updateUserAction(userId: string, _previous: UserFormState,
   const result = settle(
     await commands.updateUser(services().api, accessToken, userId, {
       name: formData.get('name'),
-      role: formData.get('role'),
     }),
   );
   return asState(result, 'Saved.');
@@ -51,16 +49,6 @@ export async function resetPasswordAction(userId: string, _previous: UserFormSta
   const { accessToken } = await requireAdmin();
   const result = settle(await commands.resetPassword(services().api, accessToken, userId, formData.get('password')));
   return asState(result, 'Password changed. All of this user\'s sessions have ended: they sign in again with the new password.');
-}
-
-export async function replaceJoinCodeAction() {
-  const { accessToken } = await requireAdmin();
-  return settle(await commands.replaceJoinCode(services().api, accessToken));
-}
-
-export async function turnOffJoinCodeAction() {
-  const { accessToken } = await requireAdmin();
-  return settle(await commands.turnOffJoinCode(services().api, accessToken));
 }
 
 export async function setActiveAction(userId: string, active: boolean) {

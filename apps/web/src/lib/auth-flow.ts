@@ -81,11 +81,6 @@ export async function signIn(
   }
   if (auth === 'rate_limited') return { ok: false, error: 'rate_limited', next };
   if (!auth) return { ok: false, error: 'invalid', next };
-  if (auth.user.role !== 'ADMIN') {
-    // Right password, wrong place: end the session the API just created.
-    await deps.api.logout(auth.refreshToken).catch(() => undefined);
-    return { ok: false, error: 'not_admin', next };
-  }
   return { ok: true, sessionId: await deps.store.create(auth), next };
 }
 

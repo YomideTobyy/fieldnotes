@@ -27,7 +27,7 @@ describe('sessions and refresh tokens (e2e)', () => {
   beforeAll(async () => {
     app = await startApp();
     prisma = app.get(PrismaService);
-    await app.get(UsersService).create({ email, password, name: 'Field Worker', role: 'ENUMERATOR' });
+    await app.get(UsersService).create({ email, password, name: 'Field Worker' });
   });
 
   afterAll(async () => {
@@ -140,9 +140,9 @@ describe('sessions and refresh tokens (e2e)', () => {
     const { JwtService } = await import('@nestjs/jwt');
     const jwt = app.get(JwtService);
 
-    const noSid = await jwt.signAsync({ sub: withoutSid.sub, role: withoutSid.role });
+    const noSid = await jwt.signAsync({ sub: withoutSid.sub });
     await me(noSid).expect(401);
-    const otherSid = await jwt.signAsync({ sub: withoutSid.sub, role: withoutSid.role, sid: '01a1eec7-4c93-719f-a3e2-97ccd8e7b3a6' });
+    const otherSid = await jwt.signAsync({ sub: withoutSid.sub, sid: '01a1eec7-4c93-719f-a3e2-97ccd8e7b3a6' });
     await me(otherSid).expect(401);
   });
 });

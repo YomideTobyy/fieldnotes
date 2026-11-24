@@ -1,6 +1,6 @@
-import { joinSchema, type AuthResponse, type PublicUser } from '@fieldnotes/shared';
+import { joinProjectSchema, registerSchema, type AuthResponse, type ProjectSummary, type PublicUser } from '@fieldnotes/shared';
 import { z } from 'zod';
-import { normalizeServerUrl, OfflineError, type ApiClient, type JoinDetails } from '../api/client';
+import { normalizeServerUrl, OfflineError, type AccountDetails, type ApiClient } from '../api/client';
 import type { KeyValueStore } from './storage';
 
 // The phone's session: who is signed in, to which server, and their tokens.
@@ -23,7 +23,8 @@ const REFRESH_MARGIN_MS = 30_000;
 
 const storedSchema = z.object({
   serverUrl: z.string(),
-  user: z.object({ id: z.string(), email: z.string(), name: z.string(), role: z.enum(['ADMIN', 'ENUMERATOR']) }),
+  // (Sessions saved before projects existed also had a role: it is ignored.)
+  user: z.object({ id: z.string(), email: z.string(), name: z.string() }),
   accessToken: z.string(),
   accessExpiresAt: z.number(),
   refreshToken: z.string(),
@@ -46,7 +47,6 @@ export type SignInError =
   | 'not_allowed'
   // Creating an account:
   | 'details' // something to fix in the form (message says what)
-  | 'join_code' // the server refused the code (or sign-up is off)
   | 'email_taken';
 
 export type SignInResult =
@@ -80,11 +80,6 @@ export function signInMessage(result: Exclude<SignInResult, { ok: true }>): { ti
       return { title: 'Not allowed', detail: 'This account cannot collect interviews.' };
     case 'details':
       return { title: 'Check your details', detail: result.message ?? 'Some details are missing or not valid.' };
-    case 'join_code':
-      return {
-        title: 'Join code not accepted',
-        detail: result.message ?? "The server didn't accept this join code. Ask your coordinator for the current one.",
-      };
     case 'email_taken':
       return {
         title: 'This email already has an account',
@@ -98,14 +93,20 @@ export function signInMessage(result: Exclude<SignInResult, { ok: true }>): { ti
   }
 }
 
+export type JoinProjectOutcome =
+  | { ok: true; project: ProjectSummary }
+  | { ok: false; title: string; detail: string };
+
 export interface Session {
   state(): SessionState;
   subscribe(listener: (state: SessionState) => void): () => void;
   /** Reads the stored session at app start. */
   load(): Promise<void>;
   signIn(serverAddress: string, email: string, password: string): Promise<SignInResult>;
-  /** Creates an ENUMERATOR account with the server's join code, then signs in. */
-  signUp(serverAddress: string, details: JoinDetails): Promise<SignInResult>;
+  /** Creates an account on the server, then signs in. It joins projects afterwards, with their codes. */
+  signUp(serverAddress: string, details: AccountDetails): Promise<SignInResult>;
+  /** Joins a project with its code (as a field worker). Needs a connection. */
+  joinProject(code: string): Promise<JoinProjectOutcome>;
   /** The server address used last time, if any (to pre-fill the screens). */
   lastServer(): Promise<string | null>;
   /**
@@ -149,7 +150,7 @@ export function createSession(deps: {
     const user: PublicUser = auth.user;
     return {
       serverUrl,
-      user: { id: user.id, email: user.email, name: user.name, role: user.role },
+      user: { id: user.id, email: user.email, name: user.name },
       accessToken: auth.accessToken,
       accessExpiresAt: now() + auth.expiresIn * 1000,
       refreshToken: auth.refreshToken,
@@ -196,7 +197,7 @@ export function createSession(deps: {
     return next.accessToken;
   }
 
-  return {
+  const session: Session = {
     state: () => state,
 
     subscribe(listener) {
@@ -228,10 +229,6 @@ export function createSession(deps: {
         return { ok: false, error: 'server', serverUrl, message: (error as Error).message };
       }
       if (result === 'invalid' || result === 'rate_limited') return { ok: false, error: result, serverUrl };
-      if (result.user.role !== 'ENUMERATOR' && result.user.role !== 'ADMIN') {
-        await api.logout(result.refreshToken).catch(() => undefined);
-        return { ok: false, error: 'not_allowed', serverUrl };
-      }
       await begin(serverUrl, result);
       return { ok: true };
     },
@@ -240,31 +237,54 @@ export function createSession(deps: {
       const serverUrl = normalizeServerUrl(serverAddress);
       if (!serverUrl) return { ok: false, error: 'bad_address' };
       // The same rules the server applies, checked here first (also offline).
-      const parsed = joinSchema.safeParse(details);
+      const parsed = registerSchema.safeParse(details);
       if (!parsed.success) {
         const issue = parsed.error.issues[0]!;
-        const field = { name: 'Name', email: 'Email', password: 'Password', joinCode: 'Join code' }[String(issue.path[0])];
+        const field = { name: 'Name', email: 'Email', password: 'Password' }[String(issue.path[0])];
         return { ok: false, error: 'details', serverUrl, message: field ? `${field}: ${issue.message}` : issue.message };
       }
       let result;
       try {
-        // Sent as typed (trimmed): the server normalizes the email and code itself.
-        result = await deps.apiFor(serverUrl).join({
+        // Sent as typed (trimmed): the server normalizes the email itself.
+        result = await deps.apiFor(serverUrl).register({
           name: details.name.trim(),
           email: details.email.trim(),
           password: details.password,
-          joinCode: details.joinCode.trim(),
         });
       } catch (error) {
         if (error instanceof OfflineError) return { ok: false, error: 'offline', serverUrl };
         return { ok: false, error: 'server', serverUrl, message: (error as Error).message };
       }
       if ('refused' in result) {
-        const error = result.refused === 'rate_limited' ? 'rate_limited' : result.refused;
-        return { ok: false, error, serverUrl, message: result.message };
+        return { ok: false, error: result.refused, serverUrl, message: result.message };
       }
       await begin(serverUrl, result);
       return { ok: true };
+    },
+
+    async joinProject(code) {
+      const parsed = joinProjectSchema.safeParse({ code });
+      if (!parsed.success) {
+        return { ok: false, title: 'Type the code', detail: 'Enter the join code your research lead gave you, e.g. K7MP-Q2XR.' };
+      }
+      let result;
+      try {
+        result = await session.authorized((api, token) => api.joinProject(token, parsed.data.code));
+      } catch (error) {
+        if (error instanceof OfflineError) {
+          return { ok: false, title: "Can't reach the server", detail: 'Joining a project needs a connection, once. Try again when you have one.' };
+        }
+        return { ok: false, title: 'Something went wrong', detail: (error as Error).message };
+      }
+      if (result === null) {
+        return { ok: false, title: 'Signed out', detail: 'Your session has ended. Please sign in again.' };
+      }
+      if ('refused' in result) {
+        return result.refused === 'rate_limited'
+          ? { ok: false, title: 'Too many attempts', detail: 'Please wait a few minutes and try again.' }
+          : { ok: false, title: 'No project has this code', detail: "Check the code with your research lead. Codes can be replaced, so it may have changed." };
+      }
+      return { ok: true, project: result };
     },
 
     async lastServer() {
@@ -298,4 +318,5 @@ export function createSession(deps: {
       }
     },
   };
+  return session;
 }

@@ -9,8 +9,11 @@ import {
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { createUserAndLogin, startApp } from './helpers.js';
+import { createUserAndLogin, startApp, type TestAccount } from './helpers.js';
 import { adminQuery, databaseName } from '@fieldnotes/db/testing';
+
+/** This file's project: every project route starts with it. */
+let base = '';
 
 const definition: FormDefinition = {
   questions: [
@@ -34,9 +37,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 describe('sync API (e2e)', () => {
   let app: NestExpressApplication;
   let prisma: PrismaService;
-  let admin: { id: string; token: string };
-  let enumerator: { id: string; token: string };
-  let otherEnumerator: { id: string; token: string };
+  let admin: TestAccount;
+  let enumerator: TestAccount;
+  let otherEnumerator: TestAccount;
   let publishedFormId: string;
   let publishedVersionId: string;
   let secondPublishedVersionId: string;
@@ -47,11 +50,11 @@ describe('sync API (e2e)', () => {
 
   /** Creates a form as the admin; optionally fills and publishes version 1. Returns version 1's id. */
   async function makeForm(publish: boolean): Promise<{ formId: string; versionId: string }> {
-    const form = await api().post('/forms').set(bearer(admin)).send({ title: 'Household survey' }).expect(201);
+    const form = await api().post(`${base}/forms`).set(bearer(admin)).send({ title: 'Household survey' }).expect(201);
     const formId = form.body.id as string;
-    await api().put(`/forms/${formId}/versions/1`).set(bearer(admin)).send({ schemaJson: definition }).expect(200);
+    await api().put(`${base}/forms/${formId}/versions/1`).set(bearer(admin)).send({ schemaJson: definition }).expect(200);
     if (publish) {
-      await api().post(`/forms/${formId}/versions/1/publish`).set(bearer(admin)).expect(200);
+      await api().post(`${base}/forms/${formId}/versions/1/publish`).set(bearer(admin)).expect(200);
     }
     return { formId, versionId: form.body.versions[0].id as string };
   }
@@ -85,6 +88,7 @@ describe('sync API (e2e)', () => {
     app = await startApp();
     prisma = app.get(PrismaService);
     admin = await createUserAndLogin(app, 'ADMIN');
+    base = `/projects/${admin.projectId}`;
     enumerator = await createUserAndLogin(app, 'ENUMERATOR');
     otherEnumerator = await createUserAndLogin(app, 'ENUMERATOR', 'other@example.com');
     ({ formId: publishedFormId, versionId: publishedVersionId } = await makeForm(true));
@@ -131,18 +135,26 @@ describe('sync API (e2e)', () => {
       expect(res.body.versions.find((v: { id: string }) => v.id === publishedVersionId)).toEqual({
         id: publishedVersionId,
         formId: publishedFormId,
+        projectId: enumerator.projectId,
         title: 'Household survey',
         version: 1,
         schemaJson: definition,
         publishedAt: stored.publishedAt!.toISOString(),
       });
       expect(body.versions.some((v) => v.id === draftVersionId)).toBe(false);
+      // The projects the phone should show, with the user's role in each.
+      expect(body.projects).toEqual([{ id: enumerator.projectId, name: 'Shared test project', role: 'COLLECTOR' }]);
       // Real time, not shifted by a time zone.
       expect(Math.abs(Date.parse(body.serverTime) - Date.now())).toBeLessThan(60_000);
     });
 
     it('with since, leaves out versions published well before it', async () => {
-      // A version published two hours ago (set directly; the API always uses "now").
+      // A member for a while (joined three hours ago)...
+      await prisma.projectMember.update({
+        where: { projectId_userId: { projectId: enumerator.projectId, userId: enumerator.id } },
+        data: { createdAt: new Date(Date.now() - 3 * 3600_000) },
+      });
+      // ...and a version published two hours ago (set directly; the API always uses "now").
       const { formId } = await makeForm(false);
       const old = await prisma.formVersion.update({
         where: { formId_version: { formId, version: 1 } },
@@ -157,6 +169,15 @@ describe('sync API (e2e)', () => {
 
       const all = await api().get('/sync/forms').set(bearer(enumerator)).expect(200);
       expect(all.body.versions.map((v: { id: string }) => v.id)).toContain(old.id);
+
+      // Someone who joined the project after their last sync gets it in full,
+      // old versions included (they were never sent to that phone).
+      await prisma.projectMember.update({
+        where: { projectId_userId: { projectId: enumerator.projectId, userId: enumerator.id } },
+        data: { createdAt: new Date() },
+      });
+      const joined = await api().get(`/sync/forms?since=${oneHourAgo}`).set(bearer(enumerator)).expect(200);
+      expect(joined.body.versions.map((v: { id: string }) => v.id)).toContain(old.id);
     });
 
     it('does not lose a version whose publish commits just after a sync (commit lag)', async () => {

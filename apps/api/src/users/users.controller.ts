@@ -8,18 +8,19 @@ import {
   type ResetPasswordInput,
   type UpdateUserInput,
 } from '@fieldnotes/shared';
-import { CurrentUser, Roles } from '../auth/decorators.js';
+import { CurrentUser, PlatformOwner } from '../auth/decorators.js';
 import { uuidParam } from '../common/params.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 import { UsersService } from './users.service.js';
 
-// User management: admin only.
+// Account management: the platform owner only. (Who belongs to which
+// project is managed per project, by its research leads.)
 @Controller('users')
-@Roles('ADMIN')
+@PlatformOwner()
 export class UsersController {
   constructor(private readonly users: UsersService) {}
 
-  /** Creates an ENUMERATOR or ADMIN user. */
+  /** Creates an account for someone (it joins projects with a code). */
   @Post()
   create(
     @Body(new ZodValidationPipe(createUserSchema)) body: CreateUserInput,
@@ -32,7 +33,7 @@ export class UsersController {
     return this.users.list();
   }
 
-  /** Changes name and/or role. You cannot remove your own ADMIN role. */
+  /** Renames an account. */
   @Patch(':id')
   update(
     @CurrentUser() actor: PublicUser,

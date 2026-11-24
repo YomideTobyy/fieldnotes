@@ -21,7 +21,7 @@ function auth(n: number, expiresIn = 900): AuthResponse {
       id: randomUUID(),
       email: 'ada@example.com',
       name: 'Ada',
-      role: 'ADMIN',
+      isPlatformOwner: true,
       isActive: true,
       createdAt: new Date().toISOString(),
     } as AuthResponse['user'],

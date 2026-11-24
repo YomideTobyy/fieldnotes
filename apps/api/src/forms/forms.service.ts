@@ -27,9 +27,10 @@ export class FormsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Creates the form and its first version: an empty draft. */
-  async create(input: CreateFormInput, createdById: string): Promise<FormDetail> {
+  async create(projectId: string, input: CreateFormInput, createdById: string): Promise<FormDetail> {
     const form = await this.prisma.form.create({
       data: {
+        projectId,
         title: input.title,
         description: input.description,
         createdById,
@@ -40,8 +41,10 @@ export class FormsService {
     return toFormDetail(form);
   }
 
-  async list(): Promise<FormSummary[]> {
+  /** The project's forms, newest first. */
+  async list(projectId: string): Promise<FormSummary[]> {
     const forms = await this.prisma.form.findMany({
+      where: { projectId },
       orderBy: { createdAt: 'desc' },
       include: {
         versions: {
@@ -63,9 +66,11 @@ export class FormsService {
     }));
   }
 
-  async findOne(id: string): Promise<FormDetail> {
-    const form = await this.prisma.form.findUnique({
-      where: { id },
+  async findOne(projectId: string, id: string): Promise<FormDetail> {
+    // By id AND project: a form of another project is "not found", even to
+    // someone who guessed its id.
+    const form = await this.prisma.form.findFirst({
+      where: { id, projectId },
       include: { versions: { orderBy: { version: 'asc' } } },
     });
     if (!form) {
@@ -76,11 +81,12 @@ export class FormsService {
 
   /** Replaces a draft's definition. Published versions are frozen. */
   async updateDraft(
+    projectId: string,
     formId: string,
     version: number,
     definition: FormDefinition,
   ): Promise<FormVersion> {
-    return this.inFormTransaction(formId, async (tx) => {
+    return this.inFormTransaction(projectId, formId, async (tx) => {
       const existing = await findVersion(tx, formId, version);
       if (existing.publishedAt) {
         const draft = await tx.formVersion.findFirst({
@@ -90,8 +96,8 @@ export class FormsService {
         throw new ConflictException(
           `Version ${version} is published and can no longer be changed. ` +
             (draft
-              ? `Edit the draft instead: PUT /forms/${formId}/versions/${draft.version}.`
-              : `Create a new draft with POST /forms/${formId}/versions.`),
+              ? `Edit the draft instead: PUT /projects/${projectId}/forms/${formId}/versions/${draft.version}.`
+              : `Create a new draft with POST /projects/${projectId}/forms/${formId}/versions.`),
         );
       }
       const updated = await tx.formVersion.update({
@@ -103,8 +109,8 @@ export class FormsService {
   }
 
   /** Starts a new draft from a copy of the latest version. One draft per form. */
-  async createDraft(formId: string): Promise<FormVersion> {
-    return this.inFormTransaction(formId, async (tx) => {
+  async createDraft(projectId: string, formId: string): Promise<FormVersion> {
+    return this.inFormTransaction(projectId, formId, async (tx) => {
       const versions = await tx.formVersion.findMany({
         where: { formId },
         orderBy: { version: 'desc' },
@@ -129,8 +135,8 @@ export class FormsService {
   }
 
   /** Freezes a draft. Only a complete, valid definition can be published. */
-  async publish(formId: string, version: number): Promise<FormVersion> {
-    return this.inFormTransaction(formId, async (tx) => {
+  async publish(projectId: string, formId: string, version: number): Promise<FormVersion> {
+    return this.inFormTransaction(projectId, formId, async (tx) => {
       const existing = await findVersion(tx, formId, version);
       if (existing.publishedAt) {
         throw new ConflictException(`Version ${version} is already published.`);
@@ -182,15 +188,17 @@ export class FormsService {
    * Runs `work` in a transaction that first locks the form's row. Every change
    * to a form's versions goes through here, so two requests for the same form
    * take turns instead of both passing a check like "no draft exists yet".
+   * The form must belong to `projectId`: one of another project is "not found".
    */
   private async inFormTransaction<T>(
+    projectId: string,
     formId: string,
     work: (tx: Prisma.TransactionClient) => Promise<T>,
   ): Promise<T> {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const locked = await tx.$queryRaw<{ id: string }[]>`
-          SELECT "id" FROM "Form" WHERE "id" = ${formId}::uuid FOR UPDATE`;
+          SELECT "id" FROM "Form" WHERE "id" = ${formId}::uuid AND "projectId" = ${projectId}::uuid FOR UPDATE`;
         if (locked.length === 0) {
           throw formNotFound(formId);
         }

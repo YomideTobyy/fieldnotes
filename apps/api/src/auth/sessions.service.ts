@@ -132,7 +132,7 @@ export class SessionsService {
 
   /**
    * For JwtAuthGuard: the user behind an access token, if its session is still
-   * active. Read fresh on every request, so a revoked session or a changed role
+   * active. Read fresh on every request, so a revoked session or a deactivation
    * takes effect immediately, not when the token expires.
    */
   async activeSessionUser(sessionId: string, userId: string): Promise<PublicUser | null> {
@@ -168,7 +168,7 @@ export class SessionsService {
   }
 
   private async tokens(user: PublicUser, sessionId: string, refreshToken: string): Promise<AuthResponse> {
-    const payload: AccessTokenPayload = { sub: user.id, role: user.role, sid: sessionId };
+    const payload: AccessTokenPayload = { sub: user.id, sid: sessionId };
     return {
       accessToken: await this.jwt.signAsync(payload),
       tokenType: 'Bearer',

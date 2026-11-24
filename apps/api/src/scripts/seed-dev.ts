@@ -40,10 +40,13 @@ async function main() {
     const email = normalizeEmail(EMAIL);
     const password = readablePassword();
     const passwordHash = await new PasswordService().hash(password);
-    const existing = await db.user.findUnique({ where: { email }, select: { id: true, role: true } });
+    const existing = await db.user.findUnique({
+      where: { email },
+      select: { id: true, isPlatformOwner: true, memberships: { where: { role: 'OWNER' }, select: { projectId: true } } },
+    });
 
-    if (existing?.role === 'ADMIN') {
-      console.error(`Refusing to change ${email}: it is an ADMIN account, not the test enumerator.`);
+    if (existing && (existing.isPlatformOwner || existing.memberships.length > 0)) {
+      console.error(`Refusing to change ${email}: it leads a project or runs the server; it is not the test field worker.`);
       process.exitCode = 1;
       return;
     }
@@ -60,13 +63,24 @@ async function main() {
       ]);
       action = 'Updated the test enumerator with a new password';
     } else {
-      await db.user.create({ data: { email, name: NAME, role: 'ENUMERATOR', passwordHash } });
+      await db.user.create({ data: { email, name: NAME, passwordHash } });
       action = 'Created the test enumerator';
+    }
+    // A field worker in every project on this dev server (existing roles are kept).
+    const user = await db.user.findUniqueOrThrow({ where: { email }, select: { id: true } });
+    const projects = await db.project.findMany({ select: { id: true, name: true } });
+    for (const project of projects) {
+      await db.projectMember.upsert({
+        where: { projectId_userId: { projectId: project.id, userId: user.id } },
+        create: { projectId: project.id, userId: user.id, role: 'COLLECTOR' },
+        update: {},
+      });
     }
 
     console.log(`\n${action} in ${databaseTarget(url!)}:\n`);
     console.log(`  Email:     ${email}`);
-    console.log(`  Password:  ${password}\n`);
+    console.log(`  Password:  ${password}`);
+    console.log(`  Projects:  ${projects.map((p) => p.name).join(', ') || '(none yet: join one with its code)'} (as a field worker)\n`);
     console.log('The password is shown only this once (only a hash is stored).');
     console.log('Run `pnpm seed:dev` again for a new one.\n');
   } finally {

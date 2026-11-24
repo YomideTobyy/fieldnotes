@@ -51,7 +51,7 @@ export class JwtAuthGuard implements CanActivate {
 
     // Load the session and its user fresh from the database instead of trusting
     // the token alone: logout, a revoked session or a deleted user lock the token
-    // out immediately, and RolesGuard sees the current role.
+    // out immediately, and AccessGuard checks memberships as they are now.
     const ids = tokenIds.safeParse(payload);
     const user = ids.success
       ? await this.sessions.activeSessionUser(ids.data.sid, ids.data.sub)

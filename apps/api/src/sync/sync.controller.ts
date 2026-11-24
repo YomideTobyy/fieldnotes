@@ -8,22 +8,24 @@ import {
   type SyncSubmissionsRequest,
   type SyncSubmissionsResponse,
 } from '@fieldnotes/shared';
-import { CurrentUser, Roles } from '../auth/decorators.js';
+import { CurrentUser } from '../auth/decorators.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 import { SyncService } from './sync.service.js';
 
-// Used by the mobile app. Enumerators collect data; admins may too (e.g. for testing a form).
+// Used by the mobile app, by any signed-in user. What each call can reach is
+// decided by the user's project memberships (field workers and research leads
+// both collect), checked inside SyncService.
 @Controller('sync')
-@Roles('ENUMERATOR', 'ADMIN')
 export class SyncController {
   constructor(private readonly sync: SyncService) {}
 
-  /** Published form versions the phone does not have yet. */
+  /** Published form versions of the user's projects that the phone does not have yet. */
   @Get('forms')
   forms(
+    @CurrentUser() user: PublicUser,
     @Query(new ZodValidationPipe(syncFormsQuerySchema)) query: SyncFormsQuery,
   ): Promise<SyncFormsResponse> {
-    return this.sync.publishedVersionsSince(query.since);
+    return this.sync.publishedVersionsSince(user.id, query.since);
   }
 
   /**

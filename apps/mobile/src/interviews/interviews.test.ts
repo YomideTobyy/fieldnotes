@@ -43,6 +43,7 @@ function syncVersion(title = 'Household survey'): SyncFormVersion {
   return {
     id: randomUUID(),
     formId: randomUUID(),
+    projectId: randomUUID(),
     title,
     version: 1,
     schemaJson: definition,

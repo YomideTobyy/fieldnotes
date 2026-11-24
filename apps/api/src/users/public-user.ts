@@ -9,7 +9,7 @@ export const publicUserSelect = {
   id: true,
   email: true,
   name: true,
-  role: true,
+  isPlatformOwner: true,
   isActive: true,
   createdAt: true,
 } satisfies Prisma.UserSelect;
@@ -22,7 +22,7 @@ export function toPublicUser(user: PublicUserRow): PublicUser {
     id: user.id,
     email: user.email,
     name: user.name,
-    role: user.role,
+    isPlatformOwner: user.isPlatformOwner,
     isActive: user.isActive,
     createdAt: user.createdAt.toISOString(),
   };

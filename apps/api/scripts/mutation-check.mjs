@@ -1,0 +1,76 @@
+// Mutation check for authorization (Phase 5): removes each access check in
+// turn, runs the tests that should notice, and reports whether they did.
+// A check whose removal no test notices is an untested check.
+//
+//   node scripts/mutation-check.mjs            (from apps/api; needs Postgres + Redis like pnpm test)
+//
+// Every file is restored afterwards, even if the run is interrupted by an error.
+import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const isolation = ['test/isolation.e2e.test.ts'];
+const projects = ['test/projects.e2e.test.ts'];
+
+/** [what is removed, file, text to find (must occur once), replacement, test files] */
+const mutations = [
+  ['guard: membership not required', 'src/auth/access.guard.ts',
+    `      if (!member) {\n        throw new NotFoundException('Project not found.');\n      }`,
+    `      if (!member) {\n        request.membership = { projectId, userId: user.id, role: 'OWNER' };\n        return true;\n      }`, isolation],
+  ['guard: role not checked', 'src/auth/access.guard.ts', 'if (!roles.includes(member.role)) {', 'if (false) {', isolation],
+  ['guard: platform owner not checked', 'src/auth/access.guard.ts', 'if (platformOwner && !user.isPlatformOwner) {', 'if (false) {', ['test/users.e2e.test.ts']],
+  ['forms: findOne not limited to the project', 'src/forms/forms.service.ts', 'where: { id, projectId },', 'where: { id },', isolation],
+  ['forms: changes not limited to the project', 'src/forms/forms.service.ts', ' AND "projectId" = ${projectId}::uuid', '', isolation],
+  ['forms: list not limited to the project', 'src/forms/forms.service.ts', `      where: { projectId },\n      orderBy: { createdAt: 'desc' },`, `      orderBy: { createdAt: 'desc' },`, isolation],
+  ['submissions: not limited to the project', 'src/submissions/submissions.service.ts', 'formVersion: { form: { projectId: membership.projectId } },', '', isolation],
+  ['submissions: field worker sees everyone', 'src/submissions/submissions.service.ts', "...(membership.role === 'COLLECTOR' ? { enumeratorId: membership.userId } : {}),", '', ['test/submissions.e2e.test.ts']],
+  ['CSV export: form not checked against the project', 'src/submissions/submissions.service.ts',
+    "const form = inProject ? await loadExportForm(this.prisma, formId) : ({ status: 'not_found' } as const);",
+    'const form = await loadExportForm(this.prisma, formId);', isolation],
+  ['exports: request not checked against the project', 'src/exports/exports.service.ts',
+    "const form = inProject ? await loadExportForm(this.prisma, formId) : ({ status: 'not_found' } as const);",
+    'const form = await loadExportForm(this.prisma, formId);', isolation],
+  ['exports: list not limited', 'src/exports/exports.service.ts', 'where: { formId: query.formId, form: { projectId } },', 'where: { formId: query.formId },', isolation],
+  ['exports: findOne/download not limited', 'src/exports/exports.service.ts', 'where: { id, form: { projectId } }', 'where: { id }', isolation],
+  ['analyses: request/preview not checked', 'src/analyses/analyses.service.ts',
+    `    const found: AnalysisQuestion = inProject\n      ? await loadAnalysisQuestion(this.prisma, formId, questionId)\n      : { status: 'form_not_found' };`,
+    '    const found: AnalysisQuestion = await loadAnalysisQuestion(this.prisma, formId, questionId);', isolation],
+  ['analyses: list not limited', 'src/analyses/analyses.service.ts', 'where: { formId: query.formId, form: { projectId } },', 'where: { formId: query.formId },', isolation],
+  ['analyses: findOne not limited', 'src/analyses/analyses.service.ts', 'where: { id, form: { projectId } }', 'where: { id }', isolation],
+  ['sync: forms of every project sent', 'src/sync/sync.service.ts', 'where: { publishedAt: { not: null }, OR: scopes },', 'where: { publishedAt: { not: null } },', isolation],
+  ['sync: uploads to any project accepted', 'src/sync/sync.service.ts', 'where: { id: { in: versionIds }, form: { projectId: { in: projectIds } } },', 'where: { id: { in: versionIds } },', isolation],
+  ['projects: join code shown to field workers', 'src/projects/projects.service.ts', "const owner = role === 'OWNER';", 'const owner = true;', isolation],
+  ['projects: list shows every project', 'src/projects/projects.service.ts',
+    `    const memberships = await this.prisma.projectMember.findMany({\n      where: { userId },`,
+    `    const memberships = await this.prisma.projectMember.findMany({\n      where: {},`, isolation],
+  ['projects: acting lead not re-checked under the lock', 'src/projects/projects.service.ts', "if (current?.role !== 'OWNER') {", 'if (false) {', projects],
+  ['projects: last research lead can go', 'src/projects/projects.service.ts', '  if (others === 0) {', '  if (false) {', projects],
+  ['projects: LEAD_SIGNUP not enforced', 'src/projects/projects.service.ts', 'if (!this.canCreateProjects(user)) {', 'if (false) {', projects],
+  ['forms routes open to field workers', 'src/forms/forms.controller.ts', "@ProjectRoles('OWNER')\nexport class FormsController", "@ProjectRoles('OWNER', 'COLLECTOR')\nexport class FormsController", isolation],
+  ['CSV export open to field workers', 'src/submissions/submissions.controller.ts', "  @ProjectRoles('OWNER')\n  async exportCsv(", '  async exportCsv(', isolation],
+  ['account routes open to everyone', 'src/users/users.controller.ts', '@PlatformOwner()\nexport class UsersController', 'export class UsersController', ['test/users.e2e.test.ts']],
+];
+
+const only = process.argv[2] ? Number(process.argv[2]) : null;
+const results = [];
+for (const [index, [name, file, find, replace, tests]] of mutations.entries()) {
+  if (only !== null && index !== only) continue;
+  const original = readFileSync(file, 'utf8');
+  const count = original.split(find).length - 1;
+  if (count !== 1) {
+    results.push([name, `NOT APPLIED (text found ${count} times)`]);
+    continue;
+  }
+  try {
+    writeFileSync(file, original.replace(find, replace));
+    const run = spawnSync('npx', ['vitest', 'run', ...tests], { shell: true, encoding: 'utf8' });
+    const output = (run.stdout + run.stderr).replace(/\x1b\[[0-9;]*m/g, '');
+    const failed = /Tests\s+(\d+) failed/.exec(output)?.[1];
+    results.push([name, run.status !== 0 && failed ? `caught (${failed} failing)` : 'NOT CAUGHT']);
+  } finally {
+    writeFileSync(file, original);
+  }
+  console.log(`${results.at(-1)[1].padEnd(22)} ${name}`);
+}
+const missed = results.filter(([, r]) => !r.startsWith('caught'));
+console.log(`\n${results.length - missed.length}/${results.length} removed checks were caught by a test.`);
+process.exit(missed.length === 0 ? 0 : 1);

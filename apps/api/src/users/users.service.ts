@@ -18,9 +18,9 @@ import { publicUserSelect, toPublicUser } from './public-user.js';
 
 export { publicUserSelect, toPublicUser } from './public-user.js';
 
-// Changes to admins take this lock, so two admins demoting or deactivating each
-// other at the same moment cannot leave the system without an active ADMIN.
-const ADMIN_CHANGES_LOCK = 'fieldnotes:admin-changes';
+// Account changes take this lock, so two platform owners deactivating each
+// other at the same moment cannot leave the server without an active one.
+const ACCOUNT_CHANGES_LOCK = 'fieldnotes:account-changes';
 
 @Injectable()
 export class UsersService {
@@ -41,7 +41,7 @@ export class UsersService {
    * Pass `db` to run the insert inside an existing transaction.
    */
   async insert(
-    data: Omit<CreateUserInput, 'password'> & { passwordHash: string },
+    data: Omit<CreateUserInput, 'password'> & { passwordHash: string; isPlatformOwner?: boolean },
     db: Prisma.TransactionClient = this.prisma,
   ): Promise<PublicUser> {
     try {
@@ -49,7 +49,7 @@ export class UsersService {
         data: {
           email: normalizeEmail(data.email),
           name: data.name,
-          role: data.role,
+          isPlatformOwner: data.isPlatformOwner ?? false,
           passwordHash: data.passwordHash,
         },
         select: publicUserSelect,
@@ -91,21 +91,13 @@ export class UsersService {
     return users.map(toPublicUser);
   }
 
-  /** Renames and/or changes the role of a user. An admin cannot demote themselves. */
+  /** Renames an account. (Roles are per project now: see ProjectsService.) */
   async update(actorId: string, id: string, input: UpdateUserInput): Promise<PublicUser> {
-    return this.adminTransaction(actorId, async (tx) => {
-      const target = await findOrThrow(tx, id);
-      if (input.role && input.role !== 'ADMIN' && target.role === 'ADMIN') {
-        if (id === actorId) {
-          throw new ForbiddenException('You cannot remove your own ADMIN role.');
-        }
-        if (target.isActive) {
-          await assertAnotherActiveAdmin(tx, id);
-        }
-      }
+    return this.ownerTransaction(actorId, async (tx) => {
+      await findOrThrow(tx, id);
       const user = await tx.user.update({
         where: { id },
-        data: { name: input.name, role: input.role },
+        data: { name: input.name },
         select: publicUserSelect,
       });
       return toPublicUser(user);
@@ -120,10 +112,10 @@ export class UsersService {
     if (!active && id === actorId) {
       throw new ForbiddenException('You cannot deactivate your own account.');
     }
-    return this.adminTransaction(actorId, async (tx) => {
+    return this.ownerTransaction(actorId, async (tx) => {
       const target = await findOrThrow(tx, id);
-      if (!active && target.isActive && target.role === 'ADMIN') {
-        await assertAnotherActiveAdmin(tx, id);
+      if (!active && target.isActive && target.isPlatformOwner) {
+        await assertAnotherActivePlatformOwner(tx, id);
       }
       const user = await tx.user.update({
         where: { id },
@@ -138,7 +130,7 @@ export class UsersService {
     });
   }
 
-  /** Sets a new password chosen by an admin, and ends all of the user's sessions. */
+  /** Sets a new password chosen by the platform owner, and ends all of the user's sessions. */
   async resetPassword(id: string, password: string): Promise<PublicUser> {
     const passwordHash = await this.passwords.hash(password);
     return this.prisma.$transaction(async (tx) => {
@@ -154,22 +146,22 @@ export class UsersService {
   }
 
   /**
-   * Runs a change to users under the admin-changes lock. The acting admin is
-   * re-checked inside it: the guard checked them when the request arrived, but
-   * another admin may have demoted or deactivated them while they waited.
+   * Runs a change to accounts under the account-changes lock. The acting
+   * platform owner is re-checked inside it: the guard checked them when the
+   * request arrived, but they may have been deactivated while they waited.
    */
-  private adminTransaction<T>(
+  private ownerTransaction<T>(
     actorId: string,
     work: (tx: Prisma.TransactionClient) => Promise<T>,
   ): Promise<T> {
     return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ADMIN_CHANGES_LOCK}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ACCOUNT_CHANGES_LOCK}))`;
       const actor = await tx.user.findUnique({
         where: { id: actorId },
-        select: { role: true, isActive: true },
+        select: { isPlatformOwner: true, isActive: true },
       });
-      if (!actor || !actor.isActive || actor.role !== 'ADMIN') {
-        throw new ForbiddenException('You are no longer an active ADMIN.');
+      if (!actor || !actor.isActive || !actor.isPlatformOwner) {
+        throw new ForbiddenException('You are no longer an active platform owner.');
       }
       return work(tx);
     });
@@ -184,12 +176,12 @@ async function findOrThrow(tx: Prisma.TransactionClient, id: string) {
   return user;
 }
 
-/** Refuses a change that would leave no active ADMIN other than `excludedId`. */
-async function assertAnotherActiveAdmin(tx: Prisma.TransactionClient, excludedId: string) {
+/** Refuses a change that would leave no active platform owner other than `excludedId`. */
+async function assertAnotherActivePlatformOwner(tx: Prisma.TransactionClient, excludedId: string) {
   const others = await tx.user.count({
-    where: { role: 'ADMIN', isActive: true, id: { not: excludedId } },
+    where: { isPlatformOwner: true, isActive: true, id: { not: excludedId } },
   });
   if (others === 0) {
-    throw new ConflictException('There must always be at least one active ADMIN.');
+    throw new ConflictException('There must always be at least one active platform owner.');
   }
 }

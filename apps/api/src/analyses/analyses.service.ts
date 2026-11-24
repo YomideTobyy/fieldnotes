@@ -61,11 +61,12 @@ export class AnalysesService {
    * already in progress for that question (`created: false`).
    */
   async request(
+    projectId: string,
     formId: string,
     questionId: string,
     requestedById: string,
   ): Promise<{ created: boolean; view: AnalysisView }> {
-    const question = await this.analysableQuestion(formId, questionId);
+    const question = await this.analysableQuestion(projectId, formId, questionId);
     const { answersAvailable } = await prepareAnalysisInput(this.prisma, formId, questionId, [], {
       maxAnswers: 0,
       maxCharacters: 0,
@@ -119,8 +120,8 @@ export class AnalysesService {
    * Exactly what an analysis would send for some recent answers: the text
    * after personal details are removed, next to the original. Nothing is sent.
    */
-  async preview(formId: string, questionId: string, limit: number): Promise<RedactionPreview> {
-    const question = await this.analysableQuestion(formId, questionId);
+  async preview(projectId: string, formId: string, questionId: string, limit: number): Promise<RedactionPreview> {
+    const question = await this.analysableQuestion(projectId, formId, questionId);
     const personal = await loadAnalysisQuestion(this.prisma, formId, questionId);
     const input = await prepareAnalysisInput(
       this.prisma,
@@ -141,9 +142,9 @@ export class AnalysesService {
     };
   }
 
-  async list(query: ListAnalysesQuery): Promise<AnalysisView[]> {
+  async list(projectId: string, query: ListAnalysesQuery): Promise<AnalysisView[]> {
     const rows = await this.prisma.analysis.findMany({
-      where: { formId: query.formId },
+      where: { formId: query.formId, form: { projectId } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: query.limit,
       select: viewSelect,
@@ -151,17 +152,20 @@ export class AnalysesService {
     return rows.map(toView);
   }
 
-  async findOne(id: string): Promise<AnalysisView> {
-    const row = await this.prisma.analysis.findUnique({ where: { id }, select: viewSelect });
+  async findOne(projectId: string, id: string): Promise<AnalysisView> {
+    const row = await this.prisma.analysis.findFirst({ where: { id, form: { projectId } }, select: viewSelect });
     if (!row) {
       throw new NotFoundException(`Analysis ${id} not found.`);
     }
     return toView(row);
   }
 
-  /** The question, or a clear error saying why it can't be analysed. */
-  private async analysableQuestion(formId: string, questionId: string): Promise<Question> {
-    const found: AnalysisQuestion = await loadAnalysisQuestion(this.prisma, formId, questionId);
+  /** The question, or a clear error saying why it can't be analysed. The form must be in projectId. */
+  private async analysableQuestion(projectId: string, formId: string, questionId: string): Promise<Question> {
+    const inProject = await this.prisma.form.findFirst({ where: { id: formId, projectId }, select: { id: true } });
+    const found: AnalysisQuestion = inProject
+      ? await loadAnalysisQuestion(this.prisma, formId, questionId)
+      : { status: 'form_not_found' };
     switch (found.status) {
       case 'ok':
         return found.question;

@@ -4,10 +4,6 @@ import { z } from 'zod';
 // Building blocks
 // ---------------------------------------------------------------------------
 
-export const ROLES = ['ADMIN', 'ENUMERATOR'] as const;
-export const roleSchema = z.enum(ROLES);
-export type Role = z.infer<typeof roleSchema>;
-
 /** Trim + lower-case. The database rejects emails that are not stored this way. */
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -42,7 +38,11 @@ export const nameSchema = z
 // Requests
 // ---------------------------------------------------------------------------
 
-/** POST /auth/register: creates the first ADMIN. Only works while there are no users. */
+/**
+ * POST /auth/register: anyone creates an account (Phase 5). An account by
+ * itself sees nothing: it joins projects with a code, or creates one. The
+ * very first account becomes the platform owner.
+ */
 export const registerSchema = z.object({
   email: emailSchema,
   password: newPasswordSchema,
@@ -51,8 +51,8 @@ export const registerSchema = z.object({
 export type RegisterInput = z.infer<typeof registerSchema>;
 
 // ---------------------------------------------------------------------------
-// Join codes: people create their own ENUMERATOR account in the mobile app
-// with a code an admin shares with the field team.
+// Join codes: each project can have one; a research lead shares it with the
+// field team, who join the project with it (as field workers).
 // ---------------------------------------------------------------------------
 
 /** Letters and digits that can't be mistaken for each other (no 0/O, 1/I/L). */
@@ -76,21 +76,11 @@ export const joinCodeInputSchema = z
   .transform(normalizeJoinCode)
   .pipe(z.string().min(1, 'Required'));
 
-/** POST /auth/join: creates an ENUMERATOR account with the server's join code. */
-export const joinSchema = z.object({
-  email: emailSchema,
-  password: newPasswordSchema,
-  name: nameSchema,
-  joinCode: joinCodeInputSchema,
+/** POST /projects/join: join the project whose code this is, as a field worker. */
+export const joinProjectSchema = z.strictObject({
+  code: joinCodeInputSchema,
 });
-export type JoinInput = z.infer<typeof joinSchema>;
-
-/** GET/POST /join-code (admin only). code null: sign-up from the app is off. */
-export const joinCodeStatusSchema = z.object({
-  code: z.string().nullable(),
-  createdAt: z.iso.datetime().nullable(),
-});
-export type JoinCodeStatus = z.infer<typeof joinCodeStatusSchema>;
+export type JoinProjectInput = z.infer<typeof joinProjectSchema>;
 
 /**
  * POST /auth/login. The password only gets a max length, not the new-password rules:
@@ -102,27 +92,21 @@ export const loginSchema = z.object({
 });
 export type LoginInput = z.infer<typeof loginSchema>;
 
-/** POST /users (admin only). */
+/** POST /users (platform owner only): an account made for someone. */
 export const createUserSchema = z.object({
   email: emailSchema,
   password: newPasswordSchema,
   name: nameSchema,
-  role: roleSchema,
 });
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 
-/** PATCH /users/:id (admin only). Send the fields to change. */
-export const updateUserSchema = z
-  .strictObject({
-    name: nameSchema.optional(),
-    role: roleSchema.optional(),
-  })
-  .refine((body) => body.name !== undefined || body.role !== undefined, {
-    message: 'Send name and/or role',
-  });
+/** PATCH /users/:id (platform owner only). */
+export const updateUserSchema = z.strictObject({
+  name: nameSchema,
+});
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 
-/** POST /users/:id/reset-password (admin only): the user's new password. */
+/** POST /users/:id/reset-password (platform owner only): the user's new password. */
 export const resetPasswordSchema = z.strictObject({
   password: newPasswordSchema,
 });
@@ -143,8 +127,9 @@ export const publicUserSchema = z.object({
   id: z.uuid(),
   email: z.email(),
   name: z.string(),
-  role: roleSchema,
-  /** false after an admin deactivates the account: it cannot log in. */
+  /** Runs this server: manages accounts, may always create projects. No project data by itself. */
+  isPlatformOwner: z.boolean(),
+  /** false after the platform owner deactivates the account: it cannot log in. */
   isActive: z.boolean(),
   createdAt: z.iso.datetime(),
 });

@@ -23,16 +23,10 @@ export function NewUserForm() {
       <input id="email" name="email" type="email" maxLength={254} required aria-invalid={Boolean(issue('email'))} />
       {issue('email') && <p className="field-error">{issue('email')}</p>}
 
-      <label htmlFor="role">Role</label>
-      <select id="role" name="role" defaultValue="ENUMERATOR">
-        <option value="ENUMERATOR">Enumerator: collects interviews with the mobile app</option>
-        <option value="ADMIN">Admin: uses this dashboard, manages forms, data and users</option>
-      </select>
-
       <PasswordField id="password" label="First password" error={issue('password')} />
 
       <button className="button" type="submit" disabled={pending}>
-        {pending ? 'Creating...' : 'Create user'}
+        {pending ? 'Creating...' : 'Create account'}
       </button>
     </form>
   );

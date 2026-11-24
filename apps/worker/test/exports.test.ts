@@ -61,7 +61,7 @@ describe('export jobs (real Postgres test database + Redis)', () => {
 
   /** A form with a published version and `rows` submissions. Each test gets its own. */
   async function formWithSubmissions(rows: number) {
-    const form = await db.form.create({ data: { title: 'Household survey', createdById: adminId } });
+    const form = await db.form.create({ data: { title: 'Household survey', createdById: adminId, projectId: (await db.project.create({ data: { name: 'Test project' } })).id } });
     const version = await db.formVersion.create({
       data: { formId: form.id, version: 1, schemaJson: definition, publishedAt: new Date() },
     });
@@ -89,10 +89,10 @@ describe('export jobs (real Postgres test database + Redis)', () => {
     redis = await connectRedis();
     exportsDir = await mkdtemp(join(tmpdir(), 'fieldnotes-exports-'));
     const admin = await db.user.create({
-      data: { email: 'admin@example.com', passwordHash: 'x', name: 'Ada Admin', role: 'ADMIN' },
+      data: { email: 'admin@example.com', passwordHash: 'x', name: 'Ada Admin' },
     });
     const enumerator = await db.user.create({
-      data: { email: 'enum@example.com', passwordHash: 'x', name: 'Eno Enumerator', role: 'ENUMERATOR' },
+      data: { email: 'enum@example.com', passwordHash: 'x', name: 'Eno Enumerator' },
     });
     adminId = admin.id;
     enumeratorId = enumerator.id;

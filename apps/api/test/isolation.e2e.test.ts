@@ -1,0 +1,330 @@
+import { randomUUID } from 'node:crypto';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import type { FormDefinition } from '@fieldnotes/shared';
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { RateLimiter } from '../src/auth/rate-limiter.service.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+import { addMember, createAccount, createProject, startApp, type TestAccount } from './helpers.js';
+
+// Project isolation: the most important property of a server shared by many
+// research projects. Two projects, A and B, each with a research lead (OWNER)
+// and a field worker (COLLECTOR). Everything here is done by A's people
+// against B's things, with B's real ids (as if guessed or leaked), along every
+// route that exists. None of it may read, list, change or create anything in B.
+//
+// Each route is tried two ways, one for each of the two locks:
+//  - through B's URL (/projects/B/...): AccessGuard must refuse (not a member);
+//  - through A's own URL with B's ids (/projects/A/forms/<B's form>): the
+//    guard lets A's member in, so the service's query must not find B's thing.
+
+const definition: FormDefinition = {
+  questions: [
+    { id: 'size', type: 'number', label: 'Household size', required: true },
+    { id: 'notes', type: 'short_text', label: 'Notes', required: false },
+  ],
+};
+
+describe('project isolation (e2e)', () => {
+  let app: NestExpressApplication;
+  let prisma: PrismaService;
+  const api = () => request(app.getHttpServer());
+  const as = (account: TestAccount) => ({ Authorization: `Bearer ${account.token}` });
+
+  // Project A (the "attacker" side) and project B (the target).
+  let ownerA: TestAccount;
+  let workerA: TestAccount;
+  let ownerB: TestAccount;
+  let workerB: TestAccount;
+  let projectA: string;
+  let projectB: string;
+  // B's things.
+  const b = { formId: '', versionId: '', draftVersion: 2, submissionId: '', exportId: '', analysisId: '', joinCode: '' };
+  // A's own published form (for the "own URL, other project's version" uploads).
+  let formA = '';
+
+  /** Creates a form with `definition`, publishes version 1; returns its ids. */
+  async function publishedForm(owner: TestAccount, projectId: string, title: string) {
+    const base = `/projects/${projectId}`;
+    const form = await api().post(`${base}/forms`).set(as(owner)).send({ title }).expect(201);
+    await api().put(`${base}/forms/${form.body.id}/versions/1`).set(as(owner)).send({ schemaJson: definition }).expect(200);
+    const published = await api().post(`${base}/forms/${form.body.id}/versions/1/publish`).set(as(owner)).expect(200);
+    return { formId: form.body.id as string, versionId: published.body.id as string };
+  }
+
+  /** What B holds, counted: must be exactly the same after every attack. */
+  async function snapshotB() {
+    const forms = await prisma.form.findMany({
+      where: { projectId: projectB },
+      include: { versions: { orderBy: { version: 'asc' } } },
+      orderBy: { id: 'asc' },
+    });
+    return JSON.stringify({
+      forms,
+      submissions: await prisma.submission.count({ where: { formVersion: { form: { projectId: projectB } } } }),
+      exports: await prisma.export.count({ where: { form: { projectId: projectB } } }),
+      analyses: await prisma.analysis.count({ where: { form: { projectId: projectB } } }),
+      members: await prisma.projectMember.findMany({ where: { projectId: projectB }, orderBy: { userId: 'asc' } }),
+      project: await prisma.project.findUnique({ where: { id: projectB } }),
+    });
+  }
+
+  beforeAll(async () => {
+    app = await startApp();
+    prisma = app.get(PrismaService);
+    ownerA = await createAccount(app, 'Lead A');
+    workerA = await createAccount(app, 'Worker A');
+    ownerB = await createAccount(app, 'Lead B');
+    workerB = await createAccount(app, 'Worker B');
+    projectA = await createProject(app, ownerA, 'Project A');
+    projectB = await createProject(app, ownerB, 'Project B');
+    await addMember(app, projectA, workerA.id, 'COLLECTOR');
+    await addMember(app, projectB, workerB.id, 'COLLECTOR');
+
+    // B: a published form with a draft version 2, a submission, an export,
+    // an analysis, and a join code.
+    Object.assign(b, await publishedForm(ownerB, projectB, 'B secret survey'));
+    await api().post(`/projects/${projectB}/forms/${b.formId}/versions`).set(as(ownerB)).expect(201);
+    b.submissionId = randomUUID();
+    const sent = await api()
+      .post('/sync/submissions')
+      .set(as(workerB))
+      .send({
+        submissions: [
+          { id: b.submissionId, formVersionId: b.versionId, answers: { size: 4, notes: 'B private note' }, collectedAt: new Date().toISOString() },
+        ],
+      })
+      .expect(200);
+    expect(sent.body.summary.created).toBe(1);
+    b.exportId = (await api().post(`/projects/${projectB}/forms/${b.formId}/exports`).set(as(ownerB)).expect(202)).body.id;
+    b.analysisId = (
+      await api().post(`/projects/${projectB}/forms/${b.formId}/analyses`).set(as(ownerB)).send({ questionId: 'notes' }).expect(202)
+    ).body.id;
+    b.joinCode = (await api().post(`/projects/${projectB}/join-code`).set(as(ownerB)).expect(200)).body.joinCode;
+
+    // A: a form of its own.
+    formA = (await publishedForm(ownerA, projectA, 'A survey')).formId;
+  });
+
+  beforeEach(() => app.get(RateLimiter).clear());
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  // Every project route, with B's ids filled in. [method, path inside a project, body?]
+  const routes = (): [string, string, object?][] => [
+    ['get', ''],
+    ['patch', '', { name: 'Taken over' }],
+    ['post', '/join-code'],
+    ['delete', '/join-code'],
+    ['get', '/members'],
+    ['patch', `/members/${ownerB.id}`, { role: 'COLLECTOR' }],
+    ['delete', `/members/${workerB.id}`],
+    ['get', '/forms'],
+    ['post', '/forms', { title: 'Planted form' }],
+    ['get', `/forms/${b.formId}`],
+    ['put', `/forms/${b.formId}/versions/${b.draftVersion}`, { schemaJson: { questions: [{ id: 'x', type: 'short_text', label: 'Planted', required: false }] } }],
+    ['post', `/forms/${b.formId}/versions`],
+    ['post', `/forms/${b.formId}/versions/${b.draftVersion}/publish`],
+    ['get', '/submissions'],
+    ['get', `/submissions/${b.submissionId}`],
+    ['get', `/submissions/export.csv?formId=${b.formId}`],
+    ['post', `/forms/${b.formId}/exports`],
+    ['get', '/exports'],
+    ['get', `/exports/${b.exportId}`],
+    ['get', `/exports/${b.exportId}/download`],
+    ['post', `/forms/${b.formId}/analyses`, { questionId: 'notes' }],
+    ['get', `/forms/${b.formId}/questions/notes/redaction-preview`],
+    ['get', '/analyses'],
+    ['get', `/analyses/${b.analysisId}`],
+  ];
+
+  describe("through B's own URL, every route answers 404 to A's people (as if B did not exist)", () => {
+    it.each(['research lead', 'field worker'])("A's %s", async (who) => {
+      const attacker = who === 'research lead' ? ownerA : workerA;
+      const before = await snapshotB();
+      for (const [method, path, body] of routes()) {
+        const res = await api()[method as 'post'](`/projects/${projectB}${path}`).set(as(attacker)).send(body ?? {});
+        expect(res.status, `${method.toUpperCase()} /projects/B${path}`).toBe(404);
+        expect(JSON.stringify(res.body), `${method} ${path} leaked something`).not.toMatch(/B secret|B private|Project B/);
+      }
+      expect(await snapshotB()).toBe(before);
+    });
+
+    it('and an unknown project id looks exactly the same', async () => {
+      const missing = await api().get(`/projects/${randomUUID()}/forms`).set(as(ownerA));
+      const other = await api().get(`/projects/${projectB}/forms`).set(as(ownerA));
+      expect([missing.status, other.status]).toEqual([404, 404]);
+      expect(missing.body).toEqual(other.body);
+    });
+  });
+
+  describe("through A's own URL with B's ids, nothing of B is found", () => {
+    // These pass the guard (A's lead is a member of A), so the service's
+    // project filter is what must stop them.
+    const byId = (): [string, string, object?][] =>
+      routes().filter(([, path]) => path.includes(b.formId) || path.includes(b.submissionId) || path.includes(b.exportId) || path.includes(b.analysisId));
+
+    it("A's research lead gets 404 for each of B's forms, versions, submissions, exports and analyses", async () => {
+      expect(byId()).toHaveLength(12);
+      const before = await snapshotB();
+      for (const [method, path, body] of byId()) {
+        const res = await api()[method as 'post'](`/projects/${projectA}${path}`).set(as(ownerA)).send(body ?? {});
+        expect(res.status, `${method.toUpperCase()} /projects/A${path}`).toBe(404);
+        expect(JSON.stringify(res.body)).not.toMatch(/B secret|B private/);
+      }
+      expect(await snapshotB()).toBe(before);
+    });
+
+    it("A's lists never contain B's things", async () => {
+      const base = `/projects/${projectA}`;
+      const forms = await api().get(`${base}/forms`).set(as(ownerA)).expect(200);
+      expect(forms.body.map((f: { id: string }) => f.id)).toEqual([formA]);
+      const subs = await api().get(`${base}/submissions`).set(as(ownerA)).expect(200);
+      expect(subs.body.items).toEqual([]);
+      // Filtering by B's ids can't widen the list either.
+      for (const filter of [`formId=${b.formId}`, `formVersionId=${b.versionId}`, `enumeratorId=${workerB.id}`]) {
+        const filtered = await api().get(`${base}/submissions?${filter}`).set(as(ownerA)).expect(200);
+        expect(filtered.body.items, filter).toEqual([]);
+      }
+      const exportsList = await api().get(`${base}/exports?formId=${b.formId}`).set(as(ownerA)).expect(200);
+      expect(exportsList.body).toEqual([]);
+      const analysesList = await api().get(`${base}/analyses?formId=${b.formId}`).set(as(ownerA)).expect(200);
+      expect(analysesList.body).toEqual([]);
+    });
+
+    it("A's field worker can't read B's submission through A's URL either", async () => {
+      await api().get(`/projects/${projectA}/submissions/${b.submissionId}`).set(as(workerA)).expect(404);
+    });
+  });
+
+  describe('projects and join codes', () => {
+    it("A's people don't see B in their project list", async () => {
+      for (const who of [ownerA, workerA]) {
+        const res = await api().get('/projects').set(as(who)).expect(200);
+        expect(res.body.map((p: { id: string }) => p.id)).toEqual([projectA]);
+      }
+    });
+
+    it("B's join code is never shown to anyone but B's research leads", async () => {
+      const lead = await api().get(`/projects/${projectB}`).set(as(ownerB)).expect(200);
+      expect(lead.body.joinCode).toBe(b.joinCode);
+      const worker = await api().get(`/projects/${projectB}`).set(as(workerB)).expect(200);
+      expect(worker.body.joinCode).toBeNull();
+      await api().get(`/projects/${projectB}`).set(as(ownerA)).expect(404);
+    });
+
+    it("A's code joins A, never B; a code of B joins B only (that is what codes are for)", async () => {
+      const codeA = (await api().post(`/projects/${projectA}/join-code`).set(as(ownerA)).expect(200)).body.joinCode;
+      const newcomer = await createAccount(app, 'Newcomer');
+      const joined = await api().post('/projects/join').set(as(newcomer)).send({ code: codeA }).expect(200);
+      expect(joined.body).toMatchObject({ id: projectA, role: 'COLLECTOR' });
+      const mine = await api().get('/projects').set(as(newcomer)).expect(200);
+      expect(mine.body.map((p: { id: string }) => p.id)).toEqual([projectA]);
+    });
+  });
+
+  describe('sync', () => {
+    it("downloads only the forms of the user's own projects", async () => {
+      for (const who of [ownerA, workerA]) {
+        const res = await api().get('/sync/forms').set(as(who)).expect(200);
+        const projects = new Set(res.body.versions.map((v: { projectId: string }) => v.projectId));
+        expect([...projects]).toEqual([projectA]);
+        expect(res.body.projects.map((p: { id: string }) => p.id)).toEqual([projectA]);
+        expect(JSON.stringify(res.body)).not.toMatch(/B secret/);
+      }
+    });
+
+    it("an upload against a form version of B is refused, exactly like an unknown one, and nothing is stored", async () => {
+      const before = await snapshotB();
+      for (const who of [ownerA, workerA]) {
+        const id = randomUUID();
+        const res = await api()
+          .post('/sync/submissions')
+          .set(as(who))
+          .send({
+            submissions: [
+              { id, formVersionId: b.versionId, answers: { size: 1 }, collectedAt: new Date().toISOString() },
+              { id: randomUUID(), formVersionId: randomUUID(), answers: { size: 1 }, collectedAt: new Date().toISOString() },
+            ],
+          })
+          .expect(200);
+        expect(res.body.results.map((r: { status: string }) => r.status)).toEqual(['rejected', 'rejected']);
+        const [planted, unknown] = res.body.results as { errors: { code: string; message: string }[] }[];
+        expect(planted!.errors.map((e) => e.code)).toEqual(['unknown_form_version']);
+        expect(unknown!.errors.map((e) => e.code)).toEqual(['unknown_form_version']);
+        expect(await prisma.submission.findUnique({ where: { id } })).toBeNull();
+      }
+      expect(await snapshotB()).toBe(before);
+    });
+
+    it("re-sending B's submission id as A's worker can't overwrite or reveal it", async () => {
+      const res = await api()
+        .post('/sync/submissions')
+        .set(as(workerA))
+        .send({ submissions: [{ id: b.submissionId, formVersionId: b.versionId, answers: { size: 9 }, collectedAt: new Date().toISOString() }] })
+        .expect(200);
+      expect(res.body.results[0].status).toBe('rejected');
+      expect(JSON.stringify(res.body)).not.toMatch(/B private/);
+      const stored = await prisma.submission.findUniqueOrThrow({ where: { id: b.submissionId } });
+      expect(stored.answersJson).toEqual({ size: 4, notes: 'B private note' });
+    });
+  });
+
+  describe('roles inside a project', () => {
+    it("a field worker can't use any research-lead route of their own project (403)", async () => {
+      const base = `/projects/${projectA}`;
+      const leadOnly: [string, string, object?][] = [
+        ['patch', '', { name: 'X' }],
+        ['post', '/join-code'],
+        ['delete', '/join-code'],
+        ['get', '/members'],
+        ['patch', `/members/${ownerA.id}`, { role: 'COLLECTOR' }],
+        ['delete', `/members/${ownerA.id}`],
+        ['get', '/forms'],
+        ['post', '/forms', { title: 'X' }],
+        ['get', `/forms/${formA}`],
+        ['post', `/forms/${formA}/versions`],
+        ['get', `/submissions/export.csv?formId=${formA}`],
+        ['post', `/forms/${formA}/exports`],
+        ['get', '/exports'],
+        ['get', '/analyses'],
+        ['get', `/forms/${formA}/questions/notes/redaction-preview`],
+      ];
+      for (const [method, path, body] of leadOnly) {
+        const res = await api()[method as 'post'](`${base}${path}`).set(as(workerA)).send(body ?? {});
+        expect(res.status, `${method.toUpperCase()} ${path}`).toBe(403);
+      }
+      // What a field worker may do: see the project, and their own submissions.
+      await api().get(base).set(as(workerA)).expect(200);
+      await api().get(`${base}/submissions`).set(as(workerA)).expect(200);
+    });
+
+    it('someone removed from a project loses access at once (same token)', async () => {
+      const temp = await createAccount(app, 'Temporary');
+      await addMember(app, projectA, temp.id, 'OWNER');
+      await api().get(`/projects/${projectA}/forms`).set(as(temp)).expect(200);
+      await api().delete(`/projects/${projectA}/members/${temp.id}`).set(as(ownerA)).expect(204);
+      await api().get(`/projects/${projectA}/forms`).set(as(temp)).expect(404);
+      const sync = await api().get('/sync/forms').set(as(temp)).expect(200);
+      expect(sync.body.versions).toEqual([]);
+    });
+
+    it('a demoted research lead loses lead access at once', async () => {
+      const temp = await createAccount(app, 'Demoted');
+      await addMember(app, projectA, temp.id, 'OWNER');
+      await api().patch(`/projects/${projectA}/members/${temp.id}`).set(as(ownerA)).send({ role: 'COLLECTOR' }).expect(200);
+      await api().get(`/projects/${projectA}/forms`).set(as(temp)).expect(403);
+    });
+
+    it('the platform owner has no access to project data by being platform owner', async () => {
+      const platform = await createAccount(app, 'Platform owner');
+      await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
+      for (const [method, path, body] of routes()) {
+        const res = await api()[method as 'post'](`/projects/${projectB}${path}`).set(as(platform)).send(body ?? {});
+        expect(res.status, `${method.toUpperCase()} ${path}`).toBe(404);
+      }
+    });
+  });
+});

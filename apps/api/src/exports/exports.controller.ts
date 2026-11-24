@@ -15,14 +15,15 @@ import {
   type ListExportsQuery,
   type PublicUser,
 } from '@fieldnotes/shared';
-import { CurrentUser, Roles } from '../auth/decorators.js';
+import type { Membership } from '../auth/authenticated-request.js';
+import { CurrentMembership, CurrentUser, ProjectRoles } from '../auth/decorators.js';
 import { uuidParam } from '../common/params.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 import { ExportsService } from './exports.service.js';
 
-// Admin-only, like the submissions they contain.
-@Controller()
-@Roles('ADMIN')
+// A project's exports: its research leads only, like the submissions they contain.
+@Controller('projects/:projectId')
+@ProjectRoles('OWNER')
 export class ExportsController {
   constructor(private readonly exports: ExportsService) {}
 
@@ -33,33 +34,35 @@ export class ExportsController {
    */
   @Post('forms/:formId/exports')
   async request(
+    @CurrentMembership() membership: Membership,
     @Param('formId', uuidParam) formId: string,
     @CurrentUser() user: PublicUser,
     @Res({ passthrough: true }) res: { status(code: number): unknown },
   ): Promise<ExportView> {
-    const { created, view } = await this.exports.request(formId.toLowerCase(), user.id);
+    const { created, view } = await this.exports.request(membership.projectId, formId.toLowerCase(), user.id);
     res.status(created ? 202 : 200);
     return view;
   }
 
   @Get('exports')
   list(
+    @CurrentMembership() membership: Membership,
     @Query(new ZodValidationPipe(listExportsQuerySchema)) query: ListExportsQuery,
   ): Promise<ExportView[]> {
-    return this.exports.list(query);
+    return this.exports.list(membership.projectId, query);
   }
 
   @Get('exports/:id')
-  findOne(@Param('id', uuidParam) id: string): Promise<ExportView> {
-    return this.exports.findOne(id.toLowerCase());
+  findOne(@CurrentMembership() membership: Membership, @Param('id', uuidParam) id: string): Promise<ExportView> {
+    return this.exports.findOne(membership.projectId, id.toLowerCase());
   }
 
   /** The finished file. 409 while not ready (or failed), 410 once expired. */
   @Get('exports/:id/download')
   // The file holds personal data, so browsers must not cache it.
   @Header('Cache-Control', 'no-store')
-  async download(@Param('id', uuidParam) id: string): Promise<StreamableFile> {
-    const { path, view } = await this.exports.fileFor(id.toLowerCase());
+  async download(@CurrentMembership() membership: Membership, @Param('id', uuidParam) id: string): Promise<StreamableFile> {
+    const { path, view } = await this.exports.fileFor(membership.projectId, id.toLowerCase());
     return new StreamableFile(createReadStream(path), {
       type: 'text/csv; charset=utf-8',
       disposition: `attachment; filename="${view.fileName}"`,

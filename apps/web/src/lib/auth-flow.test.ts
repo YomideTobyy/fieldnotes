@@ -5,8 +5,8 @@ import { ApiUnavailableError, createApiClient, type ApiClient } from './api';
 import { isSameOrigin, loginMessage, loginPageUrl, safeNextPath, sessionCookieOptions, signIn } from './auth-flow';
 import type { SessionStore } from './session-store';
 
-const user = (role: 'ADMIN' | 'ENUMERATOR') =>
-  ({ id: randomUUID(), email: 'a@example.com', name: 'A', role, isActive: true, createdAt: new Date().toISOString() }) as AuthResponse['user'];
+const user = (isPlatformOwner = false) =>
+  ({ id: randomUUID(), email: 'a@example.com', name: 'A', isPlatformOwner, isActive: true, createdAt: new Date().toISOString() }) as AuthResponse['user'];
 
 function deps(login: ApiClient['login']) {
   const loggedOut: string[] = [];
@@ -33,29 +33,28 @@ function deps(login: ApiClient['login']) {
   return { api, store, loggedOut, created };
 }
 
-const response = (role: 'ADMIN' | 'ENUMERATOR'): AuthResponse => ({
+const response = (isPlatformOwner = false): AuthResponse => ({
   accessToken: 'a',
   tokenType: 'Bearer',
   expiresIn: 900,
   refreshToken: 'r',
   refreshExpiresIn: 100,
-  user: user(role),
+  user: user(isPlatformOwner),
 });
 
 describe('signing in', () => {
-  it('an admin gets a session and goes where they wanted', async () => {
-    const d = deps(async () => response('ADMIN'));
+  it('any account gets a session and goes where it wanted (projects decide what it sees)', async () => {
+    const d = deps(async () => response());
     const outcome = await signIn({ email: ' Ada@Example.com ', password: 'pw', next: '/forms?x=1' }, d);
     expect(outcome).toEqual({ ok: true, sessionId: 'new-session-id', next: '/forms?x=1' });
     expect(d.created).toHaveLength(1);
   });
 
-  it('an enumerator is refused, and the session the API created is ended', async () => {
-    const d = deps(async () => response('ENUMERATOR'));
-    const outcome = await signIn({ email: 'e@example.com', password: 'pw', next: '/' }, d);
-    expect(outcome).toEqual({ ok: false, error: 'not_admin', next: '/' });
-    expect(d.loggedOut).toEqual(['r']);
-    expect(d.created).toEqual([]);
+  it('the platform owner signs in the same way', async () => {
+    const d = deps(async () => response(true));
+    const outcome = await signIn({ email: 'p@example.com', password: 'pw', next: '/' }, d);
+    expect(outcome).toMatchObject({ ok: true });
+    expect(d.loggedOut).toEqual([]);
   });
 
   it('wrong password, too many attempts, API down, malformed input', async () => {

@@ -1,18 +1,12 @@
-import {
-  ForbiddenException,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   normalizeEmail,
   type AuthResponse,
-  type JoinInput,
   type LoginInput,
   type RegisterInput,
 } from '@fieldnotes/shared';
 import type { Env } from '../config/env.js';
-import { JoinCodesService } from '../join-codes/join-codes.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PasswordService } from '../users/password.service.js';
 import { toPublicUser, UsersService } from '../users/users.service.js';
@@ -20,7 +14,7 @@ import { ipBucket } from './client-ip.js';
 import { RateLimiter } from './rate-limiter.service.js';
 import { SessionsService } from './sessions.service.js';
 
-const FIRST_ADMIN_LOCK = 'fieldnotes:register-first-admin';
+const FIRST_ACCOUNT_LOCK = 'fieldnotes:register-first-account';
 
 @Injectable()
 export class AuthService {
@@ -30,7 +24,7 @@ export class AuthService {
     failuresPerEmailAndIp: number;
     failuresPerEmail: number;
     refreshPerIp: number;
-    joinPerIp: number;
+    registerPerIp: number;
   };
 
   constructor(
@@ -39,7 +33,6 @@ export class AuthService {
     private readonly passwords: PasswordService,
     private readonly sessions: SessionsService,
     private readonly limiter: RateLimiter,
-    private readonly joinCodes: JoinCodesService,
     config: ConfigService<Env, true>,
   ) {
     this.limits = {
@@ -48,51 +41,31 @@ export class AuthService {
       failuresPerEmailAndIp: config.get('LOGIN_FAILURES_PER_EMAIL_AND_IP', { infer: true }),
       failuresPerEmail: config.get('LOGIN_FAILURES_PER_EMAIL', { infer: true }),
       refreshPerIp: config.get('REFRESH_LIMIT_PER_IP', { infer: true }),
-      joinPerIp: config.get('JOIN_LIMIT_PER_IP', { infer: true }),
+      registerPerIp: config.get('REGISTER_LIMIT_PER_IP', { infer: true }),
     };
   }
 
-  /** Creates the first ADMIN. Refused once any user exists. */
-  async register(input: RegisterInput): Promise<AuthResponse> {
+  /**
+   * Creates an account for anyone, and signs it in. The account sees nothing
+   * until it joins a project (or creates one). The very first account on the
+   * server becomes the platform owner. Rate limited per IP.
+   */
+  async register(input: RegisterInput, ip: string): Promise<AuthResponse> {
+    const { windowMs, registerPerIp } = this.limits;
+    this.limiter.consume(`register-ip:${ipBucket(ip)}`, registerPerIp, windowMs, 'Too many new accounts from here.');
     const { password, ...rest } = input;
     // Hash before the transaction: hashing is deliberately slow, and the
     // transaction (with its lock) should stay open as briefly as possible.
     const passwordHash = await this.passwords.hash(password);
 
     const user = await this.prisma.$transaction(async (tx) => {
-      // Without this, two requests arriving together could both count 0 users and
-      // both create an admin. The lock makes them take turns: the second one waits
-      // until the first commits, then counts 1 and is refused. Postgres releases
-      // the lock automatically when the transaction ends.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${FIRST_ADMIN_LOCK}))`;
-
-      if ((await tx.user.count()) > 0) {
-        throw new ForbiddenException('Registration is closed');
-      }
-      return this.users.insert({ ...rest, role: 'ADMIN', passwordHash }, tx);
-    });
-    return this.sessions.start(user);
-  }
-
-  /**
-   * Creates an ENUMERATOR account, if joinCode is the server's current join
-   * code, and signs it in. Every attempt counts against the caller's IP, so
-   * codes can't be guessed by trying many.
-   */
-  async join(input: JoinInput, ip: string): Promise<AuthResponse> {
-    const { windowMs, joinPerIp } = this.limits;
-    this.limiter.consume(`join-ip:${ipBucket(ip)}`, joinPerIp, windowMs, 'Too many sign-up attempts.');
-    // joinSchema has already normalized the code (and the email).
-    const { joinCode, password, email, name } = input;
-
-    // A wrong code is refused before any hashing work.
-    await this.joinCodes.check(joinCode);
-    const passwordHash = await this.passwords.hash(password);
-    const user = await this.prisma.$transaction(async (tx) => {
-      // Checked again under a lock: the code may have been replaced or turned
-      // off while the password was hashed.
-      await this.joinCodes.check(joinCode, tx);
-      return this.users.insert({ email, name, role: 'ENUMERATOR', passwordHash }, tx);
+      // Without this, two requests arriving together on a new server could both
+      // count 0 users and both become platform owner. The lock makes them take
+      // turns: the second waits until the first commits, then counts 1.
+      // Postgres releases the lock automatically when the transaction ends.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${FIRST_ACCOUNT_LOCK}))`;
+      const first = (await tx.user.count()) === 0;
+      return this.users.insert({ ...rest, passwordHash, isPlatformOwner: first }, tx);
     });
     return this.sessions.start(user);
   }

@@ -1,6 +1,5 @@
 'use client';
 
-import type { Role } from '@fieldnotes/shared';
 import { useActionState } from 'react';
 import { PasswordField } from '../../../../components/password-field';
 import { resetPasswordAction, updateUserAction, type UserFormState } from '../actions';
@@ -17,7 +16,7 @@ function Outcome({ state }: { state: UserFormState }) {
 const issueOf = (state: UserFormState, path: string) =>
   state && !state.ok ? state.issues.find((i) => i.path === path)?.message : undefined;
 
-export function EditUserForm({ userId, name, role, isMe }: { userId: string; name: string; role: Role; isMe: boolean }) {
+export function EditUserForm({ userId, name }: { userId: string; name: string }) {
   const [state, action, pending] = useActionState<UserFormState, FormData>(updateUserAction.bind(null, userId), null);
   return (
     <form action={action} className="card narrow">
@@ -25,16 +24,6 @@ export function EditUserForm({ userId, name, role, isMe }: { userId: string; nam
       <label htmlFor="name">Name</label>
       <input id="name" name="name" type="text" maxLength={100} required defaultValue={name} />
       {issueOf(state, 'name') && <p className="field-error">{issueOf(state, 'name')}</p>}
-      <label htmlFor="role">Role</label>
-      {isMe ? (
-        // Not sent at all: you can't remove your own ADMIN role.
-        <p className="hint">Admin. You can't remove your own ADMIN role; another admin can.</p>
-      ) : (
-        <select id="role" name="role" defaultValue={role}>
-          <option value="ENUMERATOR">Enumerator</option>
-          <option value="ADMIN">Admin</option>
-        </select>
-      )}
       <button className="button" type="submit" disabled={pending}>
         {pending ? 'Saving...' : 'Save'}
       </button>

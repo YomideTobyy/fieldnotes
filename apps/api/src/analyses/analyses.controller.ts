@@ -11,16 +11,17 @@ import {
   type RedactionPreviewQuery,
   type RequestAnalysisInput,
 } from '@fieldnotes/shared';
-import { CurrentUser, Roles } from '../auth/decorators.js';
+import type { Membership } from '../auth/authenticated-request.js';
+import { CurrentMembership, CurrentUser, ProjectRoles } from '../auth/decorators.js';
 import { uuidParam } from '../common/params.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 import { AnalysesService } from './analyses.service.js';
 
 const questionIdParam = new ZodValidationPipe(stableIdSchema);
 
-// Admin-only, like the submissions they are about.
-@Controller()
-@Roles('ADMIN')
+// A project's AI analyses: its research leads only, like the submissions they are about.
+@Controller('projects/:projectId')
+@ProjectRoles('OWNER')
 export class AnalysesController {
   constructor(private readonly analyses: AnalysesService) {}
 
@@ -31,12 +32,13 @@ export class AnalysesController {
    */
   @Post('forms/:formId/analyses')
   async request(
+    @CurrentMembership() membership: Membership,
     @Param('formId', uuidParam) formId: string,
     @Body(new ZodValidationPipe(requestAnalysisSchema)) body: RequestAnalysisInput,
     @CurrentUser() user: PublicUser,
     @Res({ passthrough: true }) res: { status(code: number): unknown },
   ): Promise<AnalysisView> {
-    const { created, view } = await this.analyses.request(formId.toLowerCase(), body.questionId, user.id);
+    const { created, view } = await this.analyses.request(membership.projectId, formId.toLowerCase(), body.questionId, user.id);
     res.status(created ? 202 : 200);
     return view;
   }
@@ -44,22 +46,24 @@ export class AnalysesController {
   /** What an analysis would send, with personal details removed. Sends nothing. */
   @Get('forms/:formId/questions/:questionId/redaction-preview')
   preview(
+    @CurrentMembership() membership: Membership,
     @Param('formId', uuidParam) formId: string,
     @Param('questionId', questionIdParam) questionId: string,
     @Query(new ZodValidationPipe(redactionPreviewQuerySchema)) query: RedactionPreviewQuery,
   ): Promise<RedactionPreview> {
-    return this.analyses.preview(formId.toLowerCase(), questionId, query.limit);
+    return this.analyses.preview(membership.projectId, formId.toLowerCase(), questionId, query.limit);
   }
 
   @Get('analyses')
   list(
+    @CurrentMembership() membership: Membership,
     @Query(new ZodValidationPipe(listAnalysesQuerySchema)) query: ListAnalysesQuery,
   ): Promise<AnalysisView[]> {
-    return this.analyses.list(query);
+    return this.analyses.list(membership.projectId, query);
   }
 
   @Get('analyses/:id')
-  findOne(@Param('id', uuidParam) id: string): Promise<AnalysisView> {
-    return this.analyses.findOne(id.toLowerCase());
+  findOne(@CurrentMembership() membership: Membership, @Param('id', uuidParam) id: string): Promise<AnalysisView> {
+    return this.analyses.findOne(membership.projectId, id.toLowerCase());
   }
 }

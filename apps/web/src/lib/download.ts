@@ -27,10 +27,9 @@ export async function proxyExportDownload(
   if (!sessionId) return loginRedirect('expired');
   const token = await deps.store.accessToken(sessionId);
   if (!token) return loginRedirect('expired');
-  // Only admins (the API checks this too; this gives a clear answer).
+  // The API decides who may download (research leads of the project).
   const user = await deps.api.me(token);
-  if (!user) return loginRedirect('expired');
-  if (user.role !== 'ADMIN' || !user.isActive) return loginRedirect('not_admin');
+  if (!user || !user.isActive) return loginRedirect('expired');
 
   const upstream = await deps.api.download(`/exports/${exportId}/download`, token);
   if (upstream.status === 401) return loginRedirect('expired');

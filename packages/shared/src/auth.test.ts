@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   formatJoinCode,
   JOIN_CODE_ALPHABET,
-  joinSchema,
+  joinProjectSchema,
   normalizeJoinCode,
+  registerSchema,
 } from './auth.js';
+import { createProjectSchema, PROJECT_ROLE_LABELS, updateMemberSchema, updateProjectSchema } from './projects.js';
 
 describe('join codes', () => {
   it('compares codes however they are typed', () => {
@@ -25,16 +27,30 @@ describe('join codes', () => {
     }
   });
 
-  it('accepts a sign-up with any spelling of the code, and refuses a blank one', () => {
-    const base = { email: ' New@Example.com ', password: 'a-good-password', name: 'New person' };
-    expect(joinSchema.parse({ ...base, joinCode: 'k7mp-q2xr' })).toEqual({
-      email: 'new@example.com',
-      password: 'a-good-password',
-      name: 'New person',
-      joinCode: 'K7MPQ2XR',
-    });
-    expect(joinSchema.safeParse({ ...base, joinCode: ' - ' }).success).toBe(false);
-    expect(joinSchema.safeParse({ ...base, joinCode: 'x'.repeat(65) }).success).toBe(false);
-    expect(joinSchema.safeParse({ ...base, password: 'short', joinCode: 'K7MPQ2XR' }).success).toBe(false);
+  it('joining accepts any spelling of the code, and refuses a blank one', () => {
+    expect(joinProjectSchema.parse({ code: 'k7mp-q2xr' })).toEqual({ code: 'K7MPQ2XR' });
+    expect(joinProjectSchema.safeParse({ code: ' - ' }).success).toBe(false);
+    expect(joinProjectSchema.safeParse({ code: 'x'.repeat(65) }).success).toBe(false);
+    expect(joinProjectSchema.safeParse({ code: 'K7MPQ2XR', projectId: 'x' }).success).toBe(false);
+  });
+});
+
+describe('accounts and projects', () => {
+  it('sign-up needs only email, password and name; a role sent along is dropped', () => {
+    const parsed = registerSchema.parse({ email: ' New@Example.com ', password: 'a-good-password', name: ' N ', role: 'ADMIN' });
+    expect(parsed).toEqual({ email: 'new@example.com', password: 'a-good-password', name: 'N' });
+  });
+
+  it('projects need a name; descriptions can be cleared', () => {
+    expect(createProjectSchema.parse({ name: '  Water study ' })).toEqual({ name: 'Water study' });
+    expect(createProjectSchema.safeParse({ name: '   ' }).success).toBe(false);
+    expect(createProjectSchema.safeParse({ name: 'x', joinCode: 'ABCDEFGH' }).success).toBe(false);
+    expect(updateProjectSchema.parse({ description: null })).toEqual({ description: null });
+    expect(updateProjectSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('roles are OWNER or COLLECTOR, shown as research lead and field worker', () => {
+    expect(updateMemberSchema.safeParse({ role: 'ADMIN' }).success).toBe(false);
+    expect(PROJECT_ROLE_LABELS).toEqual({ OWNER: 'Research lead', COLLECTOR: 'Field worker' });
   });
 });

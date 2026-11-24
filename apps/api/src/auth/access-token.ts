@@ -1,11 +1,9 @@
 import type { ConfigService } from '@nestjs/config';
-import type { Role } from '@fieldnotes/shared';
 
 /** What we put inside the JWT. Keep it small: anyone holding the token can read it. */
 export interface AccessTokenPayload {
   /** "subject": the user id. */
   sub: string;
-  role: Role;
   /** The session this token belongs to: revoking the session ends the token too. */
   sid: string;
 }

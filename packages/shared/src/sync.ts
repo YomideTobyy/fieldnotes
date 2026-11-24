@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { AnswerErrorCode } from './answers.js';
 import { storedFormDefinitionSchema } from './forms.js';
+import { projectRoleSchema } from './projects.js';
 
 // Request and response shapes for the enumerator sync API (used by the phone).
 
@@ -45,6 +46,8 @@ export const syncFormVersionSchema = z.object({
   /** The FormVersion id: send it as formVersionId with each submission. */
   id: z.uuid(),
   formId: z.uuid(),
+  /** The project this form belongs to (see `projects` in the response for its name). */
+  projectId: z.uuid(),
   title: z.string(),
   version: z.number().int().positive(),
   schemaJson: storedFormDefinitionSchema,
@@ -52,9 +55,22 @@ export const syncFormVersionSchema = z.object({
 });
 export type SyncFormVersion = z.infer<typeof syncFormVersionSchema>;
 
+export const syncProjectSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  role: projectRoleSchema,
+});
+export type SyncProject = z.infer<typeof syncProjectSchema>;
+
 export const syncFormsResponseSchema = z.object({
   /** Store this and send it as `since` next time. Taken from the server's clock. */
   serverTime: z.iso.datetime(),
+  /**
+   * Every project the user belongs to now, always in full. Forms of a project
+   * missing here (the user left or was removed) should be hidden on the phone.
+   * A project joined since the last sync has all its versions in `versions`.
+   */
+  projects: z.array(syncProjectSchema),
   /** Oldest first. May repeat versions from the previous sync (see SYNC_OVERLAP_MS). */
   versions: z.array(syncFormVersionSchema),
 });

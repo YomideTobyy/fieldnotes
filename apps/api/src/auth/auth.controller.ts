@@ -1,11 +1,9 @@
 import { Body, Controller, HttpCode, HttpStatus, Ip, Post } from '@nestjs/common';
 import {
-  joinSchema,
   loginSchema,
   refreshTokenRequestSchema,
   registerSchema,
   type AuthResponse,
-  type JoinInput,
   type LoginInput,
   type RefreshTokenRequest,
   type RegisterInput,
@@ -25,23 +23,13 @@ export class AuthController {
     private readonly sessions: SessionsService,
   ) {}
 
+  /** Creates an account (anyone; rate limited) and signs it in. */
   @Post('register')
   register(
+    @Ip() ip: string | undefined,
     @Body(new ZodValidationPipe(registerSchema)) body: RegisterInput,
   ): Promise<AuthResponse> {
-    return this.auth.register(body);
-  }
-
-  /**
-   * Creates an ENUMERATOR account with the server's join code (shared by an
-   * admin), and signs it in. Used by the mobile app's "Create an account".
-   */
-  @Post('join')
-  join(
-    @Ip() ip: string | undefined,
-    @Body(new ZodValidationPipe(joinSchema)) body: JoinInput,
-  ): Promise<AuthResponse> {
-    return this.auth.join(body, ip ?? 'unknown');
+    return this.auth.register(body, ip ?? 'unknown');
   }
 
   // POST defaults to 201 Created; logging in creates nothing, so answer 200.

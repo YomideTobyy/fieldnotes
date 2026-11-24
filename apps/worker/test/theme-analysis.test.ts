@@ -50,7 +50,7 @@ describe('theme analysis jobs (real Postgres test database)', () => {
 
   /** A published form whose submissions answer `problems` with these texts. */
   async function formWith(answers: { problems: string | number | string[] | undefined; respondent?: string; contact?: string }[]) {
-    const form = await db.form.create({ data: { title: 'Water survey', createdById: adminId } });
+    const form = await db.form.create({ data: { title: 'Water survey', createdById: adminId, projectId: (await db.project.create({ data: { name: 'Test project' } })).id } });
     const version = await db.formVersion.create({
       data: { formId: form.id, version: 1, schemaJson: definition, publishedAt: new Date() },
     });
@@ -76,10 +76,10 @@ describe('theme analysis jobs (real Postgres test database)', () => {
   beforeAll(async () => {
     db = new PrismaClient(prismaClientOptions(process.env.DATABASE_URL!));
     adminId = (await db.user.create({
-      data: { email: `admin-${randomUUID()}@example.com`, passwordHash: 'x', name: 'Ada Lovelace', role: 'ADMIN' },
+      data: { email: `admin-${randomUUID()}@example.com`, passwordHash: 'x', name: 'Ada Lovelace' },
     })).id;
     enumeratorId = (await db.user.create({
-      data: { email: `enum-${randomUUID()}@example.com`, passwordHash: 'x', name: 'Eno Mabaso', role: 'ENUMERATOR' },
+      data: { email: `enum-${randomUUID()}@example.com`, passwordHash: 'x', name: 'Eno Mabaso' },
     })).id;
   });
 

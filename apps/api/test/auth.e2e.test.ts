@@ -2,7 +2,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { authResponseSchema, publicUserSchema } from '@fieldnotes/shared';
+import { authResponseSchema, meResponseSchema, publicUserSchema } from '@fieldnotes/shared';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { startApp } from './helpers.js';
 
@@ -44,24 +44,30 @@ describe('auth (e2e)', () => {
   const api = () => request(app.getHttpServer());
 
   describe('POST /auth/register', () => {
-    it('creates the first user as an ADMIN and returns a token', async () => {
+    it('creates the first account as the platform owner and returns a token', async () => {
       const res = await api().post('/auth/register').send(admin).expect(201);
 
       const body = authResponseSchema.parse(res.body);
-      expect(body.user.role).toBe('ADMIN');
+      expect(body.user.isPlatformOwner).toBe(true);
       expect(body.user.email).toBe('ada.admin@example.com'); // trimmed + lower-cased
       expectNoPasswordHash(res.body);
       adminId = body.user.id;
       adminToken = body.accessToken;
     });
 
-    it('rejects a second registration with 403', async () => {
+    it('lets anyone else create an account too, as a plain account (no platform role)', async () => {
       const res = await api()
         .post('/auth/register')
-        .send({ email: 'second@example.com', password: 'another-password', name: 'Second' })
-        .expect(403);
+        .send({ email: 'second@example.com', password: 'another-password', name: 'Second', isPlatformOwner: true })
+        .expect(201);
+      expect(authResponseSchema.parse(res.body).user.isPlatformOwner).toBe(false);
+    });
 
-      expect(res.body.message).toBe('Registration is closed');
+    it('refuses an email that already has an account', async () => {
+      await api()
+        .post('/auth/register')
+        .send({ email: 'SECOND@example.com', password: 'another-password', name: 'Again' })
+        .expect(409);
     });
   });
 
@@ -106,9 +112,10 @@ describe('auth (e2e)', () => {
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
 
-      const me = publicUserSchema.strict().parse(res.body); // strict: no extra fields allowed
+      const me = meResponseSchema.strict().parse(res.body); // strict: no extra fields allowed
       expect(me.email).toBe('ada.admin@example.com');
-      expect(me.role).toBe('ADMIN');
+      expect(me.isPlatformOwner).toBe(true);
+      expect(me.canCreateProjects).toBe(true);
       expectNoPasswordHash(res.body);
     });
 
@@ -126,34 +133,34 @@ describe('auth (e2e)', () => {
   });
 
   describe('POST /users', () => {
-    it('lets an ADMIN create an ENUMERATOR', async () => {
+    it('lets the platform owner create an account', async () => {
       const res = await api()
         .post('/users')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ ...enumerator, role: 'ENUMERATOR' })
+        .send(enumerator)
         .expect(201);
 
       const created = publicUserSchema.strict().parse(res.body);
-      expect(created.role).toBe('ENUMERATOR');
+      expect(created.isPlatformOwner).toBe(false);
       expect(created.email).toBe(enumerator.email);
     });
 
-    it('lets the new ENUMERATOR log in', async () => {
+    it('lets the new account log in', async () => {
       const res = await api()
         .post('/auth/login')
         .send({ email: enumerator.email, password: enumerator.password })
         .expect(200);
 
       const body = authResponseSchema.parse(res.body);
-      expect(body.user.role).toBe('ENUMERATOR');
+      expect(body.user.isPlatformOwner).toBe(false);
       enumeratorToken = body.accessToken;
     });
 
-    it('returns 403 when an ENUMERATOR tries to create a user', async () => {
+    it('returns 403 when anyone else tries to create an account there', async () => {
       await api()
         .post('/users')
         .set('Authorization', `Bearer ${enumeratorToken}`)
-        .send({ email: 'x@example.com', password: 'whatever-pass', name: 'X', role: 'ADMIN' })
+        .send({ email: 'x@example.com', password: 'whatever-pass', name: 'X' })
         .expect(403);
     });
 
@@ -163,14 +170,14 @@ describe('auth (e2e)', () => {
   });
 
   describe('GET /admin/ping', () => {
-    it('returns 403 for an ENUMERATOR', async () => {
+    it('returns 403 for anyone but the platform owner', async () => {
       await api()
         .get('/admin/ping')
         .set('Authorization', `Bearer ${enumeratorToken}`)
         .expect(403);
     });
 
-    it('returns 200 for an ADMIN', async () => {
+    it('returns 200 for the platform owner', async () => {
       const res = await api()
         .get('/admin/ping')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -194,19 +201,18 @@ describe('auth (e2e)', () => {
       const { sid } = JSON.parse(Buffer.from(adminToken.split('.')[1], 'base64url').toString());
       const expired = await app
         .get(JwtService)
-        .signAsync({ sub: adminId, role: 'ADMIN', sid }, { expiresIn: -10 });
+        .signAsync({ sub: adminId, sid }, { expiresIn: -10 });
 
       await api().get('/me').set('Authorization', `Bearer ${expired}`).expect(401);
     });
 
-    it('uses the role stored in the database, not the one inside the token', async () => {
+    it('reads the platform-owner flag from the database on every request, not from the token', async () => {
       const prisma = app.get(PrismaService);
-      // The enumerator's token still says role ENUMERATOR...
+      // The same token, before and after a change in the database.
       await prisma.user.update({
         where: { email: enumerator.email },
-        data: { role: 'ADMIN' },
+        data: { isPlatformOwner: true },
       });
-      // ...but after a promotion in the database, the same token gets admin access.
       await api()
         .get('/admin/ping')
         .set('Authorization', `Bearer ${enumeratorToken}`)
@@ -214,7 +220,7 @@ describe('auth (e2e)', () => {
 
       await prisma.user.update({
         where: { email: enumerator.email },
-        data: { role: 'ENUMERATOR' },
+        data: { isPlatformOwner: false },
       });
       await api()
         .get('/admin/ping')

@@ -1,33 +1,92 @@
+import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { Role } from '@fieldnotes/shared';
+import type { ProjectRole } from '@fieldnotes/shared';
 import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/configure-app.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+import { ProjectsService } from '../src/projects/projects.service.js';
 import { UsersService } from '../src/users/users.service.js';
 
-/** Boots the whole API in memory, against this test file's database. */
-export async function startApp(): Promise<NestExpressApplication> {
+/**
+ * Boots the whole API in memory, against this test file's database. Projects
+ * can be started by anyone (LEAD_SIGNUP=open) unless a test says otherwise.
+ */
+export async function startApp(options: { leadSignup?: 'open' | 'closed' } = {}): Promise<NestExpressApplication> {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   configureApp(app);
   await app.init();
+  app.get(ProjectsService).leadSignup = options.leadSignup ?? 'open';
   return app;
 }
 
-/** Creates a user directly (no admin token needed) and logs in over HTTP. */
+export interface TestAccount {
+  id: string;
+  email: string;
+  token: string;
+  /** The project this account was put in by createUserAndLogin (or undefined). */
+  projectId: string;
+}
+
+const password = 'test-password-123';
+
+/** Creates an account directly (no project) and signs it in over HTTP. */
+export async function createAccount(
+  app: NestExpressApplication,
+  name = 'Test account',
+  email = `account-${randomUUID().slice(0, 8)}@example.com`,
+): Promise<TestAccount> {
+  const user = await app.get(UsersService).create({ email, password, name });
+  const res = await request(app.getHttpServer()).post('/auth/login').send({ email, password }).expect(200);
+  return { id: user.id, email, token: res.body.accessToken as string, projectId: '' };
+}
+
+/** Starts a project as `owner` (over HTTP: the creator becomes its OWNER). Returns its id. */
+export async function createProject(app: NestExpressApplication, owner: TestAccount, name = 'Test project'): Promise<string> {
+  const res = await request(app.getHttpServer())
+    .post('/projects')
+    .set({ Authorization: `Bearer ${owner.token}` })
+    .send({ name })
+    .expect(201);
+  return res.body.id as string;
+}
+
+/** Makes `user` a member of `projectId` with `role` (directly in the database). */
+export async function addMember(app: NestExpressApplication, projectId: string, userId: string, role: ProjectRole) {
+  await app.get(PrismaService).projectMember.upsert({
+    where: { projectId_userId: { projectId, userId } },
+    create: { projectId, userId, role },
+    update: { role },
+  });
+}
+
+/** One shared project per app (test file), made on first use. */
+const fileProjects = new WeakMap<NestExpressApplication, Promise<string>>();
+
+/**
+ * The tests written before projects existed think in two roles. Each becomes
+ * the matching role in one shared project of this test file:
+ *   'ADMIN' / 'OWNER'          -> a research lead (OWNER)
+ *   'ENUMERATOR' / 'COLLECTOR' -> a field worker (COLLECTOR)
+ * Returns the account, signed in, with that project's id.
+ */
 export async function createUserAndLogin(
   app: NestExpressApplication,
-  role: Role,
-  email = `${role.toLowerCase()}@example.com`,
-): Promise<{ id: string; token: string }> {
-  const password = 'test-password-123';
-  const user = await app
-    .get(UsersService)
-    .create({ email, password, name: `Test ${role}`, role });
-  const res = await request(app.getHttpServer())
-    .post('/auth/login')
-    .send({ email, password })
-    .expect(200);
-  return { id: user.id, token: res.body.accessToken as string };
+  role: 'ADMIN' | 'ENUMERATOR' | ProjectRole,
+  email = `${role.toLowerCase()}-${randomUUID().slice(0, 8)}@example.com`,
+): Promise<TestAccount> {
+  const account = await createAccount(app, `Test ${role}`, email);
+  let projectId = fileProjects.get(app);
+  if (!projectId) {
+    projectId = (async () => {
+      const founder = await createAccount(app, 'Project founder');
+      return createProject(app, founder, 'Shared test project');
+    })();
+    fileProjects.set(app, projectId);
+  }
+  const id = await projectId;
+  await addMember(app, id, account.id, role === 'ADMIN' || role === 'OWNER' ? 'OWNER' : 'COLLECTOR');
+  return { ...account, projectId: id };
 }

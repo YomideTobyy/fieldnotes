@@ -17,7 +17,7 @@ describe('hardening (e2e)', () => {
 
   beforeAll(async () => {
     app = await startApp();
-    await app.get(UsersService).create({ email, password, name: 'Limited', role: 'ENUMERATOR' });
+    await app.get(UsersService).create({ email, password, name: 'Limited' });
   });
 
   beforeEach(() => app.get(RateLimiter).clear());

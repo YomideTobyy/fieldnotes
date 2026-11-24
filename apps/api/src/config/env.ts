@@ -66,6 +66,18 @@ export const envSchema = z.looseObject({
   ACCESS_TOKEN_TTL_SECONDS: whole(15 * 60),
   REFRESH_TOKEN_TTL_DAYS: whole(30),
 
+  /**
+   * Who may start a new research project. "closed" (the default): only the
+   * platform owner, so a server on the internet isn't open to anyone running
+   * their own studies on it. "open": anyone with an account. Joining a
+   * project with its code works either way.
+   */
+  LEAD_SIGNUP: z
+    .string()
+    .default('closed')
+    .transform((value) => value.trim().toLowerCase() || 'closed')
+    .pipe(z.enum(['open', 'closed'], { error: 'Must be "open" or "closed"' })),
+
   /** Comma-separated browser origins allowed to call the API (e.g. the web dashboard). */
   CORS_ORIGINS: z
     .string()
@@ -107,7 +119,9 @@ export const envSchema = z.looseObject({
   LOGIN_FAILURES_PER_EMAIL_AND_IP: whole(10),
   LOGIN_FAILURES_PER_EMAIL: whole(50),
   REFRESH_LIMIT_PER_IP: whole(60),
-  /** Sign-ups with a join code (POST /auth/join), right or wrong code. */
+  /** New accounts (POST /auth/register). */
+  REGISTER_LIMIT_PER_IP: whole(10),
+  /** Joining a project with a code (POST /projects/join), right or wrong code. */
   JOIN_LIMIT_PER_IP: whole(10),
 });
 export type Env = z.output<typeof envSchema>;

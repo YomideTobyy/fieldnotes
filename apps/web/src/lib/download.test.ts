@@ -6,7 +6,7 @@ import { requestAnalysis, requestExport } from './data-commands';
 import { proxyExportDownload } from './download';
 import type { SessionStore } from './session-store';
 
-const admin = { id: randomUUID(), email: 'a@example.com', name: 'A', role: 'ADMIN', isActive: true } as PublicUser;
+const admin = { id: randomUUID(), email: 'a@example.com', name: 'A', isPlatformOwner: false, isActive: true } as PublicUser;
 const exportId = randomUUID();
 
 function deps(options: { token?: string | null; user?: PublicUser | null; upstream?: Response }) {
@@ -46,13 +46,12 @@ describe('export download through the web server', () => {
     expect([...body.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
   });
 
-  it('without a valid session, or for non-admins, goes to the login page (and asks the API nothing)', async () => {
+  it('without a valid session, or for a deactivated account, goes to the login page (and asks the API nothing)', async () => {
     for (const [sessionId, opts, code] of [
       [undefined, {}, 'expired'],
       ['s', { token: null }, 'expired'],
       ['s', { user: null }, 'expired'],
-      ['s', { user: { ...admin, role: 'ENUMERATOR' } }, 'not_admin'],
-      ['s', { user: { ...admin, isActive: false } }, 'not_admin'],
+      ['s', { user: { ...admin, isActive: false } }, 'expired'],
     ] as const) {
       const { deps: d, asked } = deps(opts as Parameters<typeof deps>[0]);
       const res = await proxyExportDownload(d, sessionId, exportId);

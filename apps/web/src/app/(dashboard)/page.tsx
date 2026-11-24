@@ -12,7 +12,7 @@ export default async function HomePage() {
   return (
     <>
       <h1>{`Welcome, ${user.name}`}</h1>
-      <p className="muted">{`Signed in as ${user.email} (${user.role.toLowerCase()}).`}</p>
+      <p className="muted">{`Signed in as ${user.email}.`}</p>
 
       <h2>Forms</h2>
       {forms.length === 0 ? (

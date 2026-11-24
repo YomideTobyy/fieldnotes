@@ -4,7 +4,10 @@ import { submissionPageSchema, submissionViewSchema, type FormDefinition } from 
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { createUserAndLogin, startApp } from './helpers.js';
+import { createUserAndLogin, startApp, type TestAccount } from './helpers.js';
+
+/** This file's project: every project route starts with it. */
+let base = '';
 
 const v1: FormDefinition = {
   questions: [
@@ -80,9 +83,9 @@ function parseCsv(text: string): string[][] {
 describe('submissions API (e2e)', () => {
   let app: NestExpressApplication;
   let prisma: PrismaService;
-  let admin: { id: string; token: string };
-  let alice: { id: string; token: string };
-  let bob: { id: string; token: string };
+  let admin: TestAccount;
+  let alice: TestAccount;
+  let bob: TestAccount;
   let formId: string;
   let v1Id: string;
   let v2Id: string;
@@ -107,7 +110,7 @@ describe('submissions API (e2e)', () => {
     let cursor: string | null = null;
     do {
       const qs = cursor ? `${query}&cursor=${encodeURIComponent(cursor)}` : query;
-      const res = await api().get(`/submissions?${qs}`).set(asAdmin()).expect(200);
+      const res = await api().get(`${base}/submissions?${qs}`).set(asAdmin()).expect(200);
       const page = submissionPageSchema.parse(res.body);
       items.push(...page.items);
       cursor = page.nextCursor;
@@ -119,25 +122,26 @@ describe('submissions API (e2e)', () => {
     app = await startApp();
     prisma = app.get(PrismaService);
     admin = await createUserAndLogin(app, 'ADMIN');
+    base = `/projects/${admin.projectId}`;
     alice = await createUserAndLogin(app, 'ENUMERATOR', 'alice@example.com');
     bob = await createUserAndLogin(app, 'ENUMERATOR', 'bob@example.com');
 
     // Form with versions 1 and 2, both published.
-    const form = await api().post('/forms').set(asAdmin()).send({ title: 'Household Survey (2026)' }).expect(201);
+    const form = await api().post(`${base}/forms`).set(asAdmin()).send({ title: 'Household Survey (2026)' }).expect(201);
     formId = form.body.id;
     v1Id = form.body.versions[0].id;
-    await api().put(`/forms/${formId}/versions/1`).set(asAdmin()).send({ schemaJson: v1 }).expect(200);
-    await api().post(`/forms/${formId}/versions/1/publish`).set(asAdmin()).expect(200);
-    const draft = await api().post(`/forms/${formId}/versions`).set(asAdmin()).expect(201);
+    await api().put(`${base}/forms/${formId}/versions/1`).set(asAdmin()).send({ schemaJson: v1 }).expect(200);
+    await api().post(`${base}/forms/${formId}/versions/1/publish`).set(asAdmin()).expect(200);
+    const draft = await api().post(`${base}/forms/${formId}/versions`).set(asAdmin()).expect(201);
     v2Id = draft.body.id;
-    await api().put(`/forms/${formId}/versions/2`).set(asAdmin()).send({ schemaJson: v2 }).expect(200);
-    await api().post(`/forms/${formId}/versions/2/publish`).set(asAdmin()).expect(200);
+    await api().put(`${base}/forms/${formId}/versions/2`).set(asAdmin()).send({ schemaJson: v2 }).expect(200);
+    await api().post(`${base}/forms/${formId}/versions/2/publish`).set(asAdmin()).expect(200);
 
-    const other = await api().post('/forms').set(asAdmin()).send({ title: 'Other form' }).expect(201);
+    const other = await api().post(`${base}/forms`).set(asAdmin()).send({ title: 'Other form' }).expect(201);
     otherFormId = other.body.id;
     otherVersionId = other.body.versions[0].id;
-    await api().put(`/forms/${otherFormId}/versions/1`).set(asAdmin()).send({ schemaJson: v1 }).expect(200);
-    await api().post(`/forms/${otherFormId}/versions/1/publish`).set(asAdmin()).expect(200);
+    await api().put(`${base}/forms/${otherFormId}/versions/1`).set(asAdmin()).send({ schemaJson: v1 }).expect(200);
+    await api().post(`${base}/forms/${otherFormId}/versions/1/publish`).set(asAdmin()).expect(200);
 
     // Seven submissions: alice x4 on the main form (v1 and v2), bob x2, one on the other form.
     const v1Answers = { respondent: 'A', size: 3, water: 'well' };
@@ -167,18 +171,37 @@ describe('submissions API (e2e)', () => {
     const routes = ['/submissions', `/submissions/${randomUUID()}`, `/submissions/export.csv?formId=${randomUUID()}`];
 
     it.each(routes)('GET %s without a token -> 401', async (path) => {
-      await api().get(path).expect(401);
+      await api().get(base + path).expect(401);
     });
 
-    it.each(routes)('GET %s as an ENUMERATOR -> 403', async (path) => {
-      await api().get(path).set('Authorization', `Bearer ${alice.token}`).expect(403);
+    it('a field worker (COLLECTOR) cannot export', async () => {
+      await api().get(`${base}/submissions/export.csv?formId=${randomUUID()}`).set('Authorization', `Bearer ${alice.token}`).expect(403);
+    });
+
+    it("a field worker sees only their own submissions, whatever they filter by", async () => {
+      const as = { Authorization: `Bearer ${alice.token}` };
+      const all = submissionPageSchema.parse((await api().get(`${base}/submissions`).set(as).expect(200)).body);
+      expect(all.items.length).toBeGreaterThan(0);
+      expect(all.items.every((s) => s.enumeratorId === alice.id)).toBe(true);
+      // Asking for Bob's explicitly gives nothing, not Bob's.
+      const asked = submissionPageSchema.parse(
+        (await api().get(`${base}/submissions?enumeratorId=${bob.id}`).set(as).expect(200)).body,
+      );
+      expect(asked.items).toEqual([]);
+      // One of Bob's by id: not found (as if it didn't exist).
+      const bobs = submissionPageSchema.parse(
+        (await api().get(`${base}/submissions?enumeratorId=${bob.id}`).set(asAdmin()).expect(200)).body,
+      );
+      expect(bobs.items.length).toBeGreaterThan(0);
+      await api().get(`${base}/submissions/${bobs.items[0]!.id}`).set(as).expect(404);
+      await api().get(`${base}/submissions/${all.items[0]!.id}`).set(as).expect(200);
     });
   });
 
   // -------------------------------------------------------------------------
   describe('GET /submissions', () => {
     it('lists newest first with enumerator name and form title, never a password hash', async () => {
-      const res = await api().get('/submissions').set(asAdmin()).expect(200);
+      const res = await api().get(`${base}/submissions`).set(asAdmin()).expect(200);
       const page = submissionPageSchema.parse(res.body);
 
       expect(page.items).toHaveLength(7);
@@ -191,7 +214,7 @@ describe('submissions API (e2e)', () => {
 
     it('pages with a cursor: every row exactly once, in order, even with equal timestamps', async () => {
       const paged = await allPages('limit=2');
-      const unpaged = (await api().get('/submissions?limit=200').set(asAdmin()).expect(200)).body.items;
+      const unpaged = (await api().get(`${base}/submissions?limit=200`).set(asAdmin()).expect(200)).body.items;
 
       expect(paged.map((s) => s.id)).toEqual(unpaged.map((s: { id: string }) => s.id));
       expect(new Set(paged.map((s) => s.id)).size).toBe(7);
@@ -207,13 +230,13 @@ describe('submissions API (e2e)', () => {
           collectedAt: new Date(Date.UTC(2025, 0, 1, 0, i)),
         })),
       });
-      const res = await api().get(`/submissions?formId=${otherFormId}`).set(asAdmin()).expect(200);
+      const res = await api().get(`${base}/submissions?formId=${otherFormId}`).set(asAdmin()).expect(200);
       expect(res.body.items).toHaveLength(50);
       expect(res.body.nextCursor).not.toBeNull();
       expect((await allPages(`formId=${otherFormId}`)).length).toBe(61);
 
-      await api().get('/submissions?limit=201').set(asAdmin()).expect(400);
-      await api().get('/submissions?limit=0').set(asAdmin()).expect(400);
+      await api().get(`${base}/submissions?limit=201`).set(asAdmin()).expect(400);
+      await api().get(`${base}/submissions?limit=0`).set(asAdmin()).expect(400);
     });
 
     it('filters by form, version, enumerator and collectedAt range (combined with AND)', async () => {
@@ -230,7 +253,7 @@ describe('submissions API (e2e)', () => {
 
     it('rejects bad filters and cursors with clear 400s', async () => {
       const issues = async (query: string) =>
-        (await api().get(`/submissions?${query}`).set(asAdmin()).expect(400)).body.issues;
+        (await api().get(`${base}/submissions?${query}`).set(asAdmin()).expect(400)).body.issues;
 
       expect(await issues('formId=nope')).toEqual([expect.objectContaining({ path: 'formId' })]);
       expect(await issues('collectedFrom=yesterday')).toEqual([expect.objectContaining({ path: 'collectedFrom' })]);
@@ -246,8 +269,8 @@ describe('submissions API (e2e)', () => {
   // -------------------------------------------------------------------------
   describe('GET /submissions/:id', () => {
     it('returns one submission with names, not hashes', async () => {
-      const [first] = (await api().get(`/submissions?formVersionId=${v1Id}`).set(asAdmin()).expect(200)).body.items;
-      const res = await api().get(`/submissions/${first.id}`).set(asAdmin()).expect(200);
+      const [first] = (await api().get(`${base}/submissions?formVersionId=${v1Id}`).set(asAdmin()).expect(200)).body.items;
+      const res = await api().get(`${base}/submissions/${first.id}`).set(asAdmin()).expect(200);
 
       expect(submissionViewSchema.strict().parse(res.body)).toEqual({
         id: first.id,
@@ -264,8 +287,8 @@ describe('submissions API (e2e)', () => {
     });
 
     it('404 for an unknown id, 400 for a malformed one', async () => {
-      await api().get(`/submissions/${randomUUID()}`).set(asAdmin()).expect(404);
-      await api().get('/submissions/123').set(asAdmin()).expect(400);
+      await api().get(`${base}/submissions/${randomUUID()}`).set(asAdmin()).expect(404);
+      await api().get(`${base}/submissions/123`).set(asAdmin()).expect(400);
     });
   });
 
@@ -273,7 +296,7 @@ describe('submissions API (e2e)', () => {
   describe('GET /submissions/export.csv', () => {
     async function exportCsv(id: string) {
       const res = await api()
-        .get(`/submissions/export.csv?formId=${id}`)
+        .get(`${base}/submissions/export.csv?formId=${id}`)
         .set(asAdmin())
         .buffer(true)
         .parse((response, done) => {
@@ -325,9 +348,9 @@ describe('submissions API (e2e)', () => {
         '@cmd',
         'He said "hi", then left\nnext line',
       ];
-      const form = await api().post('/forms').set(asAdmin()).send({ title: 'Injection test' }).expect(201);
-      await api().put(`/forms/${form.body.id}/versions/1`).set(asAdmin()).send({ schemaJson: v1 }).expect(200);
-      await api().post(`/forms/${form.body.id}/versions/1/publish`).set(asAdmin()).expect(200);
+      const form = await api().post(`${base}/forms`).set(asAdmin()).send({ title: 'Injection test' }).expect(201);
+      await api().put(`${base}/forms/${form.body.id}/versions/1`).set(asAdmin()).send({ schemaJson: v1 }).expect(200);
+      await api().post(`${base}/forms/${form.body.id}/versions/1/publish`).set(asAdmin()).expect(200);
       await upload(
         alice,
         nasty.map((respondent, i) => ({
@@ -364,9 +387,9 @@ describe('submissions API (e2e)', () => {
         ['＝1+1', "'＝1+1"], // full-width "=" at the start
         ['Water; well; fine', 'Water; well; fine'], // ordinary text is left alone
       ];
-      const form = await api().post('/forms').set(asAdmin()).send({ title: 'Separator test' }).expect(201);
-      await api().put(`/forms/${form.body.id}/versions/1`).set(asAdmin()).send({ schemaJson: v1 }).expect(200);
-      await api().post(`/forms/${form.body.id}/versions/1/publish`).set(asAdmin()).expect(200);
+      const form = await api().post(`${base}/forms`).set(asAdmin()).send({ title: 'Separator test' }).expect(201);
+      await api().put(`${base}/forms/${form.body.id}/versions/1`).set(asAdmin()).send({ schemaJson: v1 }).expect(200);
+      await api().post(`${base}/forms/${form.body.id}/versions/1/publish`).set(asAdmin()).expect(200);
       await upload(
         alice,
         cases.map(([respondent], i) => ({
@@ -382,9 +405,9 @@ describe('submissions API (e2e)', () => {
     });
 
     it('streams large exports completely (more rows than one 500-row batch)', async () => {
-      const form = await api().post('/forms').set(asAdmin()).send({ title: 'Big form' }).expect(201);
-      await api().put(`/forms/${form.body.id}/versions/1`).set(asAdmin()).send({ schemaJson: v1 }).expect(200);
-      await api().post(`/forms/${form.body.id}/versions/1/publish`).set(asAdmin()).expect(200);
+      const form = await api().post(`${base}/forms`).set(asAdmin()).send({ title: 'Big form' }).expect(201);
+      await api().put(`${base}/forms/${form.body.id}/versions/1`).set(asAdmin()).send({ schemaJson: v1 }).expect(200);
+      await api().post(`${base}/forms/${form.body.id}/versions/1/publish`).set(asAdmin()).expect(200);
       await prisma.submission.createMany({
         data: Array.from({ length: 1050 }, (_, i) => ({
           id: randomUUID(),
@@ -402,11 +425,11 @@ describe('submissions API (e2e)', () => {
     });
 
     it('needs a valid formId: 400 missing or malformed, 404 unknown, 409 never published', async () => {
-      await api().get('/submissions/export.csv').set(asAdmin()).expect(400);
-      await api().get('/submissions/export.csv?formId=x').set(asAdmin()).expect(400);
-      await api().get(`/submissions/export.csv?formId=${randomUUID()}`).set(asAdmin()).expect(404);
-      const unpublished = await api().post('/forms').set(asAdmin()).send({ title: 'Draft only' }).expect(201);
-      await api().get(`/submissions/export.csv?formId=${unpublished.body.id}`).set(asAdmin()).expect(409);
+      await api().get(`${base}/submissions/export.csv`).set(asAdmin()).expect(400);
+      await api().get(`${base}/submissions/export.csv?formId=x`).set(asAdmin()).expect(400);
+      await api().get(`${base}/submissions/export.csv?formId=${randomUUID()}`).set(asAdmin()).expect(404);
+      const unpublished = await api().post(`${base}/forms`).set(asAdmin()).send({ title: 'Draft only' }).expect(201);
+      await api().get(`${base}/submissions/export.csv?formId=${unpublished.body.id}`).set(asAdmin()).expect(409);
     });
   });
 });

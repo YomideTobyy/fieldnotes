@@ -133,3 +133,38 @@ export function migrate(url: URL): void {
     throw new Error(`prisma migrate deploy failed:\n${result.stdout}\n${result.stderr}`);
   }
 }
+
+/** Runs SQL (several statements allowed, no parameters) in the database `url` names. */
+export async function runSql<Row extends object = object>(url: URL, sql: string): Promise<Row[]> {
+  const client = new pg.Client({ connectionString: url.href });
+  await client.connect();
+  try {
+    const result = (await client.query(sql)) as unknown as pg.QueryResult<Row> | pg.QueryResult<Row>[];
+    // Several statements give several results: the rows of the last one are returned.
+    return (Array.isArray(result) ? result.at(-1)! : result).rows;
+  } finally {
+    await client.end();
+  }
+}
+
+/** The migrations folder (one subfolder per migration, applied in name order). */
+export const migrationsDir = resolve(packageDir, 'prisma', 'migrations');
+
+/**
+ * The difference between the database at `url` and schema.prisma, as SQL;
+ * '' when they match exactly (no "drift").
+ */
+export function schemaDrift(url: URL): string {
+  const result = spawnSync(
+    'pnpm exec prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script',
+    { cwd: packageDir, env: { ...process.env, DATABASE_URL: url.href }, shell: true, encoding: 'utf8' },
+  );
+  if (result.status !== 0) {
+    throw new Error(`prisma migrate diff failed:\n${result.stdout}\n${result.stderr}`);
+  }
+  // An empty difference prints only comments.
+  return result.stdout
+    .split('\n')
+    .filter((line) => line.trim() !== '' && !line.startsWith('--') && !line.startsWith('Loaded Prisma config'))
+    .join('\n');
+}

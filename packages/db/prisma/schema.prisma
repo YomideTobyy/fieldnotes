@@ -17,29 +17,68 @@ datasource db {
   // The connection URL lives in prisma7.config.ts (Prisma 7 no longer allows it here).
 }
 
-enum Role {
-  ADMIN
-  ENUMERATOR
+// What a user is in one project (Phase 5). Shown as "Research lead" and
+// "Field worker". There is no global role: the same account can lead one
+// project and collect for another.
+enum ProjectRole {
+  OWNER
+  COLLECTOR
 }
 
 // Database CHECK (integrity_checks migration): email must be stored trimmed and
 // lower-case, so "Alice@x.com" and "alice@x.com" cannot both exist.
 model User {
-  id           String   @id @default(uuid(7)) @db.Uuid
-  email        String   @unique
-  passwordHash String
-  name         String
-  role         Role     @default(ENUMERATOR)
+  id              String   @id @default(uuid(7)) @db.Uuid
+  email           String   @unique
+  passwordHash    String
+  name            String
+  // The person who runs this server (the first account): may manage all
+  // accounts (deactivate, reset passwords) and create projects even when
+  // LEAD_SIGNUP is closed. Gives no access to any project's data by itself.
+  isPlatformOwner Boolean  @default(false)
   // Deactivated users cannot log in, and all their sessions are revoked.
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
 
   formsCreated      Form[]
   submissions       Submission[]
   sessions          Session[]
   exportsRequested  Export[]
   analysesRequested Analysis[]
-  joinCodesCreated  JoinCode[]
+  memberships       ProjectMember[]
+}
+
+// One research project. Everything (forms and through them versions,
+// submissions, exports, analyses) belongs to exactly one project, and only its
+// members can see it.
+model Project {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  name              String
+  description       String?
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  // The code field workers type to join (stored normalized: "K7MPQ2XR").
+  // null: joining by code is off. Unique across projects: a code names its project.
+  joinCode          String?   @unique
+  joinCodeCreatedAt DateTime? @db.Timestamptz(3)
+
+  members ProjectMember[]
+  forms   Form[]
+}
+
+// Who belongs to a project, and as what. One row per (project, user).
+// A project always keeps at least one OWNER (enforced by the API, under a lock).
+model ProjectMember {
+  projectId String      @db.Uuid
+  userId    String      @db.Uuid
+  role      ProjectRole
+  // When they joined: sync sends a newly joined project's forms in full.
+  createdAt DateTime    @default(now()) @db.Timestamptz(3)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([userId])
 }
 
 // One login on one device. Revoking it ends every token it issued: logout,
@@ -75,17 +114,20 @@ model RefreshToken {
 
 model Form {
   id          String   @id @default(uuid(7)) @db.Uuid
+  projectId   String   @db.Uuid
   title       String
   description String?
   createdById String   @db.Uuid
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
 
+  project   Project       @relation(fields: [projectId], references: [id], onDelete: Restrict)
   createdBy User          @relation(fields: [createdById], references: [id], onDelete: Restrict)
   versions  FormVersion[]
   exports   Export[]
   analyses  Analysis[]
 
   @@index([createdById])
+  @@index([projectId, createdAt])
 }
 
 // Immutable once published: a database trigger (see the init migration) rejects
@@ -214,18 +256,4 @@ model Analysis {
   // At most one analysis in progress per question.
   @@unique([formId, questionId], map: "Analysis_one_in_progress_per_question", where: raw("(status = ANY (ARRAY['QUEUED'::\"AnalysisStatus\", 'RUNNING'::\"AnalysisStatus\"]))"))
   @@index([formId, createdAt])
-}
-
-// The code people type to create their own ENUMERATOR account in the mobile
-// app. At most one row (a CHECK keeps id = 1): no row means sign-up is off.
-// Admins share the code with their field team and can replace it at any time;
-// accounts already created keep working.
-model JoinCode {
-  id          Int      @id @default(1)
-  // Stored normalized: upper-case letters and digits only ("K7MPQ2XR").
-  code        String
-  createdById String   @db.Uuid
-  createdAt   DateTime @default(now()) @db.Timestamptz(3)
-
-  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
 }

@@ -39,16 +39,16 @@ export default async function UserPage({
       <dl className="facts card">
         <dt>Email</dt>
         <dd>{user.email}</dd>
-        <dt>Role</dt>
-        <dd>{user.role === 'ADMIN' ? 'Admin' : 'Enumerator'}</dd>
+        <dt>Runs this server</dt>
+        <dd>{user.isPlatformOwner ? 'Yes (platform owner)' : 'No'}</dd>
         <dt>Status</dt>
         <dd>{user.isActive ? <span className="badge live">Active</span> : <span className="badge failed">Deactivated</span>}</dd>
         <dt>Since (UTC)</dt>
         <dd>{when(user.createdAt)}</dd>
       </dl>
 
-      <h2>Name and role</h2>
-      <EditUserForm userId={user.id} name={user.name} role={user.role} isMe={isMe} />
+      <h2>Name</h2>
+      <EditUserForm userId={user.id} name={user.name} />
 
       <h2>Password</h2>
       <ResetPasswordForm userId={user.id} />

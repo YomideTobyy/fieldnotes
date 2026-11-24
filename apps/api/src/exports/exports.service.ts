@@ -55,8 +55,10 @@ export class ExportsService {
    * progress for that form (`created: false`), so asking twice never builds
    * the same file twice.
    */
-  async request(formId: string, requestedById: string): Promise<{ created: boolean; view: ExportView }> {
-    const form = await loadExportForm(this.prisma, formId);
+  async request(projectId: string, formId: string, requestedById: string): Promise<{ created: boolean; view: ExportView }> {
+    // Only a form of this project (one of another project is "not found").
+    const inProject = await this.prisma.form.findFirst({ where: { id: formId, projectId }, select: { id: true } });
+    const form = inProject ? await loadExportForm(this.prisma, formId) : ({ status: 'not_found' } as const);
     if (form.status === 'not_found') {
       throw new NotFoundException(`Form ${formId} not found.`);
     }
@@ -109,9 +111,9 @@ export class ExportsService {
   }
 
   /** Newest first. */
-  async list(query: ListExportsQuery): Promise<ExportView[]> {
+  async list(projectId: string, query: ListExportsQuery): Promise<ExportView[]> {
     const rows = await this.prisma.export.findMany({
-      where: { formId: query.formId },
+      where: { formId: query.formId, form: { projectId } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: query.limit,
       select: viewSelect,
@@ -119,8 +121,8 @@ export class ExportsService {
     return rows.map(toView);
   }
 
-  async findOne(id: string): Promise<ExportView> {
-    const row = await this.prisma.export.findUnique({ where: { id }, select: viewSelect });
+  async findOne(projectId: string, id: string): Promise<ExportView> {
+    const row = await this.prisma.export.findFirst({ where: { id, form: { projectId } }, select: viewSelect });
     if (!row) {
       throw new NotFoundException(`Export ${id} not found.`);
     }
@@ -128,8 +130,8 @@ export class ExportsService {
   }
 
   /** The finished file's path, or a clear error saying why there is none. */
-  async fileFor(id: string): Promise<{ path: string; view: ExportView }> {
-    const view = await this.findOne(id);
+  async fileFor(projectId: string, id: string): Promise<{ path: string; view: ExportView }> {
+    const view = await this.findOne(projectId, id);
     switch (view.status) {
       case 'QUEUED':
       case 'RUNNING':

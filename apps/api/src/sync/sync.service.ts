@@ -39,7 +39,11 @@ export class SyncService {
   // GET /sync/forms
   // -------------------------------------------------------------------------
 
-  async publishedVersionsSince(since: string | undefined): Promise<SyncFormsResponse> {
+  /**
+   * Published versions of the forms of every project `userId` belongs to,
+   * since the previous sync, and the user's projects as they are now.
+   */
+  async publishedVersionsSince(userId: string, since: string | undefined): Promise<SyncFormsResponse> {
     // Read the clock BEFORE querying. A version published later gets a later
     // publishedAt, so the next sync (since = this serverTime) still finds it.
     // Same clock as publishedAt (the database's), so server clocks cannot skew it.
@@ -54,17 +58,41 @@ export class SyncService {
       ? new Date(Math.max(Date.parse(since) - SYNC_OVERLAP_MS, EARLIEST_TIMESTAMP_MS))
       : undefined;
 
-    const versions = await this.prisma.formVersion.findMany({
-      where: { publishedAt: from ? { gte: from } : { not: null } },
-      orderBy: [{ publishedAt: 'asc' }, { id: 'asc' }],
-      include: { form: { select: { title: true } } },
+    // Only the user's own projects: the membership decides what is sent.
+    const memberships = await this.prisma.projectMember.findMany({
+      where: { userId },
+      include: { project: { select: { name: true } } },
+      orderBy: [{ project: { name: 'asc' } }, { projectId: 'asc' }],
     });
+    // A project joined since the last sync gets all its versions: the ones
+    // published before were never sent to this phone. The others only what's new.
+    const joinedSince = (m: { createdAt: Date }) => !from || m.createdAt >= from;
+    const freshProjects = memberships.filter(joinedSince).map((m) => m.projectId);
+    const knownProjects = memberships.filter((m) => !joinedSince(m)).map((m) => m.projectId);
+    const scopes: Prisma.FormVersionWhereInput[] = [];
+    if (freshProjects.length > 0) {
+      scopes.push({ form: { projectId: { in: freshProjects } } });
+    }
+    if (knownProjects.length > 0 && from) {
+      scopes.push({ form: { projectId: { in: knownProjects } }, publishedAt: { gte: from } });
+    }
+
+    const versions =
+      scopes.length === 0
+        ? []
+        : await this.prisma.formVersion.findMany({
+            where: { publishedAt: { not: null }, OR: scopes },
+            orderBy: [{ publishedAt: 'asc' }, { id: 'asc' }],
+            include: { form: { select: { title: true, projectId: true } } },
+          });
 
     return {
       serverTime: new Date(now).toISOString(),
+      projects: memberships.map((m) => ({ id: m.projectId, name: m.project.name, role: m.role })),
       versions: versions.map((v) => ({
         id: v.id,
         formId: v.formId,
+        projectId: v.form.projectId,
         title: v.form.title,
         version: v.version,
         schemaJson: v.schemaJson as StoredFormDefinition,
@@ -107,12 +135,17 @@ export class SyncService {
       return [];
     });
 
-    // 2. Does its form version exist, is it published, do the answers fit it?
+    // 2. Does its form version exist in one of the enumerator's projects, is
+    //    it published, do the answers fit it? A version of a project they
+    //    don't belong to is treated exactly like one that doesn't exist.
     const versionIds = [...new Set(parsed.map((p) => p.item.formVersionId))];
+    const projectIds = (
+      await this.prisma.projectMember.findMany({ where: { userId: enumeratorId }, select: { projectId: true } })
+    ).map((m) => m.projectId);
     const versions = new Map(
       (
         await this.prisma.formVersion.findMany({
-          where: { id: { in: versionIds } },
+          where: { id: { in: versionIds }, form: { projectId: { in: projectIds } } },
           select: { id: true, publishedAt: true, schemaJson: true },
         })
       ).map((v) => [v.id, v]),
