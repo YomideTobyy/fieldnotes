@@ -3,7 +3,7 @@ import type { SyncFormsResponse, SyncFormVersion } from '@fieldnotes/shared';
 import { describe, expect, it } from 'vitest';
 import { nodeSqlite } from '../db/node-sqlite';
 import { migrate, SCHEMA_VERSION } from '../db/sql';
-import { getMeta, getVersion, listForms, saveVersions, switchServer } from './form-store';
+import { getMeta, getVersion, listForms, listProjects, saveProjects, saveVersions, switchServer } from './form-store';
 import { lastFormsSync, syncForms } from './sync-forms';
 
 const SERVER = 'http://192.168.18.3:3001';
@@ -58,6 +58,7 @@ describe('stored forms', () => {
     const h1 = version(health, 1, 'Health check');
 
     await switchServer(db, SERVER);
+    await saveProjects(db, SERVER, [{ id: PROJECT, name: 'Test project', role: 'COLLECTOR' }]);
     expect(await saveVersions(db, [w1, h1], SERVER)).toBe(2);
     expect(await saveVersions(db, [w1, w2], SERVER)).toBe(1); // w1 again: not stored twice
 
@@ -131,5 +132,51 @@ describe('syncing forms', () => {
     const result = await syncForms(db, 'https://other.example.org', b.fetch);
     expect(result.forms.map((f) => f.title)).toEqual(['From B']);
     expect(b.asked).toEqual([undefined]); // from the start: B never saw A's position
+  });
+});
+
+describe('projects on the phone', () => {
+  const withProject = (projectId: string, title: string) => ({ ...version(randomUUID(), 1, title), projectId });
+
+  it('lists forms by project; one account can be in several, with a different role in each', async () => {
+    const db = await freshDb();
+    const water = randomUUID();
+    const health = randomUUID();
+    await syncForms(db, SERVER, async () => ({
+      serverTime: '2026-11-24T08:00:00.000Z',
+      projects: [
+        { id: water, name: 'Water study', role: 'COLLECTOR' },
+        { id: health, name: 'Health check', role: 'OWNER' },
+      ],
+      versions: [withProject(water, 'Taps'), withProject(health, 'Clinic visit'), withProject(water, 'Wells')],
+    }));
+    const forms = await listForms(db);
+    expect(forms.map((f) => [f.projectName, f.projectRole, f.title])).toEqual([
+      ['Health check', 'OWNER', 'Clinic visit'],
+      ['Water study', 'COLLECTOR', 'Taps'],
+      ['Water study', 'COLLECTOR', 'Wells'],
+    ]);
+    expect((await listProjects(db)).map((p) => p.name)).toEqual(['Health check', 'Water study']);
+  });
+
+  it("a project the account left (or was removed from) disappears with its forms", async () => {
+    const db = await freshDb();
+    const stay = randomUUID();
+    const leave = randomUUID();
+    await syncForms(db, SERVER, async () => ({
+      serverTime: '2026-11-24T08:00:00.000Z',
+      projects: [
+        { id: stay, name: 'Staying', role: 'COLLECTOR' },
+        { id: leave, name: 'Leaving', role: 'COLLECTOR' },
+      ],
+      versions: [withProject(stay, 'Kept'), withProject(leave, 'Gone')],
+    }));
+    const after = await syncForms(db, SERVER, async () => ({
+      serverTime: '2026-11-24T09:00:00.000Z',
+      projects: [{ id: stay, name: 'Staying', role: 'COLLECTOR' }],
+      versions: [],
+    }));
+    expect(after.forms.map((f) => f.title)).toEqual(['Kept']);
+    expect(after.projects.map((p) => p.name)).toEqual(['Staying']);
   });
 });

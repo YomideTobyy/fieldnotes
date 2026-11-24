@@ -1,3 +1,4 @@
+import { PROJECT_ROLE_LABELS } from '@fieldnotes/shared';
 import { Link, Redirect } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
@@ -55,7 +56,7 @@ function sendText(queued: number, status: SendStatus): string {
 export default function Home() {
   const session = useSession();
   const state = useSessionState();
-  const { forms, syncedAt, status: formsStatus, update } = useForms();
+  const { forms, projects, syncedAt, status: formsStatus, update } = useForms();
   const interviews = useInterviews();
   const styles = useStyles();
   const palette = usePalette();
@@ -148,19 +149,44 @@ export default function Home() {
         <Text style={problemStatus(formsStatus.kind) ? styles.warning : styles.muted} testID="forms-status">
           {formsText(formsStatus, syncedAt)}
         </Text>
-        {forms.length === 0 && !updating && (
-          <Text style={styles.muted}>No forms on this phone yet. Connect, then tap "Update forms".</Text>
+        {projects.length === 0 && !updating && (
+          <View style={styles.note} testID="no-projects">
+            <Text style={styles.noteText}>
+              You are not in any project yet. Ask your research lead for the project's join code, then tap "Join a
+              project".
+            </Text>
+          </View>
         )}
-        {forms.map((form) => (
-          <Link key={form.formId} href={{ pathname: '/forms/[versionId]', params: { versionId: form.versionId } }} asChild>
-            <Pressable style={styles.card} accessibilityRole="button" accessibilityLabel={form.title} testID="form-card">
-              <Text style={styles.cardTitle}>{form.title}</Text>
-              <Text style={styles.muted}>
-                {`Version ${form.version} · ${plural(form.questionCount, 'question', 'questions')}`}
+        {projects.length > 0 && forms.length === 0 && !updating && (
+          <Text style={styles.muted}>No published forms in your projects yet. Connect, then tap "Update forms".</Text>
+        )}
+        {/* Each project, with its forms (one account can be in several). */}
+        {projects.map((project) => {
+          const own = forms.filter((f) => f.projectId === project.id);
+          return (
+            <View key={project.id} style={{ gap: 8 }} testID="project-section">
+              <Text style={styles.label} accessibilityRole="header" testID="project-heading">
+                {`${project.name} · ${PROJECT_ROLE_LABELS[project.role]}`}
               </Text>
-            </Pressable>
-          </Link>
-        ))}
+              {own.length === 0 && <Text style={styles.muted}>No published forms yet.</Text>}
+              {own.map((form) => (
+                <Link key={form.formId} href={{ pathname: '/forms/[versionId]', params: { versionId: form.versionId } }} asChild>
+                  <Pressable style={styles.card} accessibilityRole="button" accessibilityLabel={form.title} testID="form-card">
+                    <Text style={styles.cardTitle}>{form.title}</Text>
+                    <Text style={styles.muted}>
+                      {`Version ${form.version} · ${plural(form.questionCount, 'question', 'questions')}`}
+                    </Text>
+                  </Pressable>
+                </Link>
+              ))}
+            </View>
+          );
+        })}
+        <Link href="/join" asChild>
+          <Pressable style={styles.secondaryButton} accessibilityRole="link" accessibilityLabel="Join a project">
+            <Text style={styles.secondaryButtonText}>Join a project</Text>
+          </Pressable>
+        </Link>
         <Pressable
           style={styles.secondaryButton}
           onPress={() => void update()}
@@ -230,6 +256,7 @@ function InterviewList({ title, hint, items, testID }: { title: string; hint: st
         <Link key={item.id} href={{ pathname: '/interviews/[id]', params: { id: item.id } }} asChild>
           <Pressable style={styles.card} accessibilityRole="button" accessibilityLabel={item.formTitle} testID={testID}>
             <Text style={styles.cardTitle}>{item.formTitle}</Text>
+            {item.projectName ? <Text style={styles.muted}>{item.projectName}</Text> : null}
             <Text style={styles.muted}>
               {`${plural(Object.values(item.answers).filter((v) => v !== null && v !== '' && !(Array.isArray(v) && v.length === 0)).length, 'answer', 'answers')} · last changed ${shortTime(item.updatedAt)}`}
             </Text>

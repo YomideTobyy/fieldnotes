@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { OfflineError, ServerError } from '../api/client';
 import { nodeSqlite } from '../db/node-sqlite';
 import { migrate } from '../db/sql';
-import { getVersion, listForms, saveVersions, switchServer, type LocalFormVersion } from '../forms/form-store';
+import { getMeta, getVersion, listForms, saveProjects, saveVersions, switchServer, type LocalFormVersion } from '../forms/form-store';
+import { syncForms } from '../forms/sync-forms';
 import {
   deleteInterview,
   finishInterview,
@@ -311,11 +312,13 @@ describe('switching server keeps unsent work', () => {
 
     // Back to the first server: its forms are listed again once downloaded.
     await switchServer(ctx.db, SERVER);
-    await saveVersions(ctx.db, [{ ...syncVersion(), id: ctx.version.versionId, formId: ctx.version.formId }], SERVER);
+    const again = { ...syncVersion(), id: ctx.version.versionId, formId: ctx.version.formId };
+    await saveVersions(ctx.db, [again], SERVER);
+    await saveProjects(ctx.db, SERVER, [{ id: again.projectId, name: 'Back again', role: 'COLLECTOR' }]);
     expect((await listForms(ctx.db)).map((f) => f.versionId)).toEqual([ctx.version.versionId]);
   });
 
-  it('upgrading an older phone database keeps its forms (schema step 2)', async () => {
+  it('upgrading an older phone database keeps its forms; the next sync fills in their project', async () => {
     const db = nodeSqlite();
     // A database from the previous app version (schema 1), with one form.
     await db.execAsync(`
@@ -338,6 +341,22 @@ describe('switching server keeps unsent work', () => {
     await db.runAsync("INSERT INTO meta VALUES ('server_url', ?)", SERVER);
 
     await migrate(db);
-    expect((await listForms(db)).map((f) => f.title)).toEqual(['From before the update']);
+    // Kept, but not listed until the server says which project it belongs to:
+    // the upgrade resets the sync position, so the next sync sends it again.
+    expect(await getVersion(db, v.id)).not.toBeNull();
+    expect(await listForms(db)).toEqual([]);
+    expect(await getMeta(db, 'forms_since')).toBeNull();
+
+    const projectId = randomUUID();
+    const result = await syncForms(db, SERVER, async (since) => {
+      expect(since).toBeUndefined();
+      return {
+        serverTime: '2026-11-25T08:00:00.000Z',
+        projects: [{ id: projectId, name: 'Default project', role: 'COLLECTOR' }],
+        versions: [{ ...v, projectId }],
+      };
+    });
+    expect(result.added).toBe(0); // already on the phone: only its project was filled in
+    expect(result.forms.map((f) => [f.title, f.projectName])).toEqual([['From before the update', 'Default project']]);
   });
 });

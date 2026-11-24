@@ -4,7 +4,7 @@
 // 2. While developing with Expo: the computer running Expo, which is also
 //    where the API runs. Expo already knows its address (it's in the QR
 //    code): hostUri, e.g. "192.168.18.3:8081". The API port replaces Expo's.
-// 3. Otherwise empty: the enumerator types it.
+// 3. Otherwise empty: the field worker types it.
 
 //
 // The inputs come from the build and from Expo at runtime, so they are

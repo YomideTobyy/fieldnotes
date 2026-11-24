@@ -73,6 +73,9 @@ export default function FormScreen() {
             <Text style={styles.title} accessibilityRole="header">
               {form.title}
             </Text>
+            {form.projectName ? (
+              <Text style={styles.muted} testID="form-project">{`Project: ${form.projectName}`}</Text>
+            ) : null}
             <Text style={styles.muted}>{`Version ${form.version} · saved on this phone, works offline`}</Text>
             <Pressable
               style={styles.button}

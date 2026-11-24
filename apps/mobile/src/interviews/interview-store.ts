@@ -35,6 +35,8 @@ export interface Interview {
   formVersionId: string;
   formTitle: string;
   formVersion: number;
+  /** The project the form belongs to (its name when the interview was started). */
+  projectName: string;
   answers: Answers;
   status: InterviewStatus;
   startedAt: string;
@@ -50,6 +52,7 @@ interface Row {
   form_version_id: string;
   form_title: string;
   form_version: number;
+  project_name: string;
   answers: string;
   status: InterviewStatus;
   started_at: string;
@@ -75,6 +78,7 @@ function toInterview(row: Row): Interview {
     formVersionId: row.form_version_id,
     formTitle: row.form_title,
     formVersion: row.form_version,
+    projectName: row.project_name,
     answers: parseJson<Answers>(row.answers, {}),
     status: row.status,
     startedAt: row.started_at,
@@ -93,13 +97,14 @@ export async function startInterview(
   const id = input.newId().toLowerCase();
   const at = (input.now ?? new Date()).toISOString();
   await db.runAsync(
-    `INSERT INTO interviews (id, user_id, form_version_id, form_title, form_version, answers, status, started_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, '{}', 'draft', ?, ?)`,
+    `INSERT INTO interviews (id, user_id, form_version_id, form_title, form_version, project_name, answers, status, started_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, '{}', 'draft', ?, ?)`,
     id,
     input.userId,
     input.version.versionId,
     input.version.title,
     input.version.version,
+    input.version.projectName,
     at,
     at,
   );

@@ -1,4 +1,10 @@
-import { storedFormDefinitionSchema, type StoredFormDefinition, type SyncFormVersion } from '@fieldnotes/shared';
+import {
+  storedFormDefinitionSchema,
+  type ProjectRole,
+  type StoredFormDefinition,
+  type SyncFormVersion,
+  type SyncProject,
+} from '@fieldnotes/shared';
 import type { SqlDb } from '../db/sql';
 
 // The forms kept on the phone, so they can be opened with no signal.
@@ -6,6 +12,10 @@ import type { SqlDb } from '../db/sql';
 /** One form as the list shows it: its latest downloaded version. */
 export interface LocalForm {
   formId: string;
+  projectId: string;
+  /** '' if the project is no longer one of the account's. */
+  projectName: string;
+  projectRole: ProjectRole | null;
   title: string;
   versionId: string;
   version: number;
@@ -20,6 +30,9 @@ export interface LocalFormVersion extends LocalForm {
 interface Row {
   id: string;
   form_id: string;
+  project_id: string;
+  project_name: string | null;
+  project_role: ProjectRole | null;
   title: string;
   version: number;
   definition: string;
@@ -32,6 +45,9 @@ function toLocal(row: Row): LocalFormVersion {
   const definition = storedFormDefinitionSchema.parse(JSON.parse(row.definition));
   return {
     formId: row.form_id,
+    projectId: row.project_id,
+    projectName: row.project_name ?? '',
+    projectRole: row.project_role,
     title: row.title,
     versionId: row.id,
     version: row.version,
@@ -58,8 +74,8 @@ export async function saveVersions(
   await db.withTransactionAsync(async () => {
     for (const v of versions) {
       const { changes } = await db.runAsync(
-        `INSERT INTO form_versions (id, form_id, title, version, definition, published_at, downloaded_at, server_url)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO form_versions (id, form_id, title, version, definition, published_at, downloaded_at, server_url, project_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
         v.id,
         v.formId,
@@ -69,32 +85,81 @@ export async function saveVersions(
         v.publishedAt,
         now.toISOString(),
         serverUrl,
+        v.projectId,
       );
       added += changes;
       if (changes === 0) {
-        await db.runAsync('UPDATE form_versions SET server_url = ? WHERE id = ? AND server_url <> ?', serverUrl, v.id, serverUrl);
+        // Already here: only where it belongs may change (the content never does).
+        await db.runAsync(
+          'UPDATE form_versions SET server_url = ?, project_id = ? WHERE id = ? AND (server_url <> ? OR project_id <> ?)',
+          serverUrl,
+          v.projectId,
+          v.id,
+          serverUrl,
+          v.projectId,
+        );
       }
     }
   });
   return added;
 }
 
-/** The current server's forms, each once at its latest version; alphabetical. */
+/**
+ * The current server's forms, of the projects this account belongs to, each
+ * once at its latest version; by project, then title.
+ */
 export async function listForms(db: SqlDb): Promise<LocalForm[]> {
   const rows = await db.getAllAsync<Row>(
-    `SELECT v.* FROM form_versions v
+    `SELECT v.*, p.name AS project_name, p.role AS project_role FROM form_versions v
+     JOIN projects p ON p.id = v.project_id AND p.server_url = v.server_url
      WHERE v.server_url = (SELECT value FROM meta WHERE key = 'server_url')
        AND v.version = (SELECT MAX(version) FROM form_versions w
                         WHERE w.form_id = v.form_id AND w.server_url = v.server_url)
-     ORDER BY v.title COLLATE NOCASE, v.form_id`,
+     ORDER BY p.name COLLATE NOCASE, p.id, v.title COLLATE NOCASE, v.form_id`,
   );
   return rows.map(toLocal).map(({ definition: _definition, ...form }) => form);
 }
 
 /** Any version on the phone, by id (also one an unsent interview still needs). */
 export async function getVersion(db: SqlDb, versionId: string): Promise<LocalFormVersion | null> {
-  const row = await db.getFirstAsync<Row>('SELECT * FROM form_versions WHERE id = ?', versionId);
+  const row = await db.getFirstAsync<Row>(
+    `SELECT v.*, p.name AS project_name, p.role AS project_role FROM form_versions v
+     LEFT JOIN projects p ON p.id = v.project_id AND p.server_url = v.server_url
+     WHERE v.id = ?`,
+    versionId,
+  );
   return row ? toLocal(row) : null;
+}
+
+// --- The account's projects ---------------------------------------------------
+
+export interface LocalProject {
+  id: string;
+  name: string;
+  role: ProjectRole;
+}
+
+/**
+ * Replaces the list of this account's projects on `serverUrl` (every forms sync
+ * brings the full list). Forms of a project that's gone from it stop being
+ * listed; they stay on the phone while an unsent interview needs them.
+ */
+export async function saveProjects(db: SqlDb, serverUrl: string, projects: SyncProject[]): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM projects WHERE server_url = ?', serverUrl);
+    for (const p of projects) {
+      await db.runAsync('INSERT INTO projects (server_url, id, name, role) VALUES (?, ?, ?, ?)', serverUrl, p.id, p.name, p.role);
+    }
+  });
+}
+
+/** The current server's projects for this account, alphabetical. */
+export async function listProjects(db: SqlDb): Promise<LocalProject[]> {
+  return db.getAllAsync<LocalProject>(
+    `SELECT id, name, role FROM projects
+     WHERE server_url = (SELECT value FROM meta WHERE key = 'server_url')
+     ORDER BY name COLLATE NOCASE, id`,
+  );
 }
 
 // --- Small notes about syncing ------------------------------------------------
@@ -128,6 +193,7 @@ export async function switchServer(db: SqlDb, serverUrl: string): Promise<boolea
          AND id NOT IN (SELECT form_version_id FROM interviews WHERE status <> 'sent')`,
       serverUrl,
     );
+    await db.runAsync('DELETE FROM projects WHERE server_url <> ?', serverUrl);
     await db.runAsync('DELETE FROM meta');
     await db.runAsync("INSERT INTO meta (key, value) VALUES ('server_url', ?)", serverUrl);
   });

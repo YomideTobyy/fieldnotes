@@ -1,11 +1,13 @@
 import type { SyncFormsResponse } from '@fieldnotes/shared';
 import type { SqlDb } from '../db/sql';
-import { getMeta, listForms, saveVersions, setMeta, switchServer, type LocalForm } from './form-store';
+import { getMeta, listForms, listProjects, saveProjects, saveVersions, setMeta, switchServer, type LocalForm, type LocalProject } from './form-store';
 
 export interface FormsSyncResult {
   /** Versions this phone didn't have before. */
   added: number;
   forms: LocalForm[];
+  /** The account's projects on this server, now. */
+  projects: LocalProject[];
   /** When the server answered (its own clock). */
   syncedAt: string;
 }
@@ -27,9 +29,10 @@ export async function syncForms(
   const since = (await getMeta(db, 'forms_since')) ?? undefined;
   const response = await fetchSince(since);
   const added = await saveVersions(db, response.versions, serverUrl);
+  await saveProjects(db, serverUrl, response.projects);
   await setMeta(db, 'forms_since', response.serverTime);
   await setMeta(db, 'forms_synced_at', response.serverTime);
-  return { added, forms: await listForms(db), syncedAt: response.serverTime };
+  return { added, forms: await listForms(db), projects: await listProjects(db), syncedAt: response.serverTime };
 }
 
 /** When the forms were last brought up to date (the server's time), or null. */

@@ -88,7 +88,7 @@ export default function SignIn() {
             {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>Sign in</Text>}
           </Pressable>
 
-          <Text style={[styles.muted, { marginTop: 16 }]}>New here? You need the join code from your coordinator.</Text>
+          <Text style={[styles.muted, { marginTop: 16 }]}>New here? Create an account, then join your project with the code from your research lead.</Text>
           <Link href="/sign-up" asChild>
             <Pressable style={styles.secondaryButton} accessibilityRole="link" accessibilityLabel="Create an account">
               <Text style={styles.secondaryButtonText}>Create an account</Text>

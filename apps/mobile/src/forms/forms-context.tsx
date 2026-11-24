@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { OfflineError } from '../api/client';
 import { useSession, useSessionState } from '../auth/session-context';
 import { migrate, type SqlDb } from '../db/sql';
-import { listForms, type LocalForm } from './form-store';
+import { listForms, listProjects, type LocalForm, type LocalProject } from './form-store';
 import { lastFormsSync, syncForms } from './sync-forms';
 
 // The phone's database, and the forms in it, for every screen.
@@ -31,6 +31,8 @@ export type FormsStatus =
 
 interface FormsState {
   forms: LocalForm[];
+  /** The projects this account belongs to (as of the last update). */
+  projects: LocalProject[];
   /** When the forms were last brought up to date (the server's time), or null. */
   syncedAt: string | null;
   status: FormsStatus;
@@ -48,6 +50,7 @@ export function FormsProvider({ children }: { children: ReactNode }) {
   const session = useSession();
   const sessionState = useSessionState();
   const [forms, setForms] = useState<LocalForm[]>([]);
+  const [projects, setProjects] = useState<LocalProject[]>([]);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [status, setStatus] = useState<FormsStatus>({ kind: 'idle' });
   const running = useRef(false);
@@ -56,6 +59,7 @@ export function FormsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void (async () => {
       setForms(await listForms(db));
+      setProjects(await listProjects(db));
       setSyncedAt(await lastFormsSync(db));
     })();
   }, [db]);
@@ -73,6 +77,7 @@ export function FormsProvider({ children }: { children: ReactNode }) {
         return answer;
       });
       setForms(result.forms);
+      setProjects(result.projects);
       setSyncedAt(result.syncedAt);
       setStatus({ kind: 'updated', added: result.added });
     } catch (error) {
@@ -97,7 +102,7 @@ export function FormsProvider({ children }: { children: ReactNode }) {
     return () => subscription.remove();
   }, [serverUrl, update]);
 
-  const value = useMemo(() => ({ forms, syncedAt, status, update }), [forms, syncedAt, status, update]);
+  const value = useMemo(() => ({ forms, projects, syncedAt, status, update }), [forms, projects, syncedAt, status, update]);
   return <FormsContext.Provider value={value}>{children}</FormsContext.Provider>;
 }
 

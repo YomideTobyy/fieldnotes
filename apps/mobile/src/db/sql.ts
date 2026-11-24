@@ -58,6 +58,22 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX interviews_by_user ON interviews (user_id, status, finished_at);
   `,
+  // 3: research projects. Each form belongs to one; the projects this account
+  // belongs to (and its role in each) come with every forms sync. The sync
+  // position is reset, so the next update downloads every form once more and
+  // fills in the project of forms downloaded before projects existed.
+  `
+  ALTER TABLE form_versions ADD COLUMN project_id TEXT NOT NULL DEFAULT '';
+  CREATE TABLE projects (
+    server_url TEXT NOT NULL,
+    id         TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    role       TEXT NOT NULL,   -- OWNER (research lead) or COLLECTOR (field worker)
+    PRIMARY KEY (server_url, id)
+  );
+  ALTER TABLE interviews ADD COLUMN project_name TEXT NOT NULL DEFAULT '';
+  DELETE FROM meta WHERE key IN ('forms_since', 'forms_synced_at');
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
