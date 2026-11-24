@@ -39,6 +39,10 @@ test('sign in, explain failures, sign out', async ({ page }) => {
   const smokeForm = page.getByTestId('form-card').filter({ hasText: 'Smoke household survey' });
   await expect(smokeForm).toBeVisible();
   await expect(smokeForm).toContainText('Version 1 · 3 questions');
+  // Under its project, with the role in it.
+  await expect(page.getByTestId('project-section').filter({ has: smokeForm }).getByTestId('project-heading')).toHaveText(
+    /^Smoke project A · Field worker$/,
+  );
   await smokeForm.click();
   await expect(page.getByRole('heading', { name: 'Smoke household survey' })).toBeVisible();
   await expect(page.getByTestId('question-preview')).toHaveText([

@@ -79,7 +79,7 @@ export async function setMemberRole(
 export async function removeMember(api: ApiClient, token: string, projectId: unknown, userId: unknown): Promise<CommandResult> {
   if (!idSchema.safeParse(projectId).success || !idSchema.safeParse(userId).success) return unknown('member');
   const reply = await api.send('DELETE', `/projects/${projectId}/members/${userId}`, token);
-  return reply.status === 204 ? { ok: true } : failure(reply);
+  return reply.status === 200 ? { ok: true } : failure(reply);
 }
 
 export async function joinProject(

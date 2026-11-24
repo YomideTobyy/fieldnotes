@@ -66,9 +66,10 @@ export class UsersController {
   @Post(':id/reset-password')
   @HttpCode(HttpStatus.OK)
   resetPassword(
+    @CurrentUser() actor: PublicUser,
     @Param('id', uuidParam) id: string,
     @Body(new ZodValidationPipe(resetPasswordSchema)) body: ResetPasswordInput,
   ): Promise<PublicUser> {
-    return this.users.resetPassword(id.toLowerCase(), body.password);
+    return this.users.resetPassword(actor.id, id.toLowerCase(), body.password);
   }
 }

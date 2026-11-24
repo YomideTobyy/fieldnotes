@@ -52,13 +52,14 @@ describe('the projects migration', () => {
     const url = await freshDatabase();
     await apply(url, before);
 
-    // A server from before: two admins (the first set it up), two enumerators
-    // (one deactivated), a published form with a submission, an export, an
+    // A server from before: three admins (the oldest since deactivated; the
+    // next set it up), two enumerators (one deactivated), a published form with a submission, an export, an
     // analysis, a session, and the old single join code.
     await runSql(
       url,
       `
       INSERT INTO "User" ("id", "email", "passwordHash", "name", "role", "isActive", "createdAt") VALUES
+        ('00000000-0000-7000-8000-000000000005', 'old.admin@example.com', 'h', 'Old Admin', 'ADMIN', false, '2025-06-01T00:00:00Z'),
         ('00000000-0000-7000-8000-000000000001', 'first.admin@example.com', 'h', 'First Admin', 'ADMIN', true, '2026-01-01T00:00:00Z'),
         ('00000000-0000-7000-8000-000000000002', 'second.admin@example.com', 'h', 'Second Admin', 'ADMIN', true, '2026-02-01T00:00:00Z'),
         ('00000000-0000-7000-8000-000000000003', 'worker@example.com', 'h', 'Worker', 'ENUMERATOR', true, '2026-03-01T00:00:00Z'),
@@ -103,11 +104,12 @@ describe('the projects migration', () => {
     expect(members).toEqual([
       { email: 'first.admin@example.com', role: 'OWNER' },
       { email: 'gone@example.com', role: 'COLLECTOR' },
+      { email: 'old.admin@example.com', role: 'OWNER' },
       { email: 'second.admin@example.com', role: 'OWNER' },
       { email: 'worker@example.com', role: 'COLLECTOR' },
     ]);
 
-    // Only the first admin runs the platform.
+    // Only the first ACTIVE admin runs the platform (not the deactivated older one).
     const owners = await runSql<{ email: string }>(url, `SELECT "email" FROM "User" WHERE "isPlatformOwner"`);
     expect(owners).toEqual([{ email: 'first.admin@example.com' }]);
 
@@ -120,7 +122,7 @@ describe('the projects migration', () => {
               (SELECT count(*)::int FROM "Submission") AS submissions, (SELECT count(*)::int FROM "Export") AS exports,
               (SELECT count(*)::int FROM "Session") AS sessions`,
     );
-    expect(counts[0]).toEqual({ users: 4, versions: 2, submissions: 1, exports: 1, sessions: 1 });
+    expect(counts[0]).toEqual({ users: 5, versions: 2, submissions: 1, exports: 1, sessions: 1 });
     expect(await runSql(url, `SELECT "id", "answersJson" FROM "Submission" ORDER BY "id"`)).toEqual(answersBefore);
 
     // The old global role and single code are gone.

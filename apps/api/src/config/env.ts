@@ -72,6 +72,18 @@ export const envSchema = z.looseObject({
    * their own studies on it. "open": anyone with an account. Joining a
    * project with its code works either way.
    */
+  /**
+   * Who becomes the platform owner. Set: only the account registered with
+   * this email (if there is no platform owner yet), so a stranger who signs up
+   * first on a new public server gets nothing special. Unset: the very first
+   * account (fine on your own computer).
+   */
+  PLATFORM_OWNER_EMAIL: z
+    .string()
+    .default('')
+    .transform((value) => value.trim().toLowerCase())
+    .pipe(z.union([z.literal(''), z.email({ error: 'Must be an email address (or empty)' })])),
+
   LEAD_SIGNUP: z
     .string()
     .default('closed')

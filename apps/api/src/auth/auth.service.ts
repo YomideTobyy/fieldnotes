@@ -26,6 +26,8 @@ export class AuthService {
     refreshPerIp: number;
     registerPerIp: number;
   };
+  /** PLATFORM_OWNER_EMAIL (public so tests can switch it). */
+  platformOwnerEmail: string;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -43,12 +45,14 @@ export class AuthService {
       refreshPerIp: config.get('REFRESH_LIMIT_PER_IP', { infer: true }),
       registerPerIp: config.get('REGISTER_LIMIT_PER_IP', { infer: true }),
     };
+    this.platformOwnerEmail = config.get('PLATFORM_OWNER_EMAIL', { infer: true });
   }
 
   /**
    * Creates an account for anyone, and signs it in. The account sees nothing
-   * until it joins a project (or creates one). The very first account on the
-   * server becomes the platform owner. Rate limited per IP.
+   * until it joins a project (or creates one). The platform owner is the very
+   * first account, or (when PLATFORM_OWNER_EMAIL is set) the account with that
+   * email. Rate limited per IP.
    */
   async register(input: RegisterInput, ip: string): Promise<AuthResponse> {
     const { windowMs, registerPerIp } = this.limits;
@@ -64,8 +68,10 @@ export class AuthService {
       // turns: the second waits until the first commits, then counts 1.
       // Postgres releases the lock automatically when the transaction ends.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${FIRST_ACCOUNT_LOCK}))`;
-      const first = (await tx.user.count()) === 0;
-      return this.users.insert({ ...rest, passwordHash, isPlatformOwner: first }, tx);
+      const owner = this.platformOwnerEmail
+        ? normalizeEmail(rest.email) === this.platformOwnerEmail && (await tx.user.count({ where: { isPlatformOwner: true } })) === 0
+        : (await tx.user.count()) === 0;
+      return this.users.insert({ ...rest, passwordHash, isPlatformOwner: owner }, tx);
     });
     return this.sessions.start(user);
   }

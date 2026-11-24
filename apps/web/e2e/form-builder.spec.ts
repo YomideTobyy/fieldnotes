@@ -1,19 +1,19 @@
 import { expect, test } from '@playwright/test';
-import { admin, signIn } from './helpers';
+import { admin, openProjectForms, projectName, signIn } from './helpers';
 
 // The form builder in a real browser: an admin creates a form, adds
 // questions, sees a validation error, fixes it, publishes, and starts a new
 // draft in which the published ids are locked.
 
 test('build, check and publish a form', async ({ page }) => {
-  test.skip(!admin.email || !admin.password, 'Set E2E_ADMIN_EMAIL and E2E_ADMIN_PASSWORD (pnpm smoke does).');
+  test.skip(!admin.email || !admin.password || !projectName, 'Set E2E_ADMIN_* and E2E_PROJECT_NAME (pnpm smoke does).');
   const title = `Browser survey ${Date.now()}`;
   const question = (n: number) => page.getByTestId('question').nth(n);
 
   await signIn(page);
 
   // A new form.
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Forms' }).click();
+  await openProjectForms(page);
   await page.getByRole('link', { name: 'New form' }).click();
   await page.getByLabel('Title').fill(title);
   await page.getByRole('button', { name: 'Create form' }).click();

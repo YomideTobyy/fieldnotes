@@ -128,7 +128,7 @@ describe('projects (e2e)', () => {
 
       // The only lead can't step down or be removed.
       const alone = await api().patch(`/projects/${projectId}/members/${lead.id}`).set(as(lead)).send({ role: 'COLLECTOR' }).expect(409);
-      expect(alone.body.message).toBe('A project must always have at least one research lead.');
+      expect(alone.body.message).toBe('A project must always have at least one active research lead.');
       await api().delete(`/projects/${projectId}/members/${lead.id}`).set(as(lead)).expect(409);
 
       // Promote the worker; now the first lead may step down.
@@ -140,7 +140,7 @@ describe('projects (e2e)', () => {
       await api().patch(`/projects/${projectId}/members/${lead.id}`).set(as(worker)).send({ role: 'OWNER' }).expect(200);
 
       // Removing: the person loses access; unknown people are 404.
-      await api().delete(`/projects/${projectId}/members/${worker.id}`).set(as(lead)).expect(204);
+      await api().delete(`/projects/${projectId}/members/${worker.id}`).set(as(lead)).expect(200);
       await api().get(`/projects/${projectId}`).set(as(worker)).expect(404);
       await api().delete(`/projects/${projectId}/members/${worker.id}`).set(as(lead)).expect(404);
       await api().patch(`/projects/${projectId}/members/${worker.id}`).set(as(lead)).send({ role: 'ADMIN' }).expect(400);

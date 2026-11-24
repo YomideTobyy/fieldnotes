@@ -7,6 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 const joinCode = process.env.E2E_JOIN_CODE ?? '';
 const apiUrl = process.env.E2E_API_URL ?? '';
 const joinerName = process.env.E2E_JOINER_NAME ?? 'Phone Tester';
+const projectName = process.env.E2E_PROJECT_NAME ?? '';
 
 /**
  * A text box by its label, on the screen being shown. (On the web, the screen
@@ -16,7 +17,7 @@ const joinerName = process.env.E2E_JOINER_NAME ?? 'Phone Tester';
 const field = (page: Page, label: string) => page.getByLabel(label, { exact: true }).filter({ visible: true });
 
 test('create an account, fill in interviews offline and online, send them', async ({ page }) => {
-  test.skip(!joinCode || !apiUrl, 'Set E2E_JOIN_CODE and E2E_API_URL (pnpm smoke does).');
+  test.skip(!joinCode || !apiUrl || !projectName, 'Set E2E_JOIN_CODE, E2E_PROJECT_NAME and E2E_API_URL (pnpm smoke does).');
   const email = `phone-${Date.now()}@example.com`;
 
   // --- Create an account --------------------------------------------------
@@ -24,19 +25,27 @@ test('create an account, fill in interviews offline and online, send them', asyn
   await page.getByRole('link', { name: 'Create an account' }).click();
   await expect(page.getByRole('heading', { name: 'Create an account' })).toBeVisible();
   await expect(field(page, 'Server address')).toHaveValue(apiUrl);
-  await field(page, 'Join code').fill('ZZZZ-ZZZZ');
   await field(page, 'Your name').fill(joinerName);
   await field(page, 'Email').fill(email);
   await field(page, 'Choose a password').fill('a-good-password-1');
   await page.getByRole('button', { name: 'Create account' }).click();
-  await expect(page.getByTestId('sign-up-error-title')).toHaveText('Join code not accepted');
-
-  // Typed in lower case, as people do: still accepted.
-  await field(page, 'Join code').fill(joinCode.toLowerCase());
-  await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByRole('heading', { name: `Hello, ${joinerName}` })).toBeVisible();
   await expect(page.getByTestId('signed-in-as')).toHaveText(`Signed in as ${email}`);
   await expect(page.getByTestId('send-status')).toHaveText('Nothing waiting to send.');
+  // A new account is in no project yet.
+  await expect(page.getByTestId('no-projects')).toBeVisible();
+
+  // --- Join the project with its code ---------------------------------------
+  await page.getByRole('link', { name: 'Join a project' }).click();
+  await field(page, 'Join code').fill('ZZZZ-ZZZZ');
+  await page.getByRole('button', { name: 'Join' }).click();
+  await expect(page.getByTestId('join-error-title')).toHaveText('No project has this code');
+  // Typed in lower case, as people do: still accepted.
+  await field(page, 'Join code').fill(joinCode.toLowerCase());
+  await page.getByRole('button', { name: 'Join' }).click();
+  await expect(page.getByTestId('join-done')).toContainText(`You joined ${projectName} (as field worker)`);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByTestId('project-heading')).toHaveText([`${projectName} · Field worker`]);
 
   const form = page.getByTestId('form-card').filter({ hasText: 'Smoke household survey' });
 

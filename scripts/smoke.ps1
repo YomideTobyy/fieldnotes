@@ -199,6 +199,9 @@ try {
   # allow its origin (a real phone needs no CORS).
   $mobilePort = Get-FreePort
   Set-TempEnv 'CORS_ORIGINS' "http://127.0.0.1:$mobilePort"
+  # Only the platform owner may start projects (the default, set here so a .env saying otherwise can't change the test).
+  Set-TempEnv 'LEAD_SIGNUP' 'closed'
+  Set-TempEnv 'PLATFORM_OWNER_EMAIL' ''
 
   if (-not $SkipBuild) {
     Write-Host 'Setup: building (pnpm build)...'
@@ -284,15 +287,16 @@ try {
   $goodSubmission = @{ id = $submissionId; formVersionId = $null; answers = @{ household_size = 4; water_source = 'well'; notes = 'The tap is far, call 082 123 4567' }; collectedAt = $collectedAt }
 
   $admin = $null; $formId = $null; $versionId = $null; $enumId = $null; $enum = $null
+  $projectA = $null; $P = $null
 
-  Step 'Register the first admin' {
+  Step 'Register the first account (it becomes the platform owner)' {
     $r = Invoke-Api POST '/auth/register' @{ email = $adminEmail; password = $adminPassword; name = 'Smoke Admin' }
     $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
-    if ($r.Json.user.role -ne 'ADMIN') { return "role is $($r.Json.user.role), expected ADMIN" }
+    if ($r.Json.user.isPlatformOwner -ne $true) { return 'the first account is not the platform owner' }
     $true
   }
 
-  Step 'Log in as the admin' {
+  Step 'Log in as the first account' {
     $r = Invoke-Api POST '/auth/login' @{ email = $adminEmail; password = $adminPassword }
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
     $script:admin = $r.Json
@@ -301,8 +305,17 @@ try {
   }
   $admin = $script:admin
 
-  Step 'Create a form' {
-    $r = Invoke-Api POST '/forms' @{ title = 'Smoke household survey' } $admin.accessToken
+  Step 'Start project A (its creator becomes its research lead)' {
+    $r = Invoke-Api POST '/projects' @{ name = 'Smoke project A' } $admin.accessToken
+    $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
+    if ($r.Json.role -ne 'OWNER') { return "role is $($r.Json.role), expected OWNER" }
+    $script:projectA = $r.Json.id
+    $true
+  }
+  $projectA = $script:projectA; $P = "/projects/$projectA"
+
+  Step 'Create a form in project A' {
+    $r = Invoke-Api POST "$P/forms" @{ title = 'Smoke household survey' } $admin.accessToken
     $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
     $script:formId = $r.Json.id
     $script:versionId = $r.Json.versions[0].id
@@ -312,37 +325,59 @@ try {
   $goodSubmission.formVersionId = $versionId
 
   Step 'Add the questions to the draft' {
-    $r = Invoke-Api PUT "/forms/$formId/versions/1" @{ schemaJson = $definition } $admin.accessToken
+    $r = Invoke-Api PUT "$P/forms/$formId/versions/1" @{ schemaJson = $definition } $admin.accessToken
     Expect $r 200
   }
 
   Step 'Publish the form' {
-    $r = Invoke-Api POST "/forms/$formId/versions/1/publish" $null $admin.accessToken
+    $r = Invoke-Api POST "$P/forms/$formId/versions/1/publish" $null $admin.accessToken
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
     if (-not $r.Json.publishedAt) { return 'publishedAt is empty' }
     $true
   }
 
-  Step 'Create an enumerator' {
-    $r = Invoke-Api POST '/users' @{ email = $enumEmail; password = $enumPassword; name = 'Smoke Enumerator'; role = 'ENUMERATOR' } $admin.accessToken
+  Step 'Create a field worker account (the platform owner manages accounts)' {
+    $r = Invoke-Api POST '/users' @{ email = $enumEmail; password = $enumPassword; name = 'Smoke Enumerator' } $admin.accessToken
     $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
     $script:enumId = $r.Json.id
     $true
   }
   $enumId = $script:enumId
 
-  Step 'Log in as the enumerator' {
+  Step 'Log in as the field worker (a new account sees no project yet)' {
     $r = Invoke-Api POST '/auth/login' @{ email = $enumEmail; password = $enumPassword }
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
     $script:enum = $r.Json
+    $projects = Invoke-Api GET '/projects' $null $r.Json.accessToken
+    if (@($projects.Json).Count -ne 0) { return 'a new account already belongs to a project' }
     $true
   }
   $enum = $script:enum
 
-  Step 'Download forms on the phone (GET /sync/forms)' {
+  Step "Turn on project A's join code" {
+    $r = Invoke-Api POST "$P/join-code" $null $admin.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    if ($r.Json.joinCode -notmatch '^[A-Z2-9]{8}$') { return "unexpected code '$($r.Json.joinCode)'" }
+    $script:joinCodeA = $r.Json.joinCode
+    $true
+  }
+
+  Step 'The field worker joins project A with the code (a wrong code is refused)' {
+    $wrong = Invoke-Api POST '/projects/join' @{ code = 'ZZZZZZZZ' } $enum.accessToken
+    if ($wrong.Status -ne 404) { return "a wrong code got HTTP $($wrong.Status)" }
+    # Typed in lower case with a dash, as people do.
+    $typed = $script:joinCodeA.Substring(0, 4).ToLower() + '-' + $script:joinCodeA.Substring(4).ToLower()
+    $r = Invoke-Api POST '/projects/join' @{ code = $typed } $enum.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    if ($r.Json.id -ne $projectA -or $r.Json.role -ne 'COLLECTOR') { return "joined $($r.Json.id) as $($r.Json.role)" }
+    $true
+  }
+
+  Step "Download forms on the phone (GET /sync/forms): project A's forms" {
     $r = Invoke-Api GET '/sync/forms' $null $enum.accessToken
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
-    if (-not (@($r.Json.versions) | Where-Object { $_.id -eq $versionId })) { return 'the published version is not in the list' }
+    if (-not (@($r.Json.versions) | Where-Object { $_.id -eq $versionId -and $_.projectId -eq $projectA })) { return 'the published version is not in the list' }
+    if (@($r.Json.projects).Count -ne 1 -or $r.Json.projects[0].role -ne 'COLLECTOR') { return "projects: $($r.Text)" }
     if (-not $r.Json.serverTime) { return 'no serverTime' }
     $true
   }
@@ -373,8 +408,8 @@ try {
     $true
   }
 
-  Step 'Fetch submissions as the admin' {
-    $r = Invoke-Api GET "/submissions?formId=$formId" $null $admin.accessToken
+  Step "Fetch submissions as project A's research lead" {
+    $r = Invoke-Api GET "$P/submissions?formId=$formId" $null $admin.accessToken
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
     $items = @($r.Json.items)
     if ($items.Count -ne 1) { return "expected exactly 1 stored submission, found $($items.Count)" }
@@ -382,30 +417,19 @@ try {
     $true
   }
 
-  Step 'Turn on sign-up from the app (a join code)' {
-    $r = Invoke-Api POST '/join-code' $null $admin.accessToken
+  Step 'The field worker sees only their own submissions, and cannot export' {
+    $r = Invoke-Api GET "$P/submissions" $null $enum.accessToken
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
-    if ($r.Json.code -notmatch '^[A-Z2-9]{8}$') { return "unexpected code '$($r.Json.code)'" }
-    $script:joinCode = $r.Json.code
-    $true
-  }
-
-  Step 'Create an account with the join code (a wrong code is refused)' {
-    $joiner = @{ email = 'smoke.joiner@example.com'; password = 'smoke-joiner-password-1'; name = 'Smoke Joiner' }
-    $wrong = Invoke-Api POST '/auth/join' ($joiner + @{ joinCode = 'ZZZZZZZZ' })
-    if ($wrong.Status -ne 403) { return "a wrong code got HTTP $($wrong.Status)" }
-    # Typed in lower case with a dash, as people do.
-    $typed = $script:joinCode.Substring(0, 4).ToLower() + '-' + $script:joinCode.Substring(4).ToLower()
-    $r = Invoke-Api POST '/auth/join' ($joiner + @{ joinCode = $typed })
-    $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
-    if ($r.Json.user.role -ne 'ENUMERATOR' -or -not $r.Json.accessToken) { return "not a signed-in enumerator: $($r.Text)" }
+    if (@($r.Json.items | Where-Object { $_.enumeratorName -ne 'Smoke Enumerator' }).Count -ne 0) { return "someone else's submission is listed" }
+    $csv = Invoke-Api GET "$P/submissions/export.csv?formId=$formId" $null $enum.accessToken
+    if ($csv.Status -ne 403) { return "export as a field worker: HTTP $($csv.Status)" }
     $true
   }
 
   # No AI request is made here (it would need an API key and cost money); this
   # checks what an analysis WOULD send, with personal details removed.
   Step 'Preview what an AI analysis would send (personal details removed)' {
-    $r = Invoke-Api GET "/forms/$formId/questions/notes/redaction-preview" $null $admin.accessToken
+    $r = Invoke-Api GET "$P/forms/$formId/questions/notes/redaction-preview" $null $admin.accessToken
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
     $sample = @($r.Json.samples)[0].redacted
     if ($sample -ne 'The tap is far, call [PHONE]') { return "unexpected redacted text: '$sample'" }
@@ -414,7 +438,7 @@ try {
   }
 
   Step 'Export the CSV' {
-    $r = Invoke-Api GET "/submissions/export.csv?formId=$formId" $null $admin.accessToken
+    $r = Invoke-Api GET "$P/submissions/export.csv?formId=$formId" $null $admin.accessToken
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
     if ($r.Text -notmatch '"Household size"' -or $r.Text -notmatch [regex]::Escape($submissionId)) { return 'the CSV lacks the question column or the submission' }
     if ($r.Text -notmatch '"Well"') { return 'the choice was not exported as its label' }
@@ -424,7 +448,7 @@ try {
 
   $exportId = $null
   Step 'Request a background export (expect QUEUED)' {
-    $r = Invoke-Api POST "/forms/$formId/exports" $null $admin.accessToken
+    $r = Invoke-Api POST "$P/forms/$formId/exports" $null $admin.accessToken
     $ok = Expect $r 202; if ($ok -ne $true) { return $ok }
     if ($r.Json.status -ne 'QUEUED') { return "status is $($r.Json.status)" }
     $script:exportId = $r.Json.id
@@ -435,7 +459,7 @@ try {
   Step 'The worker builds the export (wait for SUCCEEDED)' {
     $status = ''
     for ($i = 0; $i -lt 60; $i++) {
-      $r = Invoke-Api GET "/exports/$exportId" $null $admin.accessToken
+      $r = Invoke-Api GET "$P/exports/$exportId" $null $admin.accessToken
       $status = $r.Json.status
       if ($status -eq 'SUCCEEDED' -or $status -eq 'FAILED') { break }
       Start-Sleep -Milliseconds 500
@@ -447,9 +471,113 @@ try {
   }
 
   Step 'Download the export (same file as the direct export)' {
-    $r = Invoke-Api GET "/exports/$exportId/download" $null $admin.accessToken
+    $r = Invoke-Api GET "$P/exports/$exportId/download" $null $admin.accessToken
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
     if ($r.Text -ne $script:directCsv) { return 'the downloaded file differs from the direct export' }
+    $true
+  }
+
+  # --- A second, separate project, and proof the two can't see each other ---
+
+  $leadB = $null; $workerB = $null; $projectB = $null; $PB = $null
+  Step 'Sign up a second research lead; with LEAD_SIGNUP closed they cannot start a project' {
+    $r = Invoke-Api POST '/auth/register' @{ email = 'smoke.leadb@example.com'; password = 'smoke-lead-b-password-1'; name = 'Smoke Lead B' }
+    $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
+    if ($r.Json.user.isPlatformOwner) { return 'a second account became platform owner' }
+    $script:leadB = $r.Json
+    $refused = Invoke-Api POST '/projects' @{ name = 'Not allowed' } $r.Json.accessToken
+    if ($refused.Status -ne 403) { return "creating a project with LEAD_SIGNUP closed: HTTP $($refused.Status)" }
+    $true
+  }
+  $leadB = $script:leadB
+
+  Step 'Project B: the platform owner starts it, hands it to lead B, and leaves it' {
+    $r = Invoke-Api POST '/projects' @{ name = 'Smoke project B' } $admin.accessToken
+    $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
+    $id = $r.Json.id
+    $code = (Invoke-Api POST "/projects/$id/join-code" $null $admin.accessToken).Json.joinCode
+    $joined = Invoke-Api POST '/projects/join' @{ code = $code } $leadB.accessToken
+    $ok = Expect $joined 200; if ($ok -ne $true) { return "lead B joining: $ok" }
+    $promoted = Invoke-Api PATCH "/projects/$id/members/$($leadB.user.id)" @{ role = 'OWNER' } $admin.accessToken
+    $ok = Expect $promoted 200; if ($ok -ne $true) { return "promoting lead B: $ok" }
+    $left = Invoke-Api DELETE "/projects/$id/members/$($admin.user.id)" $null $admin.accessToken
+    if ($left.Status -ne 200) { return "the platform owner leaving: HTTP $($left.Status)" }
+    $mine = Invoke-Api GET '/projects' $null $leadB.accessToken
+    if (@($mine.Json).Count -ne 1 -or $mine.Json[0].role -ne 'OWNER') { return "lead B's projects: $($mine.Text)" }
+    $script:projectB = $id
+    $script:joinCodeB = $code
+    $true
+  }
+  $projectB = $script:projectB; $PB = "/projects/$projectB"
+
+  Step "Lead B publishes a form; B's field worker sends an interview" {
+    $form = Invoke-Api POST "$PB/forms" @{ title = 'B confidential survey' } $leadB.accessToken
+    $ok = Expect $form 201; if ($ok -ne $true) { return $ok }
+    $script:formB = $form.Json.id
+    $null = Invoke-Api PUT "$PB/forms/$($form.Json.id)/versions/1" @{ schemaJson = $definition } $leadB.accessToken
+    $pub = Invoke-Api POST "$PB/forms/$($form.Json.id)/versions/1/publish" $null $leadB.accessToken
+    $ok = Expect $pub 200; if ($ok -ne $true) { return "publish: $ok" }
+    $script:versionB = $pub.Json.id
+    $worker = Invoke-Api POST '/auth/register' @{ email = 'smoke.workerb@example.com'; password = 'smoke-worker-b-password-1'; name = 'Smoke Worker B' }
+    $script:workerB = $worker.Json
+    $null = Invoke-Api POST '/projects/join' @{ code = $script:joinCodeB } $worker.Json.accessToken
+    $sync = Invoke-Api GET '/sync/forms' $null $worker.Json.accessToken
+    if (@($sync.Json.versions | Where-Object { $_.projectId -ne $projectB }).Count -ne 0) { return "B's field worker got another project's forms" }
+    $script:submissionB = [guid]::NewGuid().ToString()
+    $sent = Invoke-Api POST '/sync/submissions' @{ submissions = @(@{ id = $script:submissionB; formVersionId = $script:versionB; answers = @{ household_size = 2; water_source = 'piped'; notes = 'B secret note' }; collectedAt = $collectedAt }) } $worker.Json.accessToken
+    if (@($sent.Json.results)[0].status -ne 'created') { return "B's interview: $($sent.Text)" }
+    $true
+  }
+  $workerB = $script:workerB
+
+  Step "Isolation: project A's people get 404 for everything of project B" {
+    $paths = @(
+      @('GET', $PB), @('GET', "$PB/forms"), @('GET', "$PB/forms/$($script:formB)"), @('GET', "$PB/submissions"),
+      @('GET', "$PB/submissions/$($script:submissionB)"), @('GET', "$PB/submissions/export.csv?formId=$($script:formB)"),
+      @('GET', "$PB/members"), @('POST', "$PB/join-code"), @('POST', "$PB/forms"), @('GET', "$PB/exports")
+    )
+    foreach ($who in @(@('lead A (also platform owner)', $admin.accessToken), @('field worker A', $enum.accessToken))) {
+      foreach ($p in $paths) {
+        $body = if ($p[0] -eq 'POST') { @{ title = 'planted' } } else { $null }
+        $r = Invoke-Api $p[0] $p[1] $body $who[1]
+        if ($r.Status -ne 404) { return "$($who[0]): $($p[0]) $($p[1]) answered HTTP $($r.Status)" }
+        if ($r.Text -match 'B confidential|B secret') { return "$($who[0]): $($p[0]) $($p[1]) leaked B's data" }
+      }
+    }
+    $script:stepNote = "$($paths.Count) routes x 2 people, all 404"
+    $true
+  }
+
+  Step "Isolation: B's ids through project A's own URLs are not found either" {
+    foreach ($path in @("$P/forms/$($script:formB)", "$P/submissions/$($script:submissionB)", "$P/submissions/export.csv?formId=$($script:formB)")) {
+      $r = Invoke-Api GET $path $null $admin.accessToken
+      if ($r.Status -ne 404) { return "GET $path answered HTTP $($r.Status)" }
+    }
+    $forms = Invoke-Api GET "$P/forms" $null $admin.accessToken
+    if (@($forms.Json | Where-Object { $_.id -eq $script:formB }).Count -ne 0) { return "B's form is in A's list" }
+    $subs = Invoke-Api GET "$P/submissions" $null $admin.accessToken
+    if (@($subs.Json.items | Where-Object { $_.id -eq $script:submissionB }).Count -ne 0) { return "B's submission is in A's list" }
+    $true
+  }
+
+  Step 'Isolation: lead B sees nothing of project A' {
+    foreach ($path in @($P, "$P/forms", "$P/forms/$formId", "$P/submissions", "$P/submissions/$submissionId")) {
+      $r = Invoke-Api GET $path $null $leadB.accessToken
+      if ($r.Status -ne 404) { return "GET $path answered HTTP $($r.Status)" }
+    }
+    $sync = Invoke-Api GET '/sync/forms' $null $leadB.accessToken
+    if (@($sync.Json.versions | Where-Object { $_.id -eq $versionId }).Count -ne 0) { return "lead B downloaded A's form" }
+    $true
+  }
+
+  Step "Isolation: an upload by A's field worker against B's form is refused, and nothing is stored" {
+    $id = [guid]::NewGuid().ToString()
+    $r = Invoke-Api POST '/sync/submissions' @{ submissions = @(@{ id = $id; formVersionId = $script:versionB; answers = @{ household_size = 1; water_source = 'well' }; collectedAt = $collectedAt }) } $enum.accessToken
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    $result = @($r.Json.results)[0]
+    if ($result.status -ne 'rejected' -or @($result.errors)[0].code -ne 'unknown_form_version') { return "result: $($r.Text)" }
+    $subs = Invoke-Api GET "$PB/submissions" $null $leadB.accessToken
+    if (@($subs.Json.items).Count -ne 1) { return "project B now has $(@($subs.Json.items).Count) submissions" }
     $true
   }
 
@@ -472,16 +600,14 @@ try {
     $true
   }
 
-  Step 'Web: a wrong password, and an enumerator, are turned away' {
+  Step 'Web: a wrong password is turned away' {
     $wrong = Invoke-Web POST '/auth/login' @{ email = $adminEmail; password = 'not-the-password' }
     if ($wrong.Status -ne 303 -or $wrong.Location -notmatch '/login\?error=invalid') { return "wrong password: HTTP $($wrong.Status) to '$($wrong.Location)'" }
-    $enumerator = Invoke-Web POST '/auth/login' @{ email = $enumEmail; password = $enumPassword }
-    if ($enumerator.Status -ne 303 -or $enumerator.Location -notmatch '/login\?error=not_admin') { return "enumerator: HTTP $($enumerator.Status) to '$($enumerator.Location)'" }
     $true
   }
 
   $webCookie = $null
-  Step 'Web: the admin signs in (an httpOnly session cookie; no tokens in the browser)' {
+  Step 'Web: the research lead signs in (an httpOnly session cookie; no tokens in the browser)' {
     $r = Invoke-Web POST '/auth/login' @{ email = $adminEmail; password = $adminPassword; next = '/' }
     if ($r.Status -ne 303 -or $r.Location -ne '/') { return "expected 303 to /, got HTTP $($r.Status) to '$($r.Location)'" }
     if ($r.SetCookie -notmatch 'fn_session=([A-Za-z0-9_-]+)') { return 'no session cookie' }
@@ -493,11 +619,16 @@ try {
   }
   $webCookie = $script:webCookie
 
-  Step 'Web: the dashboard shows the admin and the forms' {
+  Step 'Web: the dashboard shows their projects, and the forms of project A' {
     if (-not $webCookie) { return 'no signed-in session (the sign-in step failed)' }
     $r = Invoke-Web GET '/' -Cookie $webCookie
     if ($r.Status -ne 200) { return "HTTP $($r.Status) to '$($r.Location)'" }
-    if ($r.Text -notmatch 'Welcome, Smoke Admin' -or $r.Text -notmatch 'Smoke household survey') { return 'the page lacks the admin name or the form' }
+    if ($r.Text -notmatch 'Welcome, Smoke Admin' -or $r.Text -notmatch 'Smoke project A') { return 'the page lacks the name or project A' }
+    if ($r.Text -match 'Smoke project B') { return 'project B (which they left) is shown' }
+    $forms = Invoke-Web GET "/projects/$projectA/forms" -Cookie $webCookie
+    if ($forms.Status -ne 200 -or $forms.Text -notmatch 'Smoke household survey') { return "project A's forms page: HTTP $($forms.Status)" }
+    $other = Invoke-Web GET "/projects/$projectB/forms" -Cookie $webCookie
+    if ($other.Status -ne 404 -or $other.Text -match 'B confidential') { return "project B's forms page answered HTTP $($other.Status)" }
     if ($r.Text -match 'eyJ[A-Za-z0-9_-]{10,}\.') { return 'an access token appears in the page' }
     $true
   }
@@ -508,6 +639,7 @@ try {
       Set-TempEnv 'E2E_ADMIN_EMAIL' $adminEmail
       Set-TempEnv 'E2E_ADMIN_PASSWORD' $adminPassword
       Set-TempEnv 'E2E_DATA_FORM_TITLE' 'Smoke household survey'
+      Set-TempEnv 'E2E_PROJECT_NAME' 'Smoke project A'
       $browserLog = Join-Path $logDir 'browser.log'
       cmd /c "pnpm --filter @fieldnotes/web exec playwright test --output `"$logDir\playwright`" > `"$browserLog`" 2>&1"
       if ($LASTEXITCODE -ne 0) {
@@ -515,7 +647,7 @@ try {
         return "the browser test failed (see $browserLog): $tail"
       }
       # A skipped test also exits 0: make sure both really ran.
-      if (-not (Select-String -Path $browserLog -Pattern '\b4 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
+      if (-not (Select-String -Path $browserLog -Pattern '\b5 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
         return "the browser tests did not all run (see $browserLog)"
       }
       $true
@@ -525,13 +657,14 @@ try {
   if (-not $SkipBrowser) {
     Step 'Mobile app (web build, in a real browser): sign in, create an account, fill in interviews offline, send them' {
       # The dashboard's browser test turns sign-up off at its end: on again, with a fresh code.
-      $code = Invoke-Api POST '/join-code' $null $admin.accessToken
-      $ok = Expect $code 200; if ($ok -ne $true) { return "could not turn on sign-up: $ok" }
+      $code = Invoke-Api POST "$P/join-code" $null $admin.accessToken
+      $ok = Expect $code 200; if ($ok -ne $true) { return "could not turn on joining: $ok" }
       Set-TempEnv 'E2E_MOBILE_URL' "http://127.0.0.1:$mobilePort"
       Set-TempEnv 'E2E_API_URL' "http://127.0.0.1:$apiPort"
       Set-TempEnv 'E2E_ENUM_EMAIL' $enumEmail
       Set-TempEnv 'E2E_ENUM_PASSWORD' $enumPassword
-      Set-TempEnv 'E2E_JOIN_CODE' $code.Json.code
+      Set-TempEnv 'E2E_JOIN_CODE' $code.Json.joinCode
+      Set-TempEnv 'E2E_PROJECT_NAME' 'Smoke project A'
       Set-TempEnv 'E2E_JOINER_NAME' 'Phone Tester'
       $mobileTestLog = Join-Path $logDir 'mobile-browser.log'
       cmd /c "pnpm --filter @fieldnotes/mobile exec playwright test --output `"$logDir\playwright-mobile`" > `"$mobileTestLog`" 2>&1"
@@ -546,7 +679,7 @@ try {
     }
 
     Step "The app's interviews reached the server (as the admin sees them)" {
-      $r = Invoke-Api GET "/submissions?formId=$formId" $null $admin.accessToken
+      $r = Invoke-Api GET "$P/submissions?formId=$formId" $null $admin.accessToken
       $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
       $fromPhone = @(@($r.Json.items) | Where-Object { $_.enumeratorName -eq 'Phone Tester' })
       if ($fromPhone.Count -ne 2) { return "expected 2 interviews from the app, found $($fromPhone.Count)" }
@@ -565,7 +698,7 @@ try {
     $true
   }
 
-  Step 'Refresh the enumerator token (rotation)' {
+  Step "Refresh the field worker's token (rotation)" {
     $r = Invoke-Api POST '/auth/refresh' @{ refreshToken = $enum.refreshToken }
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
     if ($r.Json.refreshToken -eq $enum.refreshToken) { return 'the refresh token was not rotated' }
@@ -574,14 +707,14 @@ try {
   }
   $enum = $script:enum
 
-  Step 'Deactivate the enumerator' {
+  Step 'The platform owner deactivates the field worker' {
     $r = Invoke-Api POST "/users/$enumId/deactivate" $null $admin.accessToken
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
     if ($r.Json.isActive -ne $false) { return 'isActive is still true' }
     $true
   }
 
-  Step 'The deactivated enumerator is locked out (token, refresh and login)' {
+  Step 'The deactivated field worker is locked out (token, refresh and login)' {
     $me = Invoke-Api GET '/me' $null $enum.accessToken
     if ($me.Status -ne 401) { return "access token still works (HTTP $($me.Status))" }
     $refresh = Invoke-Api POST '/auth/refresh' @{ refreshToken = $enum.refreshToken }

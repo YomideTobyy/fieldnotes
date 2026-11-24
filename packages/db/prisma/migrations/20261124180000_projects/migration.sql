@@ -82,10 +82,10 @@ BEGIN
 
   UPDATE "Form" SET "projectId" = default_project;
 
-  -- The first admin (the one who set the server up) runs the platform.
+  -- The first active admin (normally the one who set the server up) runs the platform.
   SELECT u."id" INTO first_admin FROM "User" u
   WHERE u."role" = 'ADMIN'
-  ORDER BY u."createdAt", u."id"
+  ORDER BY u."isActive" DESC, u."createdAt", u."id"
   LIMIT 1;
   IF first_admin IS NOT NULL THEN
     UPDATE "User" SET "isPlatformOwner" = true WHERE "id" = first_admin;

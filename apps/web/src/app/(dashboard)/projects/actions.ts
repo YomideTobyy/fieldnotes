@@ -1,5 +1,6 @@
 'use server';
 
+import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { loginPageUrl } from '../../../lib/auth-flow';
 import type { CommandResult } from '../../../lib/form-commands';
@@ -17,6 +18,9 @@ export type ProjectFormState =
 
 function settle<T extends object>(result: CommandResult<T>): CommandResult<T> {
   if (!result.ok && 'sessionEnded' in result) redirect(loginPageUrl('expired'));
+  // The top bar's project switcher is part of a layout Next.js keeps between
+  // pages: after a change to projects, rebuild it, so it shows the new list.
+  if (result.ok) revalidatePath('/', 'layout');
   return result;
 }
 

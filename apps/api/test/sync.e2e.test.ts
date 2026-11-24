@@ -403,7 +403,7 @@ describe('sync API (e2e)', () => {
         const changed = await upload(enumerator, [{ ...item, ...change }]);
         expect(changed.results[0]).toMatchObject({
           status: 'rejected',
-          errors: [{ code: 'id_conflict', message: expect.stringContaining('different content') }],
+          errors: [{ code: 'id_conflict', message: expect.stringContaining('is already in use') }],
         });
       }
       const row = await prisma.submission.findUniqueOrThrow({ where: { id: item.id } });
@@ -421,7 +421,7 @@ describe('sync API (e2e)', () => {
       const stolen = await upload(otherEnumerator, [item]);
       expect(stolen.results[0]).toMatchObject({
         status: 'rejected',
-        errors: [{ code: 'id_conflict', message: expect.stringContaining('another enumerator') }],
+        errors: [{ code: 'id_conflict', message: expect.stringContaining('is already in use') }],
       });
       const row = await prisma.submission.findUniqueOrThrow({ where: { id: item.id } });
       expect(row.enumeratorId).toBe(enumerator.id);
@@ -497,7 +497,7 @@ describe('sync API (e2e)', () => {
       for (const result of body.results) {
         expect(result).toMatchObject({
           status: 'rejected',
-          errors: [{ code: 'id_conflict', message: expect.stringContaining('another enumerator') }],
+          errors: [{ code: 'id_conflict', message: expect.stringContaining('is already in use') }],
         });
       }
       const row = await prisma.submission.findUniqueOrThrow({ where: { id: item.id } });

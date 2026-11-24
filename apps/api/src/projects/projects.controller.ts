@@ -96,14 +96,17 @@ export class ProjectsController {
     return this.projects.setRole(membership, userId.toLowerCase(), body.role);
   }
 
-  /** Removes someone from the project. The last research lead can't be removed. */
+  /**
+   * Removes someone from the project. The last research lead can't be
+   * removed. Says whether the join code was replaced (so they can't rejoin).
+   */
   @Delete(':projectId/members/:userId')
-  @HttpCode(HttpStatus.NO_CONTENT)
+  @HttpCode(HttpStatus.OK)
   @ProjectRoles('OWNER')
-  async removeMember(
+  removeMember(
     @CurrentMembership() membership: Membership,
     @Param('userId', uuidParam) userId: string,
-  ): Promise<void> {
-    await this.projects.removeMember(membership, userId.toLowerCase());
+  ): Promise<{ joinCodeReplaced: boolean }> {
+    return this.projects.removeMember(membership, userId.toLowerCase());
   }
 }

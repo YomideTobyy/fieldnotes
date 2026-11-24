@@ -48,6 +48,15 @@ const mutations = [
   ['forms routes open to field workers', 'src/forms/forms.controller.ts', "@ProjectRoles('OWNER')\nexport class FormsController", "@ProjectRoles('OWNER', 'COLLECTOR')\nexport class FormsController", isolation],
   ['CSV export open to field workers', 'src/submissions/submissions.controller.ts', "  @ProjectRoles('OWNER')\n  async exportCsv(", '  async exportCsv(', isolation],
   ['account routes open to everyone', 'src/users/users.controller.ts', '@PlatformOwner()\nexport class UsersController', 'export class UsersController', ['test/users.e2e.test.ts']],
+  // From the independent review (test/review-fixes.e2e.test.ts):
+  ['password reset reaches into projects the platform owner does not lead', 'src/users/users.service.ts', '        if (elsewhere > 0) {', '        if (false) {', ['test/review-fixes.e2e.test.ts']],
+  ['password reset without the owner re-check', 'src/users/users.service.ts',
+    '    return this.ownerTransaction(actorId, async (tx) => {\n      await findOrThrow(tx, id);\n      if (id !== actorId) {',
+    '    return this.prisma.$transaction(async (tx) => {\n      await findOrThrow(tx, id);\n      if (id !== actorId) {', ['test/review-fixes.e2e.test.ts']],
+  ['removal keeps the join code (the person can rejoin)', 'src/projects/projects.service.ts', 'if (!project.joinCode || userId === membership.userId) return { joinCodeReplaced: false };', 'return { joinCodeReplaced: false };', ['test/review-fixes.e2e.test.ts']],
+  ['deactivated leads count as leads', 'src/projects/projects.service.ts', ", user: { isActive: true } },", ' },', ['test/review-fixes.e2e.test.ts']],
+  ['the first account becomes platform owner despite PLATFORM_OWNER_EMAIL', 'src/auth/auth.service.ts', '      const owner = this.platformOwnerEmail\n', '      const owner = false && this.platformOwnerEmail\n', ['test/review-fixes.e2e.test.ts']],
+  ['migration: a deactivated admin can become platform owner', '../../packages/db/prisma/migrations/20261124180000_projects/migration.sql', 'ORDER BY u."isActive" DESC, u."createdAt", u."id"', 'ORDER BY u."createdAt", u."id"', ['test/projects-migration.e2e.test.ts']],
 ];
 
 const only = process.argv[2] ? Number(process.argv[2]) : null;

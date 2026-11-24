@@ -6,12 +6,12 @@ Offline-first survey and fieldwork collection platform.
 
 | Part | Path | Status |
 |---|---|---|
-| API (NestJS 12, Prisma 7, Postgres) | `apps/api` | Phase 2 done: auth, forms, sync, submissions, users |
+| API (NestJS 12, Prisma 7, Postgres) | `apps/api` | Phase 5: many independent research projects on one server (members, roles, join codes, isolation) |
 | Shared Zod schemas + types | `packages/shared` | Forms, answers, auth, sync, job contracts |
 | Database: Prisma schema, migrations, client | `packages/db` | Used by the API and the worker |
 | Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3c: exports and AI theme analysis as background jobs |
-| Web admin (Next.js 16) | `apps/web` | Phase 3 done: sign-in, form builder, submissions, CSV exports, AI themes, users |
-| Mobile (Expo SDK 58, React Native) | `apps/mobile` | Phase 4 complete: sign in or create an account (join code), forms on the phone, interviews filled in offline and sent automatically; installable Android app (APK) |
+| Web dashboard (Next.js 16) | `apps/web` | Phase 5: projects with a switcher, team and join code per project, form builder, submissions, exports, AI themes, accounts |
+| Mobile (Expo SDK 58, React Native) | `apps/mobile` | Phase 5: create an account, join projects by code (several at once), forms by project, interviews offline, sent automatically; installable Android app (APK) |
 
 ## Running locally
 
@@ -81,14 +81,23 @@ Check it is up: open http://localhost:3000/health; it should show `{"status":"ok
 
 Check the worker: with `pnpm worker:dev` running, run `pnpm worker:ping hello` in another terminal. It adds a `ping` job to Redis and prints the worker's answer (`pong: hello`). Stop the worker with Ctrl+C: it finishes the jobs it's running first. Press Ctrl+C again to stop at once; any cancelled job goes back to the queue and runs again later.
 
-Open the dashboard: with the API (and Redis) running, start `pnpm web:dev` and go to http://localhost:3001. Sign in with an **admin** account; enumerators are turned away, because the dashboard is for admins only. Under **Forms** you can create a form, add and arrange its questions, save the draft and publish it. Each form also has **Submissions**, **Exports** (start a CSV, download it when ready) and **AI themes** (preview what would be sent, then analyse a text question). Under **Users** you can create enumerators and admins, rename them, change roles, reset passwords, and deactivate or reactivate accounts. Next.js sends anonymous usage data to Vercel unless you turn it off once with `pnpm --filter @fieldnotes/web exec next telemetry disable`.
+Open the dashboard: with the API (and Redis) running, start `pnpm web:dev` and go to http://localhost:3001. Sign in, or **Create an account**.
+- **Home** lists your projects and your role in each. From there you can **Create a project** (the platform owner always can; others only when `LEAD_SIGNUP=open`) or **Join a project** with its code.
+- **The project switcher** in the top bar moves between your projects.
+- **Inside a project, a research lead has four sections:**
+  - **Forms**: create a form, add and arrange its questions, save the draft and publish it. Each form also has **Submissions**, **Exports** and **AI themes**.
+  - **Submissions**: every interview sent for the project.
+  - **Team**: the join code (on, off, or a new one), and the members (promote, demote, remove).
+  - **Settings**: rename the project.
+- **A field worker** sees only **My submissions**.
+- **The platform owner** also gets **Accounts**: create accounts, rename them, reset passwords, deactivate and reactivate. Next.js sends anonymous usage data to Vercel unless you turn it off once with `pnpm --filter @fieldnotes/web exec next telemetry disable`.
 
 Try the mobile app on your phone:
 1. Install **Expo Go** from the App Store or Google Play. It runs this app without building it.
 2. Put the phone and this computer on the **same Wi-Fi**, and keep the API running (`pnpm api:dev`).
 3. Run `pnpm mobile:start` and scan the QR code it shows: with the iPhone camera, or from inside Expo Go on Android.
 4. The sign-in screen fills in the **server address** by itself: the computer running Expo, which Expo already knows from the QR code, with the API's port (`API_PORT` from `.env`). Change it only if your API runs elsewhere. The first time, Windows Firewall asks whether Node.js may accept connections: allow it on **private** networks only.
-5. Sign in with an enumerator (or admin) account, or tap **Create an account**: first turn on sign-up under **Users** in the dashboard, then type the join code it shows.
+5. Sign in, or tap **Create an account**. Then tap **Join a project** and type the project's join code, which a research lead turns on and finds on the project's **Team** page in the dashboard. One account can be in several projects; the home screen lists each project's forms under its name.
 6. Open a form, tap **Start interview**, fill it in and tap **Finish interview**. It's sent by itself; with no connection it waits on the phone and goes as soon as there is one (or tap **Send now**).
 
 ### The Android app (installable APK)
@@ -111,66 +120,73 @@ To build the address in instead, set `EXPO_PUBLIC_API_URL` for the build: add an
 
 ### Trying the API
 
-The first registration creates the **first ADMIN**. After that, `/auth/register` is closed, and admins create other users through `POST /users`.
+Since Phase 5 everything lives in **projects**. Anyone can create an account. The very first account (or the one with `PLATFORM_OWNER_EMAIL`) becomes the **platform owner**, who manages accounts and can always start projects. Each project has **research leads** (`OWNER`) and **field workers** (`COLLECTOR`).
 
 ```powershell
 $base = "http://localhost:3000"
 
-# 1a. Fresh database: register the first admin
+# 1. Create an account (or log in with POST /auth/login). $auth holds its token.
 $auth = Invoke-RestMethod -Method Post "$base/auth/register" -ContentType 'application/json' `
-  -Body '{"email":"admin@example.com","password":"choose-a-long-password","name":"Admin"}'
-
-# 1b. An admin already exists (register answers 403 "Registration is closed"): log in instead
-$auth = Invoke-RestMethod -Method Post "$base/auth/login" -ContentType 'application/json' `
-  -Body '{"email":"<admin email>","password":"<admin password>"}'
-
-# Either way, $auth now holds a token. Send it with every request below.
+  -Body '{"email":"lead@example.com","password":"choose-a-long-password","name":"Lead"}'
 $headers = @{ Authorization = "Bearer $($auth.accessToken)" }
 
-# 2. Who am I?
+# 2. Who am I, and may I start projects?
 Invoke-RestMethod "$base/me" -Headers $headers
 
-# 3. Create an enumerator (admin only)
-Invoke-RestMethod -Method Post "$base/users" -Headers $headers -ContentType 'application/json' `
-  -Body '{"email":"enumerator@example.com","password":"another-long-password","name":"Field Worker","role":"ENUMERATOR"}'
+# 3. Start a project (you become its research lead), and turn on its join code
+$project = Invoke-RestMethod -Method Post "$base/projects" -Headers $headers -ContentType 'application/json' `
+  -Body '{"name":"Water study"}'
+$p = "$base/projects/$($project.id)"
+(Invoke-RestMethod -Method Post "$p/join-code" -Headers $headers).joinCode
 
-# 4. Log in (returns a fresh token)
-Invoke-RestMethod -Method Post "$base/auth/login" -ContentType 'application/json' `
-  -Body '{"email":"enumerator@example.com","password":"another-long-password"}'
+# 4. A form in the project
+Invoke-RestMethod -Method Post "$p/forms" -Headers $headers -ContentType 'application/json' -Body '{"title":"Household survey"}'
 ```
+
+Everything inside a project starts with `/projects/:projectId`. If you aren't a member, every such route answers **404**, the same as for a project that doesn't exist. If you're a member with the wrong role, it answers **403**.
 
 | Method & path | Who can call it | Returns |
 |---|---|---|
 | `GET /health` | anyone | `{ "status": "ok" }` |
-| `POST /auth/register` | anyone, only while there are no users | 201 + token, then 403 |
+| `POST /auth/register` | anyone (10 per IP per 15 minutes) | 201 + token; 409 if the email is taken |
 | `POST /auth/login` | anyone | 200 + token, or a generic 401 |
-| `GET /me` | any logged-in user | the current user |
-| `POST /users` | ADMIN | 201 + the new user |
-| `GET /users` | ADMIN | every user, with `isActive` |
-| `PATCH /users/:id` | ADMIN | change `name` and/or `role`; you cannot remove your own ADMIN role |
-| `POST /users/:id/deactivate` | ADMIN | the user can no longer log in; all their sessions end immediately; not yourself |
-| `POST /users/:id/reactivate` | ADMIN | the user can log in again |
-| `POST /users/:id/reset-password` | ADMIN | sets the `password` you send; all the user's sessions end |
-| `GET /admin/ping` | ADMIN | `{ "status": "ok", "message": "pong" }` |
-| `POST /forms` | ADMIN | 201 + the form, with an empty draft version 1 |
-| `GET /forms` | ADMIN | every form with its latest version number and whether it is published |
-| `GET /forms/:id` | ADMIN | the form with all its versions |
-| `PUT /forms/:id/versions/:version` | ADMIN | replaces a draft's `schemaJson`; 409 if published |
-| `POST /forms/:id/versions` | ADMIN | 201 + a new draft copied from the latest version; 409 if a draft exists |
-| `POST /forms/:id/versions/:version/publish` | ADMIN | freezes the draft; 422 if its definition is empty or invalid |
-| `GET /sync/forms?since=...` | ENUMERATOR, ADMIN | published versions to download, plus a `serverTime` to send as `since` next time |
-| `POST /sync/submissions` | ENUMERATOR, ADMIN | 200 + one result per item: `created`, `duplicate` or `rejected` (with errors) |
-| `GET /submissions` | ADMIN | newest first, 50 per page (`limit` up to 200); filters `formId`, `formVersionId`, `enumeratorId`, `collectedFrom`, `collectedTo`; next page with `?cursor=<nextCursor>` |
-| `GET /submissions/:id` | ADMIN | one submission, with enumerator name and form title |
-| `GET /submissions/export.csv?formId=...` | ADMIN | CSV download of every submission of a form, built while you wait (fine for small forms) |
-| `POST /forms/:id/exports` | ADMIN | starts building the CSV in the background (the worker must be running): 202 + the export (`QUEUED`), or 200 + the one already in progress for that form |
-| `GET /exports?formId=...&limit=...` | ADMIN | exports, newest first (default 20, up to 100) |
-| `GET /exports/:id` | ADMIN | one export: `status` (`QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `EXPIRED`), row count, size, `snapshotAt`, `expiresAt`, `error` |
-| `GET /exports/:id/download` | ADMIN | the finished file; 409 while not ready or if it failed; 410 once expired |
-| `GET /forms/:id/questions/:questionId/redaction-preview?limit=10` | ADMIN | what an AI analysis of that question would send: recent answers before and after personal details are removed. **Sends nothing.** |
-| `POST /forms/:id/analyses` | ADMIN | body `{ "questionId": "..." }` (a text question, not a personal one): starts an AI theme analysis in the background; 202, or 200 with the one already in progress for that question |
-| `GET /analyses?formId=...&limit=...` | ADMIN | analyses, newest first |
-| `GET /analyses/:id` | ADMIN | one analysis: `status` (`QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`), how many answers were sent, what was removed, the model, and the `result` (summary and themes) |
+| `GET /me` | any signed-in account | the account, with `isPlatformOwner` and `canCreateProjects` |
+| `POST /projects` | platform owner; anyone when `LEAD_SIGNUP=open` | 201 + the project; you are its research lead |
+| `GET /projects` | any signed-in account | your projects, with your role in each |
+| `POST /projects/join` | any signed-in account (10 tries per IP and per account per 15 minutes) | body `{ "code" }`: you join as a field worker (members keep their role); 404 for a code that matches nothing |
+| `GET /projects/:projectId` | members | the project, your role and the member count; the join code only for research leads |
+| `PATCH /projects/:projectId` | research leads | rename, or change or clear (`null`) the description |
+| `POST /projects/:projectId/join-code` | research leads | turns joining on with a new code, or replaces it |
+| `DELETE /projects/:projectId/join-code` | research leads | turns joining by code off |
+| `GET /projects/:projectId/members` | research leads | members: name, email, role, joined, active |
+| `PATCH /projects/:projectId/members/:userId` | research leads | `{ "role": "OWNER" \| "COLLECTOR" }`; 409 if it would leave no active research lead |
+| `DELETE /projects/:projectId/members/:userId` | research leads | removes them (their submissions stay) and replaces the join code; 409 for the last active research lead |
+| `POST /users` | platform owner | 201 + a new account |
+| `GET /users` | platform owner | every account, with `isActive` |
+| `PATCH /users/:id` | platform owner | change `name` |
+| `POST /users/:id/deactivate` | platform owner | the account can no longer log in; all its sessions end immediately; not yourself |
+| `POST /users/:id/reactivate` | platform owner | the account can log in again |
+| `POST /users/:id/reset-password` | platform owner | sets the `password` you send, ends all its sessions; only for accounts whose every project you lead too (else 403) |
+| `GET /admin/ping` | platform owner | `{ "status": "ok", "message": "pong" }` |
+| `POST /projects/:projectId/forms` | research leads | 201 + the form, with an empty draft version 1 |
+| `GET /projects/:projectId/forms` | research leads | the project's forms with their latest version |
+| `GET /projects/:projectId/forms/:id` | research leads | the form with all its versions |
+| `PUT /projects/:projectId/forms/:id/versions/:version` | research leads | replaces a draft's `schemaJson`; 409 if published |
+| `POST /projects/:projectId/forms/:id/versions` | research leads | 201 + a new draft copied from the latest version; 409 if a draft exists |
+| `POST /projects/:projectId/forms/:id/versions/:version/publish` | research leads | freezes the draft; 422 if its definition is empty or invalid |
+| `GET /sync/forms?since=...` | any signed-in account | published versions of **all your projects** (each with its `projectId`), your `projects` with your role, and a `serverTime` to send as `since`; a project joined since then is sent in full |
+| `POST /sync/submissions` | any signed-in account | 200 + one result per item: `created`, `duplicate` or `rejected`; a form version of a project you're not in is `unknown_form_version` |
+| `GET /projects/:projectId/submissions` | members | newest first, 50 per page; research leads see all, **field workers only their own**; filters `formId`, `formVersionId`, `enumeratorId`, `collectedFrom`, `collectedTo`; `?cursor=` for the next page |
+| `GET /projects/:projectId/submissions/:id` | members (field workers: their own) | one submission |
+| `GET /projects/:projectId/submissions/export.csv?formId=...` | research leads | CSV of every submission of a form, built while you wait |
+| `POST /projects/:projectId/forms/:id/exports` | research leads | starts the CSV in the background: 202, or 200 with the one in progress |
+| `GET /projects/:projectId/exports?formId=...` | research leads | the project's exports, newest first |
+| `GET /projects/:projectId/exports/:id` | research leads | one export: `status`, rows, size, `snapshotAt`, `expiresAt`, `error` |
+| `GET /projects/:projectId/exports/:id/download` | research leads | the finished file; 409 while not ready or if it failed; 410 once expired |
+| `GET /projects/:projectId/forms/:id/questions/:questionId/redaction-preview` | research leads | what an AI analysis would send, before and after personal details are removed. **Sends nothing.** |
+| `POST /projects/:projectId/forms/:id/analyses` | research leads | `{ "questionId" }`: starts an AI theme analysis; 202, or 200 with the one in progress |
+| `GET /projects/:projectId/analyses?formId=...` | research leads | the project's analyses, newest first |
+| `GET /projects/:projectId/analyses/:id` | research leads | one analysis, with its `result` |
 
 Send the token as `Authorization: Bearer <accessToken>`. Access tokens expire after 15 minutes (`ACCESS_TOKEN_TTL_SECONDS`); get new ones with the refresh token, as described below. Request bodies can be up to 1 MB.
 
@@ -195,10 +211,10 @@ Send the token as `Authorization: Bearer <accessToken>`. Access tokens expire af
 7. **Logging out:** call `POST /auth/logout` with the refresh token, then delete both tokens from the phone.
 
 **Form lifecycle:**
-1. `POST /forms` creates version 1 as an empty draft.
+1. `POST /projects/:projectId/forms` creates version 1 as an empty draft.
 2. `PUT` the questions into the draft (the body is `{ "schemaJson": { "questions": [...] } }`).
 3. `.../publish` freezes the draft.
-4. To change a published form, `POST /forms/:id/versions` starts version 2 as a copy, which you edit and publish in turn.
+4. To change a published form, `POST /projects/:projectId/forms/:id/versions` starts version 2 as a copy, which you edit and publish in turn.
 5. A form has at most one draft at a time.
 
 A question id used in a published version must keep its question type in later versions.
@@ -213,6 +229,26 @@ A question id used in a published version must keep its question type in later v
   - `rejected`: sending it again unchanged won't help; show the errors.
   - A 5xx response or a network error: retry the whole batch. That's always safe, because nothing is ever stored twice.
 
+### Upgrading an existing database to projects (Phase 5)
+
+Phase 5 adds a migration, `20261124180000_projects`. Run it once on your dev database:
+
+```powershell
+pnpm infra:up            # Postgres and Redis running
+pnpm build               # the shared packages and the new database client
+pnpm db:deploy           # applies the projects migration
+```
+
+What it does to existing data (nothing is deleted):
+- Everything moves into one project, **"Default project"**:
+  - every form, and with them every version, submission, export and analysis;
+  - the old join code.
+- Every old **ADMIN** becomes a **research lead** of it, and every **ENUMERATOR** a **field worker**.
+- The first active admin becomes the **platform owner**.
+- The global role column and the old single join code table are removed.
+
+After it, sign in to the dashboard as before: your forms are under **Default project**. On phones, the app refreshes its forms once to learn their projects.
+
 ### Smoke test: the one-command final check
 
 ```powershell
@@ -221,17 +257,31 @@ pnpm smoke
 
 This runs [scripts/smoke.ps1](scripts/smoke.ps1). It needs only Docker Desktop running, and **doesn't use your dev database, your Redis or your `.env` connection settings**. It does the following:
 1. Starts its **own throwaway Postgres and Redis containers** on free ports, applies the migrations, builds the code, and starts the API and the worker.
-2. Walks through a full field-work day: register the first admin, log in, create and publish a form, create an enumerator, log in as them, download forms, upload a submission (expect `created`), upload it again (expect `duplicate`), upload a bad one (expect `rejected`), fetch submissions as the admin, preview what an AI analysis would send (the phone number in the answer must be replaced by `[PHONE]`; no AI request is made), export the CSV, request a background export, wait for the worker to finish it, download it (it must be identical to the direct export), refresh the token, deactivate the enumerator, and confirm they're locked out.
+2. Walks through a full field-work day:
+   - The first account registers and becomes the platform owner.
+   - It starts **project A**, creates and publishes a form, and creates a field worker account.
+   - The field worker joins project A with its code (a wrong code is refused) and downloads the forms.
+   - The rest of the day: upload a submission (expect `created`), upload it again (expect `duplicate`), upload a bad one (expect `rejected`), fetch submissions as the research lead (the field worker sees only their own and can't export), preview what an AI analysis would send (the phone number in the answer must be replaced by `[PHONE]`; no AI request is made), export the CSV, request a background export, wait for the worker to finish it, download it (it must be identical to the direct export), refresh the token, deactivate the field worker, and confirm they're locked out.
+3. Then a **second, separate project**:
+   - A second account signs up. With `LEAD_SIGNUP` closed, it can't start a project.
+   - The platform owner starts **project B**, hands it to that account as research lead, and leaves it.
+   - Lead B publishes a form, and B's own field worker sends an interview.
+4. Then the **isolation checks**:
+   - Project A's lead and field worker get 404 for every route of project B.
+   - B's ids used through A's own addresses are "not found" too.
+   - Lead B sees nothing of A.
+   - An upload against B's form by A's field worker is refused, and nothing is stored.
+   - The dashboard shows project A's pages, and answers 404 for project B's.
 3. Prints `[PASS]` or `[FAIL]` for every step and a final summary.
 4. Removes the containers and stops the API and the worker, even if a step fails.
 
-It also turns on sign-up from the app (a join code) and creates an account with it; a wrong code must be refused. It starts the built web dashboard and checks signing in and out. It then runs four **real browser tests** (Playwright, using the Microsoft Edge that comes with Windows; nothing is downloaded). One builds a form: add questions, catch a mistake, publish, and check that a new draft locks the published ids. A second uses the smoke test's own form: read a submission, export and download the CSV, and preview what an AI analysis would send (it never starts one, which would be a paid request). A third manages a user, checking each step from a second browser: what the login page says to that user. A fourth turns sign-up on, replaces the join code, and turns it off.
+It starts the built web dashboard and checks signing in and out. It then runs five **real browser tests** (Playwright, using the Microsoft Edge that comes with Windows; nothing is downloaded). One builds a form: add questions, catch a mistake, publish, and check that a new draft locks the published ids. A second uses the smoke test's own form: read a submission, export and download the CSV, and preview what an AI analysis would send (it never starts one, which would be a paid request). A third manages a user, checking each step from a second browser: what the login page says to that user. A fourth turns a project's join code on, replaces it and turns it off (Team page). A fifth creates a project and switches between projects.
 
 Then it builds the **mobile app for the web** and drives it at phone size, in two runs:
 - sign in, download forms, and go offline;
-- create an account with the join code and fill in interviews: one with mistakes that get caught, one while offline, and one left as a draft. Then send them.
+- create an account, join project A with its code (a wrong code is refused), and fill in interviews: one with mistakes that get caught, one while offline, and one left as a draft. Then send them.
 
-The last step checks, as the admin, that those interviews reached the server. Add `-SkipBrowser` on a machine without Edge.
+The last step checks, as the research lead, that those interviews reached the server. Add `-SkipBrowser` on a machine without Edge.
 
 The exit code is 0 only if every step passed. Add `-SkipBuild` (`powershell -File scripts/smoke.ps1 -SkipBuild`) to reuse the current build. If something fails, the logs are kept and their folder is printed.
 
@@ -321,7 +371,10 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 - **`Invalid URL` at startup**: the password inside `DATABASE_URL` contains a character such as `#`, `/`, `%` or `?`. Use a password made of letters, digits, `-` and `_` (see setup step 1).
 - **`password authentication failed`** at startup: the password in `DATABASE_URL` does not match `POSTGRES_PASSWORD`. If you changed `POSTGRES_PASSWORD` after the first `infra:up`, the old password is still stored in the Docker volume. Either change it back, or wipe the data with `docker compose down -v` and start again.
 - **The API connects to the wrong database**: a `DATABASE_URL` set in your shell or Windows environment overrides `.env`. The API logs the database it connected to at startup.
-- **`Registration is closed`**: a user already exists. Log in as an admin and use `POST /users` instead.
+- **"Starting new projects is turned off on this server"**: `LEAD_SIGNUP` is `closed` (the default), so only the platform owner can start projects. Either they create it and make you a research lead, or set `LEAD_SIGNUP=open` in `.env` and restart the API.
+- **"You are not in any project yet"** (dashboard or app): join one with its code (from its research lead's **Team** page), or create one if you may.
+- **"No project has this code"**: the code was replaced (this also happens whenever a research lead removes someone) or joining was turned off. Ask a research lead for the current code.
+- **The platform owner can't reset someone's password**: that account is in a project the platform owner doesn't lead. A research lead of that project can't reset passwords either, so the person needs the server's operator. This is a deliberate trade-off: a password reset would otherwise let the platform owner sign in as anyone and read their project.
 - **Port 3000 or 5432 already in use**: change `API_PORT` / `POSTGRES_PORT` in `.env`. If you change `POSTGRES_PORT`, update `DATABASE_URL` to match.
 - **`password authentication failed` even though `.env` hasn't changed**: another project's Postgres container is probably holding port 5432. It may restart by itself when Docker Desktop starts. FieldNotes' container then runs, but with no port on your machine. To check, run `docker ps` and look for which container shows `0.0.0.0:5432->5432/tcp`. Stop the other container, or move FieldNotes to another port with `POSTGRES_PORT`. Then run `pnpm infra:down` and `pnpm infra:up`.
 - **The worker says `cannot reach Redis`**: Redis isn't running, or `REDIS_URL` points at the wrong port. Run `pnpm infra:up`. The worker keeps retrying on its own and carries on once Redis is back. It repeats the message every 30 seconds until then.
@@ -346,6 +399,8 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 ## Decisions
 
 Choices made where the requirements left room. Each one names the safer option, and why.
+
+(Phase 5 replaced the global ADMIN / ENUMERATOR roles with per-project roles: see "Research projects (Phase 5)" at the end. The earlier sections describe how things were decided at the time; where they say "admin", read "research lead of the project", or "platform owner" for account management.)
 
 ### Data and versioning
 - **Database rules back up the API.** These rules are enforced by Postgres itself as well as by the API, so no bug or script can break them:
@@ -666,3 +721,69 @@ Choices made where the requirements left room. Each one names the safer option, 
     - A draft left straight after typing showed "0 answers" on the home screen. It was saved, but the list wasn't refreshed. Leaving now saves first and refreshes the list, including with Android's back button.
     - Sign-up's password box was announced as "Password" instead of "Choose a password". Boxes were labelled by pointing at an element id, and the hidden sign-in screen underneath has the same ids. They're now labelled directly.
     - An older dashboard test read a generated password before it appeared, on a slow machine. It now waits for it.
+
+### Research projects (Phase 5)
+- **The model:**
+  - **Project** (name, description, created).
+  - **ProjectMember** (project, account, role `OWNER` or `COLLECTOR`), one row per pair. The words people see are **research lead** and **field worker**.
+  - Forms belong to a project. Versions, submissions, exports and analyses belong to it through their form, so they have no project column that could disagree with their form's.
+  - Each project has its own join code.
+  - Accounts are global and have **no role**. The only account-level flag is **platform owner**.
+- **The platform owner runs the server, not the research.** They manage accounts (create, rename, deactivate, reset passwords) and may always start projects. They get **no access to any project's data** by being platform owner: they see a project only if they are a member, like anyone else (tested).
+  - **The independent review found a loophole:** a password reset would let them sign in as a research lead. Resets are now allowed only for accounts whose every project the platform owner also leads (or accounts in no project).
+  - **The cost:** a research lead of another project who forgets their password needs the server's operator, someone with database access. Isolation was chosen over convenience.
+- **Who becomes platform owner:** the first account, or, when `PLATFORM_OWNER_EMAIL` is set, only the account registered with that email. Set it on a server open to the internet before starting it, so a stranger who signs up first gets nothing special.
+- **Anyone can create an account** (`POST /auth/register`, 10 per IP per 15 minutes, `REGISTER_LIMIT_PER_IP`). A new account sees nothing until it joins a project.
+  - **Starting projects** is controlled by `LEAD_SIGNUP`: **`closed` by default** (only the platform owner), or `open` (anyone). A public server isn't open to anyone running their own studies on it unless you decide so.
+  - A taken email gets a 409. That does reveal the email has an account, but it's rate limited, and a sign-up form must say why it failed: an accepted trade-off.
+- **Joining:**
+  - `POST /projects/join {code}` makes you a field worker. Someone already in the project keeps their role, so a research lead is never demoted by using a code.
+  - Codes are unique across projects (a code names its project) and use the same alphabet as before.
+  - Tries are limited per IP **and** per account (10 per 15 minutes, `JOIN_LIMIT_PER_IP`).
+  - The project row is read with a lock, so a code replaced at that moment can't let someone in.
+  - Two joins at the same moment make one membership, not an error.
+- **Team rules:**
+  - A project always keeps **at least one active research lead**: deactivated accounts don't count.
+  - Member changes lock the project's row, and the acting lead is re-checked inside the lock: two leads demoting each other at the same moment can't leave zero (tested by holding the lock).
+  - **Removing someone replaces the join code** (if joining is on). Otherwise the removed person could simply rejoin with the code they know, which the review spotted. The rest of the team gets the new code from the Team page.
+  - Their submissions stay, as the project's data.
+- **Two locks on every project route** (`/projects/:projectId/...`):
+  1. **`AccessGuard`** reads the caller's membership of that project fresh from the database on every request, so a removal or demotion takes effect at once. Non-members get **404**, the same as for a project that doesn't exist, so ids can't be probed. Members with the wrong role get **403**.
+  2. **Every query** in the services is limited to that project id (`findFirst({ id, projectId })`, never `findUnique({ id })`). A real id from another project is "not found" even through a project you do belong to.
+
+  Either lock alone would stop the attacks in the tests. Both are there, and both are tested separately.
+- **Field workers see only their own submissions.** The filter that limits it sits inside an `AND`, so query filters can only narrow it, never widen it (asking for someone else's `enumeratorId` gives nothing).
+  - The dashboard shows a field worker the questions of their submission through `/sync/forms`, the same published versions their phone downloads. Forms themselves stay a research-lead page.
+- **Sync across projects:**
+  - `GET /sync/forms` sends the forms of every project the account belongs to, each with its `projectId`, plus the list of projects with the account's role in each.
+  - A project **joined since the last sync is sent in full**, because its older versions never reached that phone. This is decided by when the membership was created, on the database's clock.
+  - **Uploads:** a form version of a project you're not in is treated exactly like one that doesn't exist (`unknown_form_version`), and nothing is stored.
+  - **One message for a taken submission id:** "already in use", never "used by someone else". The review showed the old wording confirmed that a random id existed in another project.
+- **The app with several projects:**
+  - The phone stores the project list from every sync, and shows each project's forms under its name with the account's role.
+  - A project the account left disappears with its forms. Forms that unsent interviews still need are kept.
+  - Upgrading the app resets the forms sync position once, so forms downloaded before projects existed learn their project.
+- **The migration** (`20261124180000_projects`) was written by hand around `prisma migrate diff`'s structure. It runs in one transaction: add the tables and columns, move the data, then make `Form.projectId` required and drop the old role and join code. On an empty database it creates no project. It's tested on old-shape data, checking that everything lands in the default project with nothing lost, and on a fresh database. A drift check compares the whole migration history with `schema.prisma`. The review noticed it could make a deactivated admin the platform owner; it now prefers active admins (tested).
+- **The dashboard:**
+  - Any account signs in, or creates an account at `/signup`.
+  - Project pages live under `/projects/[projectId]/...`. Each one checks membership through the API (`requireProject` / `requireLead`).
+  - Server actions take the project id as an argument and check it, like every other argument. The API still decides.
+  - The project switcher is navigation only.
+  - "Users" became **Accounts**, for the platform owner.
+- **Tests:**
+  - **Isolation** (`apps/api/test/isolation.e2e.test.ts`): two projects. A's research lead and field worker try every project route against B's real ids, through B's address (404 everywhere, B unchanged) and through A's own address (404, lists never include B). This covers forms, versions, submissions, the CSV export, exports, analyses, join codes, members and sync uploads.
+  - **Projects and the migration** have their own test files (`projects.e2e.test.ts`, `projects-migration.e2e.test.ts`). So do the review's findings (`review-fixes.e2e.test.ts`).
+  - **Mutation checks** (`apps/api/scripts/mutation-check.mjs`): each access check is removed in turn, and the script confirms a test fails. **31 of 31 are caught**: the guard's membership, role and platform-owner checks; every query's project filter; the field worker's own-submissions limit; the lead-only routes; LEAD_SIGNUP; the last-lead rule; and the review fixes.
+  - **`pnpm smoke`** uses two projects with two research leads, and checks over HTTP and in the dashboard that they can't see each other's data.
+  - **A real bug the browser test found:** right after creating a project, the switcher in the top bar didn't list it. The top bar is a layout that Next.js keeps between pages, so it still showed the old list. Every successful project action now tells Next.js to rebuild it (`revalidatePath('/', 'layout')`).
+- **Independent security review** (a separate reviewer, read-only): no high-severity issues. Fixed and tested:
+  - Password resets reaching into other projects, and resets not re-checking the acting owner under the lock.
+  - A removed member rejoining with the old code.
+  - The submission-id wording.
+  - Deactivated leads counting as the last lead.
+  - The migration choosing a deactivated admin.
+  - Whoever signs up first becoming platform owner (`PLATFORM_OWNER_EMAIL`).
+  - Two simultaneous joins failing.
+
+  Accepted and documented: a taken email is revealed at sign-up (rate limited), and rate limits are kept in memory per API process, as since Phase 2f.
+

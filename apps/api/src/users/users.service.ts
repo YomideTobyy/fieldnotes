@@ -130,11 +130,29 @@ export class UsersService {
     });
   }
 
-  /** Sets a new password chosen by the platform owner, and ends all of the user's sessions. */
-  async resetPassword(id: string, password: string): Promise<PublicUser> {
+  /**
+   * Sets a new password chosen by the platform owner, and ends all of the
+   * user's sessions. Only for accounts whose every project the platform owner
+   * also leads: otherwise a reset would be a way into another project's data
+   * (sign in as its research lead), which the platform owner must not have.
+   */
+  async resetPassword(actorId: string, id: string, password: string): Promise<PublicUser> {
     const passwordHash = await this.passwords.hash(password);
-    return this.prisma.$transaction(async (tx) => {
+    return this.ownerTransaction(actorId, async (tx) => {
       await findOrThrow(tx, id);
+      if (id !== actorId) {
+        const elsewhere = await tx.projectMember.count({
+          where: {
+            userId: id,
+            project: { members: { none: { userId: actorId, role: 'OWNER' } } },
+          },
+        });
+        if (elsewhere > 0) {
+          throw new ForbiddenException(
+            "This account belongs to a project you don't lead, so its password can't be reset here: that would give you a way into that project's data.",
+          );
+        }
+      }
       const user = await tx.user.update({
         where: { id },
         data: { passwordHash },

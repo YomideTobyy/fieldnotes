@@ -305,7 +305,7 @@ describe('project isolation (e2e)', () => {
       const temp = await createAccount(app, 'Temporary');
       await addMember(app, projectA, temp.id, 'OWNER');
       await api().get(`/projects/${projectA}/forms`).set(as(temp)).expect(200);
-      await api().delete(`/projects/${projectA}/members/${temp.id}`).set(as(ownerA)).expect(204);
+      await api().delete(`/projects/${projectA}/members/${temp.id}`).set(as(ownerA)).expect(200);
       await api().get(`/projects/${projectA}/forms`).set(as(temp)).expect(404);
       const sync = await api().get('/sync/forms').set(as(temp)).expect(200);
       expect(sync.body.versions).toEqual([]);

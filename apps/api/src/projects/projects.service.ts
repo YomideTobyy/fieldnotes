@@ -161,10 +161,11 @@ export class ProjectsService {
   /**
    * Removes someone from the project: they lose access at once (their
    * submissions stay, as part of the project's data). The last OWNER can't be
-   * removed.
+   * removed. If joining by code is on, the code is replaced: the person still
+   * knows the old one, and could otherwise simply join again.
    */
-  async removeMember(membership: Membership, userId: string): Promise<void> {
-    await this.inProjectTransaction(membership, async (tx) => {
+  async removeMember(membership: Membership, userId: string): Promise<{ joinCodeReplaced: boolean }> {
+    return this.inProjectTransaction(membership, async (tx) => {
       const target = await findMember(tx, membership.projectId, userId);
       if (target.role === 'OWNER') {
         await assertAnotherOwner(tx, membership.projectId, userId);
@@ -172,6 +173,15 @@ export class ProjectsService {
       await tx.projectMember.delete({
         where: { projectId_userId: { projectId: membership.projectId, userId } },
       });
+      const project = await tx.project.findUniqueOrThrow({ where: { id: membership.projectId }, select: { joinCode: true } });
+      if (!project.joinCode || userId === membership.userId) return { joinCodeReplaced: false };
+      for (let attempt = 0; ; attempt += 1) {
+        const code = newJoinCode();
+        const clash = await tx.project.findUnique({ where: { joinCode: code }, select: { id: true } });
+        if (clash && attempt < 5) continue;
+        await tx.project.update({ where: { id: membership.projectId }, data: { joinCode: code, joinCodeCreatedAt: new Date() } });
+        return { joinCodeReplaced: true };
+      }
     });
   }
 
@@ -198,7 +208,9 @@ export class ProjectsService {
       });
       const role = existing?.role ?? 'COLLECTOR';
       if (!existing) {
-        await tx.projectMember.create({ data: { projectId: found.id, userId: user.id, role } });
+        // ON CONFLICT DO NOTHING: two joins by the same person at the same
+        // moment both succeed (one row), instead of the second failing.
+        await tx.projectMember.createMany({ data: [{ projectId: found.id, userId: user.id, role }], skipDuplicates: true });
       }
       const project = await tx.project.findUniqueOrThrow({ where: { id: found.id } });
       return toSummary(project, role);
@@ -234,12 +246,14 @@ async function findMember(tx: Prisma.TransactionClient, projectId: string, userI
   return member;
 }
 
+/** Refuses a change that would leave the project without an active research lead. */
 async function assertAnotherOwner(tx: Prisma.TransactionClient, projectId: string, excludedUserId: string) {
+  // Deactivated accounts don't count: they can't lead anything until reactivated.
   const others = await tx.projectMember.count({
-    where: { projectId, role: 'OWNER', userId: { not: excludedUserId } },
+    where: { projectId, role: 'OWNER', userId: { not: excludedUserId }, user: { isActive: true } },
   });
   if (others === 0) {
-    throw new ConflictException('A project must always have at least one research lead.');
+    throw new ConflictException('A project must always have at least one active research lead.');
   }
 }
 

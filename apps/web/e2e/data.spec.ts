@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { admin, signIn } from './helpers';
+import { admin, openProjectForms, projectName, signIn } from './helpers';
 
 // A form's data in a real browser, using the form and submission the smoke
 // test created (E2E_DATA_FORM_TITLE): read a submission, export and download
@@ -10,11 +10,11 @@ import { admin, signIn } from './helpers';
 const formTitle = process.env.E2E_DATA_FORM_TITLE ?? '';
 
 test('submissions, a CSV export, and the AI preview', async ({ page }) => {
-  test.skip(!admin.email || !formTitle, 'Set E2E_ADMIN_* and E2E_DATA_FORM_TITLE (pnpm smoke does).');
+  test.skip(!admin.email || !formTitle || !projectName, 'Set E2E_ADMIN_*, E2E_PROJECT_NAME and E2E_DATA_FORM_TITLE (pnpm smoke does).');
   await signIn(page);
 
   // The form and its submissions.
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Forms' }).click();
+  await openProjectForms(page);
   await page.getByRole('link', { name: formTitle }).click();
   const tabs = page.getByRole('navigation', { name: 'Form sections' });
   await tabs.getByRole('link', { name: 'Submissions' }).click();

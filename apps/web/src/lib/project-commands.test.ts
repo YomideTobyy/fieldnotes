@@ -57,7 +57,7 @@ describe('project commands', () => {
     const role = ok(200);
     await setMemberRole(role.api, 't', projectId, userId, 'OWNER');
     expect(role.calls).toEqual([['PATCH', `/projects/${projectId}/members/${userId}`, { role: 'OWNER' }]]);
-    const remove = ok(204);
+    const remove = ok(200);
     expect(await removeMember(remove.api, 't', projectId, userId)).toEqual({ ok: true });
     expect(remove.calls).toEqual([['DELETE', `/projects/${projectId}/members/${userId}`]]);
   });

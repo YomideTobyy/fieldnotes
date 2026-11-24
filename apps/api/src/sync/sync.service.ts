@@ -341,7 +341,9 @@ function compareWithStored(
       index,
       id,
       status: 'rejected',
-      errors: [idConflict('is already used by a submission from another enumerator')],
+      // The same answer as for different content: it says only that the id is
+      // taken, never by whom (the other submission may be in another project).
+      errors: [idConflict(ID_TAKEN)],
     };
   }
   if (!sameContent(candidate, { ...row, answers: row.answersJson })) {
@@ -350,15 +352,15 @@ function compareWithStored(
       id,
       status: 'rejected',
       errors: [
-        idConflict(
-          'is already stored with different content. Stored submissions never change; ' +
-            'if this is a different interview, give it a new id',
-        ),
+        idConflict(ID_TAKEN),
       ],
     };
   }
   return { index, id, status: 'duplicate' };
 }
+
+const ID_TAKEN =
+  'is already in use. Stored submissions never change; if this is a different interview, give it a new id';
 
 function idConflict(problem: string): SyncItemError {
   return { questionId: null, code: 'id_conflict', message: `This submission id ${problem}` };

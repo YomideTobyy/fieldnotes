@@ -15,7 +15,10 @@ Postgres + Prisma, Redis, Docker Compose.
 - Never commit secrets. Use .env and .env.example.
 - Submissions are append-only. Client-generated UUIDs make sync idempotent.
 - Form versions are immutable once published.
-- Roles: ADMIN and ENUMERATOR.
+- Roles are per project: OWNER ("Research lead") and COLLECTOR ("Field worker").
+  Accounts have no global role; one platform owner manages accounts.
+- Projects are isolated: every project route checks membership AND filters
+  every query by projectId (see Phase 5).
 
 ## Current phase
 
@@ -77,4 +80,25 @@ GET /sync/forms and POST /sync/submissions.
   results, split on 413, offline-safe), several accounts per phone, forms
   kept per server, 30-day cleanup of sent ones, installable Android APK via
   EAS Build (`pnpm mobile:apk`, cleartext HTTP allowed for LAN, backup off).
-Phase 4 complete. There is no Phase 5 in the plan yet: ask the user.
+Phase 4 complete (the join-code sign-up of 4c was replaced in Phase 5).
+Phase 5 complete: many independent research projects on one server.
+- Roles are per project: ProjectMember OWNER ("Research lead") / COLLECTOR
+  ("Field worker"). Accounts have no global role; isPlatformOwner (first
+  account, or PLATFORM_OWNER_EMAIL) manages accounts only, never project
+  data. Anyone can register; LEAD_SIGNUP=open|closed (default closed)
+  decides who starts projects. Join codes are per project.
+- Every project route is /projects/:projectId/... with TWO locks: AccessGuard
+  (@ProjectRoles, membership read fresh, 404 for non-members) and every
+  service query filtered by projectId. Keep both for any new route, and add
+  it to apps/api/test/isolation.e2e.test.ts and scripts/mutation-check.mjs.
+- Field workers see only their own submissions; sync sends all the user's
+  projects (a project joined since the last sync in full) and refuses
+  uploads to other projects' versions.
+- Migration 20261124180000_projects moved old data into "Default project".
+- Dashboard: /projects/[projectId]/..., project switcher, Team (join code,
+  members), Settings, Accounts (platform owner), /signup. App: create
+  account, then "Join a project"; forms listed by project.
+- An independent review's findings were fixed (see README "Research
+  projects (Phase 5)"). No Phase 6 is planned yet: ask the user.
+Removed in Phase 5: the global Role enum, JoinCode table, POST /auth/join.
+Rules above that say ADMIN/ENUMERATOR now mean OWNER/COLLECTOR per project.

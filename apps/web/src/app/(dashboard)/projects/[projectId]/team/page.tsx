@@ -103,7 +103,7 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
                           label="Remove"
                           busyLabel="Removing..."
                           secondary
-                          confirmText={`Remove ${m.name} from ${project.name}? They lose access at once (their submissions stay).`}
+                          confirmText={`Remove ${m.name} from ${project.name}? They lose access at once (their submissions stay). If joining by code is on, the code is replaced so they can't rejoin with it: share the new one with your team.`}
                           run={removeMemberAction.bind(null, project.id, m.userId)}
                         />
                       </>
