@@ -11,7 +11,7 @@ Offline-first survey and fieldwork collection platform.
 | Database: Prisma schema, migrations, client | `packages/db` | Used by the API and the worker |
 | Worker (BullMQ 6, Redis) | `apps/worker` | Phase 3c: exports and AI theme analysis as background jobs |
 | Web admin (Next.js 16) | `apps/web` | Phase 3 done: sign-in, form builder, submissions, CSV exports, AI themes, users |
-| Mobile (Expo) | `apps/mobile` | Planned |
+| Mobile (Expo SDK 58, React Native) | `apps/mobile` | Phase 4a: sign-in (offline-first session, secure token storage) |
 
 ## Running locally
 
@@ -82,6 +82,13 @@ Check it is up: open http://localhost:3000/health; it should show `{"status":"ok
 Check the worker: with `pnpm worker:dev` running, run `pnpm worker:ping hello` in another terminal. It adds a `ping` job to Redis and prints the worker's answer (`pong: hello`). Stop the worker with Ctrl+C: it finishes the jobs it's running first. Press Ctrl+C again to stop at once; any cancelled job goes back to the queue and runs again later.
 
 Open the dashboard: with the API (and Redis) running, start `pnpm web:dev` and go to http://localhost:3001. Sign in with an **admin** account; enumerators are turned away, because the dashboard is for admins only. Under **Forms** you can create a form, add and arrange its questions, save the draft and publish it. Each form also has **Submissions**, **Exports** (start a CSV, download it when ready) and **AI themes** (preview what would be sent, then analyse a text question). Under **Users** you can create enumerators and admins, rename them, change roles, reset passwords, and deactivate or reactivate accounts. Next.js sends anonymous usage data to Vercel unless you turn it off once with `pnpm --filter @fieldnotes/web exec next telemetry disable`.
+
+Try the mobile app on your phone:
+1. Install **Expo Go** from the App Store or Google Play. It runs this app without building it.
+2. Put the phone and this computer on the **same Wi-Fi**, and keep the API running (`pnpm api:dev`).
+3. Run `pnpm mobile:start` and scan the QR code it shows: with the iPhone camera, or from inside Expo Go on Android.
+4. On the sign-in screen, enter the **server address**: this computer's address on the Wi-Fi plus the API port, e.g. `192.168.1.20:3000`. `ipconfig` shows it under "IPv4 Address". `localhost` would mean the phone itself. The first time, Windows Firewall asks whether Node.js may accept connections: allow it on **private** networks only.
+5. Sign in with an enumerator (or admin) account.
 
 ### Trying the API
 
@@ -269,6 +276,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm worker:dev` | Run the background worker with auto-restart |
 | `pnpm worker:ping [message]` | Send a `ping` job and wait for the worker's answer |
 | `pnpm web:dev` | Run the admin dashboard on http://localhost:3001 with auto-reload |
+| `pnpm mobile:start` | Start the mobile app's development server (scan the QR code with Expo Go) |
 | `pnpm ai:check` | Check that the AI key works (`OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` with `AI_PROVIDER=anthropic`): one tiny paid request with made-up answers |
 | `pnpm build` | Build every package in dependency order |
 | `pnpm test` | Run all tests: shared unit tests, the API's end-to-end tests on throwaway databases, and the worker's tests |
@@ -521,3 +529,22 @@ Choices made where the requirements left room. Each one names the safer option, 
   2. With the old password after a reset: refused.
   3. With the right password after deactivation: refused.
   4. After reactivation: accepted again.
+
+### Mobile app: sign-in (Phase 4a)
+- **Expo SDK 58** (React Native 0.88, Expo Router), in `apps/mobile`. You try it with **Expo Go** on your phone, which needs no app build. The SDK version is pinned to the one Expo Go runs. Expo's own `expo install` chose the matching versions of the other Expo packages.
+- **The phone talks to the API directly.** Phones aren't browsers, so CORS doesn't apply; the web dashboard's server is not involved. The server address is typed on the sign-in screen, e.g. `192.168.1.20:3000`, which becomes `http://192.168.1.20:3000`, because a phone reaches your computer by its network address, not `localhost`. A default can be built in with `EXPO_PUBLIC_API_URL`.
+- **Offline-first session:**
+  - Signing in needs a connection once.
+  - After that the app opens signed in **without any network**: the session is kept on the phone.
+  - Tokens are refreshed only when the app actually talks to the server.
+  - **Being offline never signs you out.** Only the server saying the session is over (deactivated, password reset, signed out elsewhere) does; the phone then forgets the tokens.
+  - Signing out also works offline: the phone forgets the session, and the server session simply expires.
+- **Tokens are kept in the phone's secure store** (`expo-secure-store`: iOS Keychain, Android Keystore). The operating system encrypts them, only this app can read them, and they're kept out of backups ("this device only"). The web build has no secure store, so it keeps the session in memory only and forgets it on reload.
+- **One refresh at a time** (single-flight): requests that need a new token at the same moment share one refresh, so the API's one-use refresh tokens never trip its theft alarm. One phone is one process, so a shared promise is enough, unlike the dashboard, which needed a Redis lock.
+- **Errors in plain words.** "Can't reach the server…" covers no signal, a wrong address or the server being down; server errors (5xx) count as "try again later". "Wrong email or password." and "Too many attempts…" mean what they say.
+- **Who can sign in:** enumerators, and admins too, since the sync API allows both.
+- **Tests:**
+  - The session logic (unit tests): signed in after a restart with no network, a single refresh for many requests, offline never signing out, an ended session forgetting the tokens, a damaged stored session being discarded.
+  - The screens, in a **real browser**: `pnpm smoke` builds the app for the web, serves it, lets its origin through the API's CORS (only in the smoke test), and drives it in Edge at phone size. The test tries a wrong address, then a wrong password, signs in, and signs out.
+  - Real phones aren't tested automatically. Use Expo Go to try it.
+- **Portability:** request time limits use `AbortController` with a timer, not `AbortSignal.timeout()`, which not every phone's JavaScript engine has.
