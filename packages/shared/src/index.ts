@@ -6,6 +6,7 @@ export * from './exports.js';
 export * from './form-definition.js';
 export * from './forms.js';
 export * from './jobs.js';
+export * from './participants.js';
 export * from './projects.js';
 export * from './redaction.js';
 export * from './submissions.js';

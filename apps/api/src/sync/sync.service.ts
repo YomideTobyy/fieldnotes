@@ -20,6 +20,7 @@ interface Candidate {
   index: number;
   id: string;
   formVersionId: string;
+  participantId: string | null;
   answers: Prisma.InputJsonObject;
   collectedAt: Date;
 }
@@ -27,6 +28,7 @@ interface Candidate {
 interface StoredRow {
   enumeratorId: string;
   formVersionId: string;
+  participantId: string | null;
   answersJson: unknown;
   collectedAt: Date;
 }
@@ -83,16 +85,25 @@ export class SyncService {
         : await this.prisma.formVersion.findMany({
             where: { publishedAt: { not: null }, OR: scopes },
             orderBy: [{ publishedAt: 'asc' }, { id: 'asc' }],
-            include: { form: { select: { title: true, projectId: true } } },
+            include: { form: { select: { title: true, projectId: true, kind: true } } },
           });
 
     return {
       serverTime: new Date(now).toISOString(),
-      projects: memberships.map((m) => ({ id: m.projectId, name: m.project.name, role: m.role })),
+      projects: await Promise.all(
+        memberships.map(async (m) => ({
+          id: m.projectId,
+          name: m.project.name,
+          role: m.role,
+          participantPrefix: m.participantPrefix,
+          lastParticipantNumber: m.participantPrefix ? await this.lastParticipantNumber(m.projectId, m.participantPrefix) : 0,
+        })),
+      ),
       versions: versions.map((v) => ({
         id: v.id,
         formId: v.formId,
         projectId: v.form.projectId,
+        kind: v.form.kind,
         title: v.form.title,
         version: v.version,
         schemaJson: v.schemaJson as StoredFormDefinition,
@@ -139,16 +150,29 @@ export class SyncService {
     //    it published, do the answers fit it? A version of a project they
     //    don't belong to is treated exactly like one that doesn't exist.
     const versionIds = [...new Set(parsed.map((p) => p.item.formVersionId))];
-    const projectIds = (
-      await this.prisma.projectMember.findMany({ where: { userId: enumeratorId }, select: { projectId: true } })
-    ).map((m) => m.projectId);
+    const memberships = await this.prisma.projectMember.findMany({
+      where: { userId: enumeratorId },
+      select: { projectId: true, role: true },
+    });
+    const projectIds = memberships.map((m) => m.projectId);
+    const leads = new Set(memberships.filter((m) => m.role === 'OWNER').map((m) => m.projectId));
     const versions = new Map(
       (
         await this.prisma.formVersion.findMany({
           where: { id: { in: versionIds }, form: { projectId: { in: projectIds } } },
-          select: { id: true, publishedAt: true, schemaJson: true },
+          select: { id: true, publishedAt: true, schemaJson: true, form: { select: { projectId: true, kind: true } } },
         })
       ).map((v) => [v.id, v]),
+    );
+    // Participants named by the items (Phase 6), from the enumerator's projects only.
+    const participantIds = [...new Set(parsed.flatMap((p) => (p.item.participantId ? [p.item.participantId] : [])))];
+    const participants = new Map(
+      (
+        await this.prisma.participant.findMany({
+          where: { id: { in: participantIds }, projectId: { in: projectIds } },
+          select: { id: true, projectId: true, createdById: true },
+        })
+      ).map((p) => [p.id, p]),
     );
 
     // Valid items, grouped by id (in batch order), so repeats of one id are handled together.
@@ -175,6 +199,31 @@ export class SyncService {
         ]);
         continue;
       }
+      if (version.form.kind !== 'SURVEY') {
+        reject(index, item.id, [
+          {
+            questionId: null,
+            code: 'not_a_survey',
+            message: 'This form is an interview guide: it is answered in a recorded interview, not as a survey',
+          },
+        ]);
+        continue;
+      }
+      if (item.participantId) {
+        // A participant of the same project, that this person may use: their
+        // own, or any in a project they lead. Anything else looks unknown.
+        const participant = participants.get(item.participantId);
+        const usable =
+          participant &&
+          participant.projectId === version.form.projectId &&
+          (participant.createdById === enumeratorId || leads.has(participant.projectId));
+        if (!usable) {
+          reject(index, item.id, [
+            { questionId: null, code: 'unknown_participant', message: `Participant ${item.participantId} is not one you can use` },
+          ]);
+          continue;
+        }
+      }
       // Published definitions were fully validated when they were published.
       const answerErrors = validateAnswers(version.schemaJson as FormDefinition, item.answers);
       if (answerErrors.length > 0) {
@@ -186,6 +235,7 @@ export class SyncService {
         index,
         id: item.id,
         formVersionId: item.formVersionId,
+        participantId: item.participantId ?? null,
         // validateAnswers only accepts a plain object of JSON values.
         answers: item.answers as Prisma.InputJsonObject,
         // Converted once, here: stored and compared at the same (millisecond) precision.
@@ -260,13 +310,22 @@ export class SyncService {
     return { results, summary };
   }
 
+  /** The highest number used with `prefix` in the project's participant codes (0: none). */
+  async lastParticipantNumber(projectId: string, prefix: string): Promise<number> {
+    const [row] = await this.prisma.$queryRaw<{ last: number | null }[]>`
+      SELECT MAX(CAST(split_part("code", '-', 2) AS integer)) AS "last"
+      FROM "Participant"
+      WHERE "projectId" = ${projectId}::uuid AND split_part("code", '-', 1) = ${prefix}`;
+    return row?.last ?? 0;
+  }
+
   private async storedRows(ids: string[]): Promise<Map<string, StoredRow>> {
     if (ids.length === 0) {
       return new Map();
     }
     const rows = await this.prisma.submission.findMany({
       where: { id: { in: ids } },
-      select: { id: true, enumeratorId: true, formVersionId: true, answersJson: true, collectedAt: true },
+      select: { id: true, enumeratorId: true, formVersionId: true, participantId: true, answersJson: true, collectedAt: true },
     });
     return new Map(rows.map((row) => [row.id, row]));
   }
@@ -284,6 +343,7 @@ export class SyncService {
       id: c.id,
       formVersionId: c.formVersionId,
       enumeratorId,
+      participantId: c.participantId,
       answersJson: c.answers,
       collectedAt: c.collectedAt,
     });
@@ -367,11 +427,12 @@ function idConflict(problem: string): SyncItemError {
 }
 
 function sameContent(
-  a: { formVersionId: string; collectedAt: Date; answers: unknown },
-  b: { formVersionId: string; collectedAt: Date; answers: unknown },
+  a: { formVersionId: string; participantId: string | null; collectedAt: Date; answers: unknown },
+  b: { formVersionId: string; participantId: string | null; collectedAt: Date; answers: unknown },
 ): boolean {
   return (
     a.formVersionId === b.formVersionId &&
+    a.participantId === b.participantId &&
     a.collectedAt.getTime() === b.collectedAt.getTime() &&
     canonicalJson(a.answers) === canonicalJson(b.answers)
   );

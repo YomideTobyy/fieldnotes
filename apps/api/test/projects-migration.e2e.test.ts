@@ -134,7 +134,8 @@ describe('the projects migration', () => {
     const table = await runSql<{ t: string | null }>(url, `SELECT to_regclass('"JoinCode"')::text AS t`);
     expect(table[0]!.t).toBeNull();
 
-    // And the result is exactly what schema.prisma describes.
+    // With the later migrations too, the result is exactly what schema.prisma describes.
+    await apply(url, migrations.filter((name) => name > PROJECTS_MIGRATION));
     expect(schemaDrift(url)).toBe('');
   });
 

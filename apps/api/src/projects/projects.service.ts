@@ -138,21 +138,39 @@ export class ProjectsService {
       name: m.user.name,
       email: m.user.email,
       role: m.role,
+      participantPrefix: m.participantPrefix,
       isActive: m.user.isActive,
       joinedAt: m.createdAt.toISOString(),
     }));
   }
 
-  /** Promotes to or demotes from OWNER. A project always keeps at least one OWNER. */
-  async setRole(membership: Membership, userId: string, role: ProjectRole): Promise<ProjectMember[]> {
+  /**
+   * Promotes to or demotes from OWNER, and/or sets the member's participant
+   * prefix (unique in the project; null clears it). A project always keeps at
+   * least one active OWNER.
+   */
+  async updateMember(
+    membership: Membership,
+    userId: string,
+    change: { role?: ProjectRole; participantPrefix?: string | null },
+  ): Promise<ProjectMember[]> {
     await this.inProjectTransaction(membership, async (tx) => {
       const target = await findMember(tx, membership.projectId, userId);
-      if (target.role === 'OWNER' && role !== 'OWNER') {
+      if (change.role && target.role === 'OWNER' && change.role !== 'OWNER') {
         await assertAnotherOwner(tx, membership.projectId, userId);
+      }
+      if (change.participantPrefix) {
+        const holder = await tx.projectMember.findFirst({
+          where: { projectId: membership.projectId, participantPrefix: change.participantPrefix, userId: { not: userId } },
+          select: { userId: true },
+        });
+        if (holder) {
+          throw new ConflictException(`Another member of this project already uses the prefix ${change.participantPrefix}.`);
+        }
       }
       await tx.projectMember.update({
         where: { projectId_userId: { projectId: membership.projectId, userId } },
-        data: { role },
+        data: { role: change.role, participantPrefix: change.participantPrefix },
       });
     });
     return this.members(membership);

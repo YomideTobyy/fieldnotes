@@ -46,6 +46,8 @@ model User {
   exportsRequested  Export[]
   analysesRequested Analysis[]
   memberships       ProjectMember[]
+  participants      Participant[]
+  interviews        Interview[]
 }
 
 // One research project. Everything (forms and through them versions,
@@ -61,23 +63,29 @@ model Project {
   joinCode          String?   @unique
   joinCodeCreatedAt DateTime? @db.Timestamptz(3)
 
-  members ProjectMember[]
-  forms   Form[]
+  members      ProjectMember[]
+  forms        Form[]
+  participants Participant[]
 }
 
 // Who belongs to a project, and as what. One row per (project, user).
 // A project always keeps at least one OWNER (enforced by the API, under a lock).
 model ProjectMember {
-  projectId String      @db.Uuid
-  userId    String      @db.Uuid
-  role      ProjectRole
+  projectId         String      @db.Uuid
+  userId            String      @db.Uuid
+  role              ProjectRole
   // When they joined: sync sends a newly joined project's forms in full.
-  createdAt DateTime    @default(now()) @db.Timestamptz(3)
+  createdAt         DateTime    @default(now()) @db.Timestamptz(3)
+  // Phase 6: the letters this member's participant codes start with ("TO"
+  // gives TO-001, TO-002...), set by a research lead. Unique in the project,
+  // so two field workers can number participants offline without clashing.
+  participantPrefix String?
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([projectId, userId])
+  @@unique([projectId, participantPrefix])
   @@index([userId])
 }
 
@@ -112,9 +120,17 @@ model RefreshToken {
   @@index([sessionId])
 }
 
+// Phase 6: a survey questionnaire (questions with typed answers), or an
+// interview guide (open questions, answered in recorded interviews).
+enum FormKind {
+  SURVEY
+  INTERVIEW_GUIDE
+}
+
 model Form {
   id          String   @id @default(uuid(7)) @db.Uuid
   projectId   String   @db.Uuid
+  kind        FormKind @default(SURVEY)
   title       String
   description String?
   createdById String   @db.Uuid
@@ -144,6 +160,7 @@ model FormVersion {
 
   form        Form         @relation(fields: [formId], references: [id], onDelete: Restrict)
   submissions Submission[]
+  interviews  Interview[]
 
   // Also serves lookups by formId alone (it is the leading column).
   @@unique([formId, version])
@@ -162,12 +179,86 @@ model Submission {
   answersJson   Json
   collectedAt   DateTime @db.Timestamptz(3)
   receivedAt    DateTime @default(now()) @db.Timestamptz(3)
+  // Phase 6: the participant this survey was filled in for (null: none).
+  participantId String?  @db.Uuid
 
-  formVersion FormVersion @relation(fields: [formVersionId], references: [id], onDelete: Restrict)
-  enumerator  User        @relation(fields: [enumeratorId], references: [id], onDelete: Restrict)
+  formVersion FormVersion  @relation(fields: [formVersionId], references: [id], onDelete: Restrict)
+  enumerator  User         @relation(fields: [enumeratorId], references: [id], onDelete: Restrict)
+  participant Participant? @relation(fields: [participantId], references: [id], onDelete: Restrict)
 
   @@index([formVersionId, collectedAt])
   @@index([enumeratorId, collectedAt])
+  @@index([participantId])
+}
+
+// A person taking part in a study (Phase 6). Created on the phone (the id is
+// made there, like a submission's), only after their consent is recorded.
+// Append-only: a database trigger rejects UPDATE and DELETE.
+model Participant {
+  id               String   @id @db.Uuid
+  projectId        String   @db.Uuid
+  // The field worker's prefix and a number: "TO-001". Unique in the project.
+  code             String
+  createdById      String   @db.Uuid
+  // The day consent was given (the field worker records it), and whether the
+  // participant also agreed to be audio-recorded.
+  consentDate      DateTime @db.Date
+  recordingConsent Boolean
+  // How consent was given, e.g. "signed form" or "verbal, witnessed".
+  consentNote      String?
+  // When the participant was added, by the phone's clock.
+  createdAt        DateTime @db.Timestamptz(3)
+  receivedAt       DateTime @default(now()) @db.Timestamptz(3)
+
+  project     Project      @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  createdBy   User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  submissions Submission[]
+  interviews  Interview[]
+
+  @@unique([projectId, code])
+  @@index([projectId, createdById])
+}
+
+// One recorded interview with a participant, following an interview guide
+// (Phase 6). Entries (one per guide question asked, plus follow-ups, each
+// with notes) are JSON; each answer's audio is a Recording. Append-only.
+model Interview {
+  id            String   @id @db.Uuid
+  participantId String   @db.Uuid
+  formVersionId String   @db.Uuid
+  interviewerId String   @db.Uuid
+  startedAt     DateTime @db.Timestamptz(3)
+  endedAt       DateTime @db.Timestamptz(3)
+  // [{ key, questionId | null, parentKey | null, prompt | null, notes }]
+  entriesJson   Json
+  receivedAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Restrict)
+  formVersion FormVersion @relation(fields: [formVersionId], references: [id], onDelete: Restrict)
+  interviewer User        @relation(fields: [interviewerId], references: [id], onDelete: Restrict)
+  recordings  Recording[]
+
+  @@index([participantId])
+  @@index([interviewerId])
+}
+
+// One audio file: the answer to one entry of an interview. The row comes with
+// the interview; the file is uploaded separately (it can be large), stored as
+// "<id>" in RECORDINGS_DIR, and checked against byteSize and sha256.
+// A trigger allows only one change: uploadedAt, from empty to set.
+model Recording {
+  id          String    @id @db.Uuid
+  interviewId String    @db.Uuid
+  entryKey    String
+  mimeType    String
+  durationMs  Int
+  byteSize    Int
+  sha256      String
+  uploadedAt  DateTime? @db.Timestamptz(3)
+
+  interview Interview @relation(fields: [interviewId], references: [id], onDelete: Restrict)
+
+  @@index([interviewId])
 }
 
 enum ExportStatus {

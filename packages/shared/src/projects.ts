@@ -53,10 +53,28 @@ export const updateProjectSchema = z
   });
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
 
-/** PATCH /projects/:projectId/members/:userId (OWNER): promote or demote. */
-export const updateMemberSchema = z.strictObject({
-  role: projectRoleSchema,
-});
+/**
+ * A field worker's participant prefix (Phase 6): 1-6 letters or digits, e.g.
+ * "TO" gives participant codes TO-001, TO-002... Typed any case; stored upper.
+ */
+export const participantPrefixSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .pipe(z.string().regex(/^[A-Z0-9]{1,6}$/, 'Use 1 to 6 letters or digits, e.g. TO'));
+
+/**
+ * PATCH /projects/:projectId/members/:userId (OWNER): promote or demote, and/or
+ * set the participant prefix (null clears it).
+ */
+export const updateMemberSchema = z
+  .strictObject({
+    role: projectRoleSchema.optional(),
+    participantPrefix: participantPrefixSchema.nullable().optional(),
+  })
+  .refine((body) => body.role !== undefined || body.participantPrefix !== undefined, {
+    message: 'Send role and/or participantPrefix',
+  });
 export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;
 
 // ---------------------------------------------------------------------------
@@ -89,6 +107,8 @@ export const projectMemberSchema = z.object({
   name: z.string(),
   email: z.email(),
   role: projectRoleSchema,
+  /** Their participant codes start with this (e.g. "TO"); null until a research lead sets it. */
+  participantPrefix: z.string().nullable(),
   /** false: the account was deactivated by the platform owner. */
   isActive: z.boolean(),
   joinedAt: z.iso.datetime(),

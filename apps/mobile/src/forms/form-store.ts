@@ -1,5 +1,6 @@
 import {
   storedFormDefinitionSchema,
+  type FormKind,
   type ProjectRole,
   type StoredFormDefinition,
   type SyncFormVersion,
@@ -12,6 +13,8 @@ import type { SqlDb } from '../db/sql';
 /** One form as the list shows it: its latest downloaded version. */
 export interface LocalForm {
   formId: string;
+  /** SURVEY (filled in) or INTERVIEW_GUIDE (asked in a recorded interview). */
+  kind: FormKind;
   projectId: string;
   /** '' if the project is no longer one of the account's. */
   projectName: string;
@@ -30,6 +33,7 @@ export interface LocalFormVersion extends LocalForm {
 interface Row {
   id: string;
   form_id: string;
+  kind: FormKind;
   project_id: string;
   project_name: string | null;
   project_role: ProjectRole | null;
@@ -45,6 +49,7 @@ function toLocal(row: Row): LocalFormVersion {
   const definition = storedFormDefinitionSchema.parse(JSON.parse(row.definition));
   return {
     formId: row.form_id,
+    kind: row.kind === 'INTERVIEW_GUIDE' ? 'INTERVIEW_GUIDE' : 'SURVEY',
     projectId: row.project_id,
     projectName: row.project_name ?? '',
     projectRole: row.project_role,
@@ -74,8 +79,8 @@ export async function saveVersions(
   await db.withTransactionAsync(async () => {
     for (const v of versions) {
       const { changes } = await db.runAsync(
-        `INSERT INTO form_versions (id, form_id, title, version, definition, published_at, downloaded_at, server_url, project_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO form_versions (id, form_id, title, version, definition, published_at, downloaded_at, server_url, project_id, kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
         v.id,
         v.formId,
@@ -86,17 +91,20 @@ export async function saveVersions(
         now.toISOString(),
         serverUrl,
         v.projectId,
+        v.kind,
       );
       added += changes;
       if (changes === 0) {
-        // Already here: only where it belongs may change (the content never does).
+        // Already here: only where it belongs (and its kind, unknown to older app versions) may change.
         await db.runAsync(
-          'UPDATE form_versions SET server_url = ?, project_id = ? WHERE id = ? AND (server_url <> ? OR project_id <> ?)',
+          'UPDATE form_versions SET server_url = ?, project_id = ?, kind = ? WHERE id = ? AND (server_url <> ? OR project_id <> ? OR kind <> ?)',
           serverUrl,
           v.projectId,
+          v.kind,
           v.id,
           serverUrl,
           v.projectId,
+          v.kind,
         );
       }
     }
@@ -137,6 +145,10 @@ export interface LocalProject {
   id: string;
   name: string;
   role: ProjectRole;
+  /** This account's participant prefix here ("TO"), or null: it can't add participants yet. */
+  participantPrefix: string | null;
+  /** The highest participant number the server knows for that prefix. */
+  lastParticipantNumber: number;
 }
 
 /**
@@ -148,7 +160,15 @@ export async function saveProjects(db: SqlDb, serverUrl: string, projects: SyncP
   await db.withTransactionAsync(async () => {
     await db.runAsync('DELETE FROM projects WHERE server_url = ?', serverUrl);
     for (const p of projects) {
-      await db.runAsync('INSERT INTO projects (server_url, id, name, role) VALUES (?, ?, ?, ?)', serverUrl, p.id, p.name, p.role);
+      await db.runAsync(
+        'INSERT INTO projects (server_url, id, name, role, participant_prefix, last_participant_number) VALUES (?, ?, ?, ?, ?, ?)',
+        serverUrl,
+        p.id,
+        p.name,
+        p.role,
+        p.participantPrefix,
+        p.lastParticipantNumber,
+      );
     }
   });
 }
@@ -156,7 +176,7 @@ export async function saveProjects(db: SqlDb, serverUrl: string, projects: SyncP
 /** The current server's projects for this account, alphabetical. */
 export async function listProjects(db: SqlDb): Promise<LocalProject[]> {
   return db.getAllAsync<LocalProject>(
-    `SELECT id, name, role FROM projects
+    `SELECT id, name, role, participant_prefix AS "participantPrefix", last_participant_number AS "lastParticipantNumber" FROM projects
      WHERE server_url = (SELECT value FROM meta WHERE key = 'server_url')
      ORDER BY name COLLATE NOCASE, id`,
   );

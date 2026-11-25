@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { formDefinitionSchema } from './form-definition.js';
+import { formDefinitionSchema, type FormDefinition } from './form-definition.js';
 import { isBlank, isStorableText } from './text.js';
 
 // Request and response shapes for the admin forms API.
@@ -8,8 +8,36 @@ import { isBlank, isStorableText } from './text.js';
 // Requests
 // ---------------------------------------------------------------------------
 
-/** POST /forms */
+/**
+ * What a form is for (Phase 6): a survey questionnaire (typed answers) or an
+ * interview guide (open questions, answered in recorded interviews). Chosen
+ * when the form is created; it never changes.
+ */
+export const FORM_KINDS = ['SURVEY', 'INTERVIEW_GUIDE'] as const;
+export const formKindSchema = z.enum(FORM_KINDS);
+export type FormKind = z.infer<typeof formKindSchema>;
+export const FORM_KIND_LABELS: Record<FormKind, string> = {
+  SURVEY: 'Survey questionnaire',
+  INTERVIEW_GUIDE: 'Interview guide',
+};
+
+/**
+ * An interview guide holds open questions only: they are answered by talking
+ * (recorded), not by picking or typing a value. Returns the problems, one per
+ * question that isn't open ("long text"), or [] when the guide is fine.
+ */
+export function interviewGuideProblems(definition: FormDefinition): { path: string; message: string }[] {
+  return definition.questions.flatMap((question, index) =>
+    question.type === 'long_text'
+      ? []
+      : [{ path: `questions.${index}.type`, message: 'An interview guide has open questions only (type "long text")' }],
+  );
+}
+
+/** POST /projects/:projectId/forms */
 export const createFormSchema = z.strictObject({
+  /** Survey questionnaire (the default) or interview guide. */
+  kind: formKindSchema.default('SURVEY'),
   title: z
     .string()
     .trim()
@@ -64,6 +92,7 @@ export type FormVersion = z.infer<typeof formVersionSchema>;
 
 const formFields = {
   id: z.uuid(),
+  kind: formKindSchema,
   title: z.string(),
   description: z.string().nullable(),
   createdById: z.uuid(),

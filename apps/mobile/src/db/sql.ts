@@ -74,6 +74,55 @@ const MIGRATIONS: string[] = [
   ALTER TABLE interviews ADD COLUMN project_name TEXT NOT NULL DEFAULT '';
   DELETE FROM meta WHERE key IN ('forms_since', 'forms_synced_at');
   `,
+  // 4: participants (with consent) and recorded interviews (Phase 6).
+  // (The "interviews" table above holds filled-in SURVEYS, a name from
+  // Phase 4. Recorded interviews are "recorded_interviews".) The sync
+  // position is reset once more, so every form learns its kind.
+  `
+  ALTER TABLE form_versions ADD COLUMN kind TEXT NOT NULL DEFAULT 'SURVEY';
+  ALTER TABLE projects ADD COLUMN participant_prefix TEXT;
+  ALTER TABLE projects ADD COLUMN last_participant_number INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE interviews ADD COLUMN participant_id TEXT;
+  CREATE TABLE participants (
+    id                TEXT PRIMARY KEY NOT NULL,   -- made here; the participant's id on the server
+    server_url        TEXT NOT NULL,
+    user_id           TEXT NOT NULL,               -- the field worker who added them
+    project_id        TEXT NOT NULL,
+    code              TEXT NOT NULL,               -- "TO-001"
+    consent_date      TEXT NOT NULL,               -- YYYY-MM-DD
+    recording_consent INTEGER NOT NULL,            -- 1: agreed to be recorded
+    consent_note      TEXT,
+    created_at        TEXT NOT NULL,
+    status            TEXT NOT NULL CHECK (status IN ('queued', 'sent', 'rejected')),
+    problems          TEXT
+  );
+  CREATE UNIQUE INDEX participants_by_code ON participants (server_url, project_id, code);
+  CREATE TABLE recorded_interviews (
+    id              TEXT PRIMARY KEY NOT NULL,
+    user_id         TEXT NOT NULL,
+    participant_id  TEXT NOT NULL,
+    form_version_id TEXT NOT NULL,                 -- the interview guide version
+    guide_title     TEXT NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN ('recording', 'queued', 'sent', 'rejected')),
+    started_at      TEXT NOT NULL,
+    ended_at        TEXT,
+    entries         TEXT NOT NULL,                 -- JSON: the questions asked, follow-ups, notes
+    problems        TEXT
+  );
+  CREATE TABLE recordings (
+    id           TEXT PRIMARY KEY NOT NULL,
+    interview_id TEXT NOT NULL,
+    entry_key    TEXT NOT NULL,
+    uri          TEXT NOT NULL,                    -- the audio file on this phone
+    mime_type    TEXT NOT NULL,
+    duration_ms  INTEGER NOT NULL,
+    byte_size    INTEGER NOT NULL,
+    sha256       TEXT NOT NULL,
+    status       TEXT NOT NULL CHECK (status IN ('pending', 'uploaded', 'failed'))
+  );
+  CREATE INDEX recordings_by_interview ON recordings (interview_id);
+  DELETE FROM meta WHERE key IN ('forms_since', 'forms_synced_at');
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

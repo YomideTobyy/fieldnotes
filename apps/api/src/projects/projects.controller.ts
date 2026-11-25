@@ -85,7 +85,10 @@ export class ProjectsController {
     return this.projects.members(membership);
   }
 
-  /** Promotes to or demotes from research lead. The last one can't be demoted. */
+  /**
+   * Promotes to or demotes from research lead (the last one can't be demoted),
+   * and/or sets their participant prefix ("TO" gives TO-001, TO-002...).
+   */
   @Patch(':projectId/members/:userId')
   @ProjectRoles('OWNER')
   setRole(
@@ -93,7 +96,7 @@ export class ProjectsController {
     @Param('userId', uuidParam) userId: string,
     @Body(new ZodValidationPipe(updateMemberSchema)) body: UpdateMemberInput,
   ): Promise<ProjectMember[]> {
-    return this.projects.setRole(membership, userId.toLowerCase(), body.role);
+    return this.projects.updateMember(membership, userId.toLowerCase(), body);
   }
 
   /**

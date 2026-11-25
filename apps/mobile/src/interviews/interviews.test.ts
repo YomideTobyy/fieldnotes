@@ -45,6 +45,7 @@ function syncVersion(title = 'Household survey'): SyncFormVersion {
     id: randomUUID(),
     formId: randomUUID(),
     projectId: randomUUID(),
+    kind: 'SURVEY' as const,
     title,
     version: 1,
     schemaJson: definition,
@@ -314,7 +315,7 @@ describe('switching server keeps unsent work', () => {
     await switchServer(ctx.db, SERVER);
     const again = { ...syncVersion(), id: ctx.version.versionId, formId: ctx.version.formId };
     await saveVersions(ctx.db, [again], SERVER);
-    await saveProjects(ctx.db, SERVER, [{ id: again.projectId, name: 'Back again', role: 'COLLECTOR' }]);
+    await saveProjects(ctx.db, SERVER, [{ id: again.projectId, name: 'Back again', role: 'COLLECTOR' as const, participantPrefix: null, lastParticipantNumber: 0 }]);
     expect((await listForms(ctx.db)).map((f) => f.versionId)).toEqual([ctx.version.versionId]);
   });
 
@@ -352,7 +353,7 @@ describe('switching server keeps unsent work', () => {
       expect(since).toBeUndefined();
       return {
         serverTime: '2026-11-25T08:00:00.000Z',
-        projects: [{ id: projectId, name: 'Default project', role: 'COLLECTOR' }],
+        projects: [{ id: projectId, name: 'Default project', role: 'COLLECTOR' as const, participantPrefix: null, lastParticipantNumber: 0 }],
         versions: [{ ...v, projectId }],
       };
     });

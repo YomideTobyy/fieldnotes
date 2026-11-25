@@ -56,8 +56,31 @@ const mutations = [
   ['removal keeps the join code (the person can rejoin)', 'src/projects/projects.service.ts', 'if (!project.joinCode || userId === membership.userId) return { joinCodeReplaced: false };', 'return { joinCodeReplaced: false };', ['test/review-fixes.e2e.test.ts']],
   ['deactivated leads count as leads', 'src/projects/projects.service.ts', ", user: { isActive: true } },", ' },', ['test/review-fixes.e2e.test.ts']],
   ['the first account becomes platform owner despite PLATFORM_OWNER_EMAIL', 'src/auth/auth.service.ts', '      const owner = this.platformOwnerEmail\n', '      const owner = false && this.platformOwnerEmail\n', ['test/review-fixes.e2e.test.ts']],
+  // Phase 6: participants, interviews and recordings (test/participants.e2e.test.ts).
+  ...[
+    ['participants: field workers see everyone\'s', 'src/participants/participants.service.ts', "  ...(m.role === 'COLLECTOR' ? { createdById: m.userId } : {}),", ''],
+    ['participants: not limited to the project', 'src/participants/participants.service.ts', '  projectId: m.projectId,\n  // Field workers', '  // Field workers'],
+    ['recordings: audio not limited to the project', 'src/participants/participants.service.ts', '          participant: { projectId: membership.projectId },\n', ''],
+    ['recordings: field workers can play anyone\'s', 'src/participants/participants.service.ts', "          ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n        },\n      },\n    });\n    if (!recording) throw new NotFoundException('Recording not found.');", "        },\n      },\n    });\n    if (!recording) throw new NotFoundException('Recording not found.');"],
+    ['recordings: anyone may upload the file', 'src/participants/participants.service.ts', 'where: { id, interview: { interviewerId: userId, participant: { project: { members: { some: { userId } } } } } },', 'where: { id },'],
+    ['interviews: another project\'s participant accepted', 'src/participants/participants.service.ts', '      participant.projectId === version.form.projectId &&\n      (participant.createdById === userId', '      (participant.createdById === userId'],
+    ['interviews: another field worker\'s participant accepted', 'src/participants/participants.service.ts', "      (participant.createdById === userId || roles.get(participant.projectId) === 'OWNER');", '      true;'],
+    ['interviews: recordings without recording consent', 'src/participants/participants.service.ts', 'if (item.recordings.length > 0 && !participant.recordingConsent) {', 'if (false) {'],
+    ['participants: any prefix accepted', 'src/participants/participants.service.ts', 'if (!membership.participantPrefix || code?.prefix !== membership.participantPrefix) {', 'if (false) {'],
+    ['surveys: another field worker\'s participant accepted', 'src/sync/sync.service.ts', '          (participant.createdById === enumeratorId || leads.has(participant.projectId));', '          true;'],
+    ['interview guides: closed questions allowed', 'src/forms/forms.service.ts', "      if (check.success && form.kind === 'INTERVIEW_GUIDE') {", '      if (false) {'],
+  ].map(([name, file, find, replace]) => [name, file, find, replace, ['test/participants.e2e.test.ts']]),
   ['migration: a deactivated admin can become platform owner', '../../packages/db/prisma/migrations/20261124180000_projects/migration.sql', 'ORDER BY u."isActive" DESC, u."createdAt", u."id"', 'ORDER BY u."createdAt", u."id"', ['test/projects-migration.e2e.test.ts']],
 ];
+
+// --check: change nothing; confirm every check's original code is in place
+// (e.g. after a run was interrupted while one was removed).
+if (process.argv[2] === '--check') {
+  const missing = mutations.filter(([, file, find]) => readFileSync(file, 'utf8').split(find).length - 1 !== 1);
+  for (const [name] of missing) console.log(`NOT IN PLACE: ${name}`);
+  console.log(`${mutations.length - missing.length}/${mutations.length} checks in place.`);
+  process.exit(missing.length === 0 ? 0 : 1);
+}
 
 const only = process.argv[2] ? Number(process.argv[2]) : null;
 const results = [];

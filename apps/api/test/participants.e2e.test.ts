@@ -1,0 +1,379 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import {
+  participantDetailSchema,
+  participantSummarySchema,
+  syncFormsResponseSchema,
+  type FormDefinition,
+} from '@fieldnotes/shared';
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { RateLimiter } from '../src/auth/rate-limiter.service.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+import { addMember, createAccount, createProject, startApp, type TestAccount } from './helpers.js';
+
+// Phase 6: participants (with consent), surveys for a participant, interview
+// guides, recorded interviews and their audio, and that none of it crosses
+// project lines.
+
+const survey: FormDefinition = {
+  questions: [
+    { id: 'age', type: 'number', label: 'Age', required: true },
+    { id: 'work', type: 'short_text', label: 'Type of work', required: false },
+  ],
+};
+const guide: FormDefinition = {
+  questions: [
+    { id: 'arrival', type: 'long_text', label: 'How did you come to Cape Town?', required: false },
+    { id: 'first_job', type: 'long_text', label: 'How did you find your first job here?', required: false },
+  ],
+};
+
+const audio = (text: string) => Buffer.from(`fake-audio:${text}`);
+const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+describe('participants and interviews (e2e)', () => {
+  let app: NestExpressApplication;
+  let prisma: PrismaService;
+  const api = () => request(app.getHttpServer());
+  const as = (a: TestAccount) => ({ Authorization: `Bearer ${a.token}` });
+
+  let lead: TestAccount;
+  let worker: TestAccount; // prefix TO
+  let other: TestAccount; // prefix SZ, same project
+  let projectId: string;
+  let surveyVersion: string;
+  let guideVersion: string;
+  // Project B, for isolation.
+  let leadB: TestAccount;
+  let projectB: string;
+
+  async function published(owner: TestAccount, project: string, title: string, definition: FormDefinition, kind = 'SURVEY') {
+    const base = `/projects/${project}`;
+    const form = await api().post(`${base}/forms`).set(as(owner)).send({ title, kind }).expect(201);
+    await api().put(`${base}/forms/${form.body.id}/versions/1`).set(as(owner)).send({ schemaJson: definition }).expect(200);
+    const version = await api().post(`${base}/forms/${form.body.id}/versions/1/publish`).set(as(owner)).expect(200);
+    return { formId: form.body.id as string, versionId: version.body.id as string };
+  }
+
+  const participantItem = (project: string, code: string, extra: object = {}) => ({
+    id: randomUUID(),
+    projectId: project,
+    code,
+    consentDate: '2026-11-20',
+    recordingConsent: true,
+    consentNote: 'Signed form',
+    createdAt: new Date().toISOString(),
+    ...extra,
+  });
+  const sendParticipants = (who: TestAccount, participants: object[]) =>
+    api().post('/sync/participants').set(as(who)).send({ participants }).expect(200);
+
+  /** An interview with one guide question, a follow-up, and a recording for each. */
+  function interviewItem(participantId: string, versionId = guideVersion) {
+    const first = audio(`first-${randomUUID()}`);
+    const follow = audio(`follow-${randomUUID()}`);
+    const item = {
+      id: randomUUID(),
+      participantId,
+      formVersionId: versionId,
+      startedAt: '2026-11-24T09:00:00.000Z',
+      endedAt: '2026-11-24T09:45:00.000Z',
+      entries: [
+        { key: 'q1', questionId: 'arrival', parentKey: null, prompt: null, notes: 'Smiled, relaxed' },
+        { key: 'f1', questionId: null, parentKey: 'q1', prompt: 'Who helped you then?', notes: 'Mentioned a cousin' },
+      ],
+      recordings: [
+        { id: randomUUID(), entryKey: 'q1', mimeType: 'audio/mp4', durationMs: 61_000, byteSize: first.length, sha256: sha(first) },
+        { id: randomUUID(), entryKey: 'f1', mimeType: 'audio/mp4', durationMs: 20_000, byteSize: follow.length, sha256: sha(follow) },
+      ],
+    };
+    return { item, files: [first, follow] };
+  }
+  const sendInterviews = (who: TestAccount, interviews: object[]) =>
+    api().post('/sync/interviews').set(as(who)).send({ interviews }).expect(200);
+  const upload = (who: TestAccount, id: string, bytes: Buffer, type = 'audio/mp4') =>
+    api().put(`/sync/recordings/${id}`).set(as(who)).set('Content-Type', type).send(bytes);
+
+  beforeAll(async () => {
+    app = await startApp();
+    prisma = app.get(PrismaService);
+    lead = await createAccount(app, 'Lead');
+    worker = await createAccount(app, 'Taiwo Ojo');
+    other = await createAccount(app, 'Sade Zubair');
+    projectId = await createProject(app, lead, 'Livelihood strategies');
+    await addMember(app, projectId, worker.id, 'COLLECTOR');
+    await addMember(app, projectId, other.id, 'COLLECTOR');
+    surveyVersion = (await published(lead, projectId, 'General questionnaire', survey)).versionId;
+    guideVersion = (await published(lead, projectId, 'Interview guide', guide, 'INTERVIEW_GUIDE')).versionId;
+    leadB = await createAccount(app, 'Lead B');
+    projectB = await createProject(app, leadB, 'Other study');
+  });
+  beforeEach(() => app.get(RateLimiter).clear());
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  describe('participant prefixes', () => {
+    it('research leads set them; unique in the project; typed any case', async () => {
+      const set = (userId: string, participantPrefix: string | null) =>
+        api().patch(`/projects/${projectId}/members/${userId}`).set(as(lead)).send({ participantPrefix });
+      const res = await set(worker.id, ' to ').expect(200);
+      expect(res.body.find((m: { userId: string }) => m.userId === worker.id).participantPrefix).toBe('TO');
+      await set(other.id, 'SZ').expect(200);
+      const clash = await set(other.id, 'to').expect(409);
+      expect(clash.body.message).toMatch(/already uses the prefix TO/);
+      await set(other.id, 'TOO-LONG1').expect(400);
+      await set(other.id, 'T-O').expect(400);
+      // Field workers can't set their own (or anyone's).
+      await api().patch(`/projects/${projectId}/members/${worker.id}`).set(as(worker)).send({ participantPrefix: 'XX' }).expect(403);
+    });
+
+    it('the phone learns its prefix, the last number used, and each form\'s kind', async () => {
+      const res = await api().get('/sync/forms').set(as(worker)).expect(200);
+      const body = syncFormsResponseSchema.parse(res.body);
+      expect(body.projects).toEqual([
+        expect.objectContaining({ id: projectId, role: 'COLLECTOR', participantPrefix: 'TO', lastParticipantNumber: expect.any(Number) }),
+      ]);
+      const kinds = Object.fromEntries(body.versions.map((v) => [v.id, v.kind]));
+      expect(kinds[surveyVersion]).toBe('SURVEY');
+      expect(kinds[guideVersion]).toBe('INTERVIEW_GUIDE');
+    });
+  });
+
+  describe('participants from the phone', () => {
+    it('are stored with their consent; retries are duplicates; numbering continues from the server', async () => {
+      const p = participantItem(projectId, 'TO-001');
+      const first = await sendParticipants(worker, [p]);
+      expect(first.body.results[0]).toMatchObject({ status: 'created', id: p.id });
+      const again = await sendParticipants(worker, [p]);
+      expect(again.body.results[0].status).toBe('duplicate');
+      await sendParticipants(worker, [participantItem(projectId, 'TO-007')]);
+      const sync = await api().get('/sync/forms').set(as(worker)).expect(200);
+      expect(sync.body.projects[0].lastParticipantNumber).toBe(7);
+      const mine = await api().get('/sync/participants').set(as(worker)).expect(200);
+      expect(mine.body.participants.map((x: { code: string }) => x.code)).toEqual(['TO-001', 'TO-007']);
+      expect(mine.body.participants[0]).toMatchObject({ consentDate: '2026-11-20', recordingConsent: true, consentNote: 'Signed form' });
+    });
+
+    it("refuses someone else's prefix, no prefix, a taken code, missing consent, and other projects", async () => {
+      const results = (await sendParticipants(worker, [
+        participantItem(projectId, 'SZ-001'),
+        participantItem(projectB, 'TO-002'),
+        participantItem(projectId, 'TO-001'), // taken above
+        { ...participantItem(projectId, 'TO-003'), consentDate: undefined },
+        participantItem(projectId, 'TO-3'),
+      ])).body.results;
+      expect(results.map((r: { status: string; errors?: { code: string }[] }) => r.errors?.[0]?.code ?? r.status)).toEqual([
+        'wrong_prefix',
+        'invalid_item',
+        'code_taken',
+        'invalid_item',
+        'invalid_item',
+      ]);
+      const noPrefix = await createAccount(app, 'No prefix');
+      await addMember(app, projectId, noPrefix.id, 'COLLECTOR');
+      const refused = await sendParticipants(noPrefix, [participantItem(projectId, 'NP-001')]);
+      expect(refused.body.results[0].errors[0]).toMatchObject({ code: 'wrong_prefix', message: expect.stringMatching(/ask a research lead/) });
+    });
+  });
+
+  describe('surveys for a participant', () => {
+    it("link to the field worker's own participant; not another worker's; not another project's", async () => {
+      const mine = participantItem(projectId, 'TO-010');
+      const theirs = participantItem(projectId, 'SZ-010');
+      await sendParticipants(worker, [mine]);
+      await sendParticipants(other, [theirs]);
+      const submit = (who: TestAccount, participantId: string, formVersionId = surveyVersion) =>
+        api()
+          .post('/sync/submissions')
+          .set(as(who))
+          .send({ submissions: [{ id: randomUUID(), formVersionId, participantId, answers: { age: 30 }, collectedAt: new Date().toISOString() }] })
+          .expect(200);
+      expect((await submit(worker, mine.id)).body.results[0].status).toBe('created');
+      expect((await submit(worker, theirs.id)).body.results[0].errors[0].code).toBe('unknown_participant');
+      expect((await submit(worker, randomUUID())).body.results[0].errors[0].code).toBe('unknown_participant');
+      // The research lead may fill in a survey for any participant of the project.
+      expect((await submit(lead, theirs.id)).body.results[0].status).toBe('created');
+      // An interview guide is not a survey.
+      expect((await submit(worker, mine.id, guideVersion)).body.results[0].errors[0].code).toBe('not_a_survey');
+    });
+  });
+
+  describe('interview guides', () => {
+    it('hold open questions only', async () => {
+      const form = await api().post(`/projects/${projectId}/forms`).set(as(lead)).send({ title: 'Bad guide', kind: 'INTERVIEW_GUIDE' }).expect(201);
+      expect(form.body.kind).toBe('INTERVIEW_GUIDE');
+      await api().put(`/projects/${projectId}/forms/${form.body.id}/versions/1`).set(as(lead)).send({ schemaJson: survey }).expect(200);
+      const res = await api().post(`/projects/${projectId}/forms/${form.body.id}/versions/1/publish`).set(as(lead)).expect(422);
+      expect(res.body.issues).toEqual([
+        { path: 'schemaJson.questions.0.type', message: expect.stringMatching(/open questions only/) },
+        { path: 'schemaJson.questions.1.type', message: expect.stringMatching(/open questions only/) },
+      ]);
+      // A form's kind never changes (database rule).
+      await expect(prisma.form.update({ where: { id: form.body.id }, data: { kind: 'SURVEY' } })).rejects.toThrow();
+    });
+  });
+
+  describe('recorded interviews', () => {
+    let participant: ReturnType<typeof participantItem>;
+    let interview: ReturnType<typeof interviewItem>;
+    beforeAll(async () => {
+      participant = participantItem(projectId, 'TO-020');
+      await sendParticipants(worker, [participant]);
+      interview = interviewItem(participant.id);
+    });
+
+    it('are stored with their entries, follow-ups and notes; retries are duplicates', async () => {
+      const first = await sendInterviews(worker, [interview.item]);
+      expect(first.body.results[0]).toMatchObject({ status: 'created', id: interview.item.id });
+      expect((await sendInterviews(worker, [interview.item])).body.results[0].status).toBe('duplicate');
+      // Changed content under the same id is not overwritten.
+      const changed = { ...interview.item, endedAt: '2026-11-24T10:00:00.000Z' };
+      expect((await sendInterviews(worker, [changed])).body.results[0].errors[0].code).toBe('id_conflict');
+    });
+
+    it('recordings: the exact file, by its interviewer only; sending again is harmless', async () => {
+      const [first, follow] = interview.item.recordings;
+      // Wrong bytes, too many bytes, wrong type, someone else.
+      expect((await upload(worker, first!.id, audio('not the same'))).status).toBe(422);
+      expect((await upload(worker, first!.id, Buffer.concat([interview.files[0]!, Buffer.from('extra')]))).status).toBe(413);
+      expect((await upload(worker, first!.id, interview.files[0]!, 'text/plain')).status).toBe(415);
+      expect((await upload(other, first!.id, interview.files[0]!)).status).toBe(404);
+      expect((await upload(lead, first!.id, interview.files[0]!)).status).toBe(404);
+      // The right file.
+      const ok = await upload(worker, first!.id, interview.files[0]!).expect(200);
+      expect(ok.body).toEqual({ id: first!.id, uploaded: true });
+      await upload(worker, first!.id, interview.files[0]!).expect(200);
+      await upload(worker, follow!.id, interview.files[1]!).expect(200);
+      const stored = await prisma.recording.findMany({ where: { interviewId: interview.item.id } });
+      expect(stored.every((r) => r.uploadedAt)).toBe(true);
+    });
+
+    it('the research lead sees the participant with surveys, interviews, entries and recordings, and can play them', async () => {
+      const list = participantSummarySchema.array().parse((await api().get(`/projects/${projectId}/participants`).set(as(lead)).expect(200)).body);
+      expect(list.find((p) => p.code === 'TO-020')).toMatchObject({ interviewCount: 1, createdBy: { name: 'Taiwo Ojo' } });
+      const detail = participantDetailSchema.parse(
+        (await api().get(`/projects/${projectId}/participants/${participant.id}`).set(as(lead)).expect(200)).body,
+      );
+      expect(detail.interviews[0]!.entries).toEqual([
+        expect.objectContaining({ key: 'q1', question: 'How did you come to Cape Town?', notes: 'Smiled, relaxed', recordings: [expect.objectContaining({ uploaded: true })] }),
+        expect.objectContaining({ key: 'f1', parentKey: 'q1', question: 'Who helped you then?', notes: 'Mentioned a cousin' }),
+      ]);
+      const id = interview.item.recordings[0]!.id;
+      const whole = await api().get(`/projects/${projectId}/recordings/${id}/audio`).set(as(lead)).buffer(true).parse(binary as never).expect(200);
+      expect(Buffer.compare(whole.body as Buffer, interview.files[0]!)).toBe(0);
+      expect(whole.headers['cache-control']).toBe('no-store');
+      // Part of it, for seeking.
+      const part = await api().get(`/projects/${projectId}/recordings/${id}/audio`).set(as(lead)).set('Range', 'bytes=0-4').buffer(true).parse(binary as never).expect(206);
+      expect((part.body as Buffer).toString()).toBe('fake-');
+      expect(part.headers['content-range']).toBe(`bytes 0-4/${interview.files[0]!.length}`);
+      await api().get(`/projects/${projectId}/recordings/${id}/audio`).set(as(lead)).set('Range', 'bytes=999999-').expect(416);
+    });
+
+    it("a field worker sees only their own participants and interviews", async () => {
+      const list = (await api().get(`/projects/${projectId}/participants`).set(as(other)).expect(200)).body;
+      expect(list.every((p: { code: string }) => p.code.startsWith('SZ-'))).toBe(true);
+      await api().get(`/projects/${projectId}/participants/${participant.id}`).set(as(other)).expect(404);
+      await api().get(`/projects/${projectId}/recordings/${interview.item.recordings[0]!.id}/audio`).set(as(other)).expect(404);
+      // Their own: allowed.
+      await api().get(`/projects/${projectId}/participants/${participant.id}`).set(as(worker)).expect(200);
+    });
+
+    it('refuses recordings without recording consent, unknown questions, surveys as guides, and others\' participants', async () => {
+      const noAudio = participantItem(projectId, 'TO-021', { recordingConsent: false });
+      await sendParticipants(worker, [noAudio]);
+      const results = (await sendInterviews(worker, [
+        interviewItem(noAudio.id).item,
+        { ...interviewItem(participant.id).item, entries: [{ key: 'q1', questionId: 'nope', parentKey: null, prompt: null, notes: '' }], recordings: [] },
+        interviewItem(participant.id, surveyVersion).item,
+        interviewItem(randomUUID()).item,
+      ])).body.results;
+      expect(results.map((r: { errors: { code: string }[] }) => r.errors[0]!.code)).toEqual([
+        'no_recording_consent',
+        'unknown_question',
+        'invalid_item',
+        'unknown_participant',
+      ]);
+      // Another field worker's participant, in the same project: refused.
+      const theirs = participantItem(projectId, 'SZ-020');
+      await sendParticipants(other, [theirs]);
+      const notMine = (await sendInterviews(worker, [{ ...interviewItem(theirs.id).item, recordings: [] }])).body.results[0];
+      expect(notMine.errors[0].code).toBe('unknown_participant');
+      // Notes only, without recordings: fine, even without recording consent.
+      const notesOnly = { ...interviewItem(noAudio.id).item, recordings: [] };
+      expect((await sendInterviews(worker, [notesOnly])).body.results[0].status).toBe('created');
+    });
+
+    it('a follow-up must follow an earlier entry; a recording must belong to an entry', async () => {
+      const base = interviewItem(participant.id).item;
+      const results = (await sendInterviews(worker, [
+        { ...base, entries: [{ key: 'f1', questionId: null, parentKey: 'q9', prompt: 'Why?', notes: '' }], recordings: [] },
+        { ...base, recordings: [{ ...base.recordings[0]!, entryKey: 'zz' }] },
+      ])).body.results;
+      expect(results.every((r: { errors: { code: string }[] }) => r.errors[0]!.code === 'invalid_item')).toBe(true);
+    });
+
+    it('database rules: participants and interviews never change; a recording only gets its upload time', async () => {
+      await expect(prisma.participant.update({ where: { id: participant.id }, data: { recordingConsent: false } })).rejects.toThrow();
+      await expect(prisma.interview.delete({ where: { id: interview.item.id } })).rejects.toThrow();
+      await expect(prisma.recording.update({ where: { id: interview.item.recordings[0]!.id }, data: { sha256: 'a'.repeat(64) } })).rejects.toThrow();
+    });
+  });
+
+  describe('isolation between projects', () => {
+    it("project B's lead can't read, play, use or upload anything of project A's participants", async () => {
+      const p = participantItem(projectId, 'TO-030');
+      await sendParticipants(worker, [p]);
+      const { item, files } = interviewItem(p.id);
+      await sendInterviews(worker, [item]);
+      await upload(worker, item.recordings[0]!.id, files[0]!).expect(200);
+
+      await api().get(`/projects/${projectId}/participants`).set(as(leadB)).expect(404);
+      await api().get(`/projects/${projectId}/participants/${p.id}`).set(as(leadB)).expect(404);
+      await api().get(`/projects/${projectId}/recordings/${item.recordings[0]!.id}/audio`).set(as(leadB)).expect(404);
+      // Through their own project's URL, with A's ids: not found either.
+      await api().get(`/projects/${projectB}/participants/${p.id}`).set(as(leadB)).expect(404);
+      await api().get(`/projects/${projectB}/recordings/${item.recordings[0]!.id}/audio`).set(as(leadB)).expect(404);
+      const listB = await api().get(`/projects/${projectB}/participants`).set(as(leadB)).expect(200);
+      expect(listB.body).toEqual([]);
+      // Using A's participant from project B: refused, nothing stored.
+      const surveyB = await published(leadB, projectB, 'B survey', survey);
+      const guideB = await published(leadB, projectB, 'B guide', guide, 'INTERVIEW_GUIDE');
+      const s = await api()
+        .post('/sync/submissions')
+        .set(as(leadB))
+        .send({ submissions: [{ id: randomUUID(), formVersionId: surveyB.versionId, participantId: p.id, answers: { age: 1 }, collectedAt: new Date().toISOString() }] })
+        .expect(200);
+      expect(s.body.results[0].errors[0].code).toBe('unknown_participant');
+      const i = await sendInterviews(leadB, [{ ...interviewItem(p.id, guideB.versionId).item, recordings: [] }]);
+      expect(i.body.results[0].errors[0].code).toBe('unknown_participant');
+      await upload(leadB, item.recordings[1]!.id, files[1]!).expect(404);
+      // Someone in both projects can't use A's participant with B's forms either.
+      await addMember(app, projectB, lead.id, 'COLLECTOR');
+      const both = await api()
+        .post('/sync/submissions')
+        .set(as(lead))
+        .send({ submissions: [{ id: randomUUID(), formVersionId: surveyB.versionId, participantId: p.id, answers: { age: 1 }, collectedAt: new Date().toISOString() }] })
+        .expect(200);
+      expect(both.body.results[0].errors[0].code).toBe('unknown_participant');
+      const bothInterview = await sendInterviews(lead, [{ ...interviewItem(p.id, guideB.versionId).item, recordings: [] }]);
+      expect(bothInterview.body.results[0].errors[0].code).toBe('unknown_participant');
+      // And the database refuses a cross-project link even if the API didn't.
+      await expect(
+        prisma.submission.create({
+          data: { id: randomUUID(), formVersionId: surveyB.versionId, enumeratorId: leadB.id, participantId: p.id, answersJson: { age: 1 }, collectedAt: new Date() },
+        }),
+      ).rejects.toThrow();
+    });
+  });
+});
+
+/** Collects a binary response body into a Buffer (supertest parses text by default). */
+// (Typed loosely: supertest declares the response as its own type, but it is a Node stream.)
+function binary(response: unknown, callback: (err: Error | null, body: Buffer) => void) {
+  const res = response as NodeJS.ReadableStream;
+  const chunks: Buffer[] = [];
+  res.on('data', (chunk: Buffer) => chunks.push(chunk));
+  res.on('end', () => callback(null, Buffer.concat(chunks)));
+}

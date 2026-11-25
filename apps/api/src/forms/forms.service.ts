@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import {
   checkVersionCompatibility,
+  interviewGuideProblems,
   EMPTY_FORM_DEFINITION,
   formDefinitionSchema,
   type CreateFormInput,
@@ -31,6 +32,7 @@ export class FormsService {
     const form = await this.prisma.form.create({
       data: {
         projectId,
+        kind: input.kind,
         title: input.title,
         description: input.description,
         createdById,
@@ -143,6 +145,16 @@ export class FormsService {
       }
 
       const check = formDefinitionSchema.safeParse(existing.schemaJson);
+      const form = await tx.form.findUniqueOrThrow({ where: { id: formId }, select: { kind: true } });
+      if (check.success && form.kind === 'INTERVIEW_GUIDE') {
+        const problems = interviewGuideProblems(check.data);
+        if (problems.length > 0) {
+          throw cannotPublish(
+            version,
+            problems.map((p) => ({ path: `schemaJson.${p.path}`, message: p.message })),
+          );
+        }
+      }
       if (!check.success) {
         throw cannotPublish(
           version,
@@ -240,6 +252,7 @@ function formNotFound(id: string) {
 function toFormFields(form: FormRow) {
   return {
     id: form.id,
+    kind: form.kind,
     title: form.title,
     description: form.description,
     createdById: form.createdById,

@@ -14,6 +14,7 @@ function version(formId: string, n: number, title = 'Water survey'): SyncFormVer
     id: randomUUID(),
     formId,
     projectId: PROJECT,
+    kind: 'SURVEY' as const,
     title,
     version: n,
     schemaJson: {
@@ -58,7 +59,7 @@ describe('stored forms', () => {
     const h1 = version(health, 1, 'Health check');
 
     await switchServer(db, SERVER);
-    await saveProjects(db, SERVER, [{ id: PROJECT, name: 'Test project', role: 'COLLECTOR' }]);
+    await saveProjects(db, SERVER, [{ id: PROJECT, name: 'Test project', role: 'COLLECTOR' as const, participantPrefix: null, lastParticipantNumber: 0 }]);
     expect(await saveVersions(db, [w1, h1], SERVER)).toBe(2);
     expect(await saveVersions(db, [w1, w2], SERVER)).toBe(1); // w1 again: not stored twice
 
@@ -82,7 +83,7 @@ describe('syncing forms', () => {
         asked.push(since);
         const answer = answers.shift();
         if (!answer) throw new Error('no more answers');
-        return { projects: [{ id: PROJECT, name: 'Test project', role: 'COLLECTOR' as const }], ...answer };
+        return { projects: [{ id: PROJECT, name: 'Test project', role: 'COLLECTOR' as const, participantPrefix: null, lastParticipantNumber: 0 }], ...answer };
       },
     };
   }
@@ -145,8 +146,8 @@ describe('projects on the phone', () => {
     await syncForms(db, SERVER, async () => ({
       serverTime: '2026-11-24T08:00:00.000Z',
       projects: [
-        { id: water, name: 'Water study', role: 'COLLECTOR' },
-        { id: health, name: 'Health check', role: 'OWNER' },
+        { id: water, name: 'Water study', role: 'COLLECTOR' as const, participantPrefix: null, lastParticipantNumber: 0 },
+        { id: health, name: 'Health check', role: 'OWNER' as const, participantPrefix: null, lastParticipantNumber: 0 },
       ],
       versions: [withProject(water, 'Taps'), withProject(health, 'Clinic visit'), withProject(water, 'Wells')],
     }));
@@ -166,14 +167,14 @@ describe('projects on the phone', () => {
     await syncForms(db, SERVER, async () => ({
       serverTime: '2026-11-24T08:00:00.000Z',
       projects: [
-        { id: stay, name: 'Staying', role: 'COLLECTOR' },
-        { id: leave, name: 'Leaving', role: 'COLLECTOR' },
+        { id: stay, name: 'Staying', role: 'COLLECTOR' as const, participantPrefix: null, lastParticipantNumber: 0 },
+        { id: leave, name: 'Leaving', role: 'COLLECTOR' as const, participantPrefix: null, lastParticipantNumber: 0 },
       ],
       versions: [withProject(stay, 'Kept'), withProject(leave, 'Gone')],
     }));
     const after = await syncForms(db, SERVER, async () => ({
       serverTime: '2026-11-24T09:00:00.000Z',
-      projects: [{ id: stay, name: 'Staying', role: 'COLLECTOR' }],
+      projects: [{ id: stay, name: 'Staying', role: 'COLLECTOR' as const, participantPrefix: null, lastParticipantNumber: 0 }],
       versions: [],
     }));
     expect(after.forms.map((f) => f.title)).toEqual(['Kept']);

@@ -136,6 +136,7 @@ describe('sync API (e2e)', () => {
         id: publishedVersionId,
         formId: publishedFormId,
         projectId: enumerator.projectId,
+        kind: 'SURVEY',
         title: 'Household survey',
         version: 1,
         schemaJson: definition,
@@ -143,7 +144,9 @@ describe('sync API (e2e)', () => {
       });
       expect(body.versions.some((v) => v.id === draftVersionId)).toBe(false);
       // The projects the phone should show, with the user's role in each.
-      expect(body.projects).toEqual([{ id: enumerator.projectId, name: 'Shared test project', role: 'COLLECTOR' }]);
+      expect(body.projects).toEqual([
+        { id: enumerator.projectId, name: 'Shared test project', role: 'COLLECTOR', participantPrefix: null, lastParticipantNumber: 0 },
+      ]);
       // Real time, not shifted by a time zone.
       expect(Math.abs(Date.parse(body.serverTime) - Date.now())).toBeLessThan(60_000);
     });

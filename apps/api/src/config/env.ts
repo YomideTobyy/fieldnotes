@@ -124,6 +124,15 @@ export const envSchema = z.looseObject({
    * at the same place). A relative path is taken from the repository root.
    */
   EXPORTS_DIR: exportsDir,
+  /**
+   * Folder for interview recordings (Phase 6), one file per recording, named
+   * by its id. A relative path is taken from the repository root. Holds
+   * people's voices: keep it private and backed up.
+   */
+  RECORDINGS_DIR: z
+    .string()
+    .default('storage/recordings')
+    .transform((value) => resolve(repoRoot, value)),
 
   // Rate limits (per window).
   RATE_LIMIT_WINDOW_MINUTES: whole(15),

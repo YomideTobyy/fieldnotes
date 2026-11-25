@@ -47,11 +47,15 @@ process.env.QUEUE_PREFIX = queuePrefix;
 // Export files go to a throwaway folder.
 const exportsDir = await mkdtemp(join(tmpdir(), 'fieldnotes-api-exports-'));
 process.env.EXPORTS_DIR = exportsDir;
+// Recordings too (never the real storage folder).
+const recordingsDir = await mkdtemp(join(tmpdir(), 'fieldnotes-api-recordings-'));
+process.env.RECORDINGS_DIR = recordingsDir;
 
 // Registered first, so it runs after the test file's own afterAll (which closes the app).
 afterAll(async () => {
   await dropDatabase(template, copyName);
   await rm(exportsDir, { recursive: true, force: true });
+  await rm(recordingsDir, { recursive: true, force: true });
   const queue = new Queue(QUEUES.exports, {
     connection: { url: redisUrl, enableOfflineQueue: false },
     prefix: queuePrefix,

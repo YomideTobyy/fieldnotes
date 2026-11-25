@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { AnswerErrorCode } from './answers.js';
-import { storedFormDefinitionSchema } from './forms.js';
+import { formKindSchema, storedFormDefinitionSchema } from './forms.js';
 import { projectRoleSchema } from './projects.js';
 
 // Request and response shapes for the enumerator sync API (used by the phone).
@@ -48,6 +48,8 @@ export const syncFormVersionSchema = z.object({
   formId: z.uuid(),
   /** The project this form belongs to (see `projects` in the response for its name). */
   projectId: z.uuid(),
+  /** SURVEY (filled in) or INTERVIEW_GUIDE (asked in a recorded interview). */
+  kind: formKindSchema,
   title: z.string(),
   version: z.number().int().positive(),
   schemaJson: storedFormDefinitionSchema,
@@ -59,6 +61,10 @@ export const syncProjectSchema = z.object({
   id: z.uuid(),
   name: z.string(),
   role: projectRoleSchema,
+  /** This user's participant prefix in the project (e.g. "TO"); null: not set yet, so no new participants. */
+  participantPrefix: z.string().nullable(),
+  /** The highest number already used with that prefix on the server (0: none), so a reinstalled phone continues after it. */
+  lastParticipantNumber: z.number().int().nonnegative(),
 });
 export type SyncProject = z.infer<typeof syncProjectSchema>;
 
@@ -112,6 +118,8 @@ export const syncSubmissionItemSchema = z.strictObject({
   formVersionId: uuidSchema,
   /** { questionId: value }; checked against the form version with validateAnswers. */
   answers: z.unknown(),
+  /** Phase 6: the participant this survey was filled in for (optional). */
+  participantId: uuidSchema.optional(),
   /**
    * When the interview happened, by the phone's clock. Must include a time zone.
    * Not compared with the server's clock: a phone with a wrong clock still gets
@@ -127,6 +135,11 @@ export type SyncItemErrorCode =
   | 'unknown_form_version' // formVersionId does not exist
   | 'form_version_not_published' // formVersionId is still a draft
   | 'id_conflict' // this id is already stored with other content, or for another enumerator
+  | 'unknown_participant' // participantId is not a participant this user may use in that project
+  | 'not_a_survey' // a survey answer sent for an interview guide
+  | 'no_recording_consent' // recordings for a participant who did not agree to be recorded
+  | 'code_taken' // another participant of the project already has this code
+  | 'wrong_prefix' // the code doesn't start with this user's prefix in the project
   | 'refused_by_database'; // passed the API's checks but broke a database rule (should not happen)
 
 export interface SyncItemError {
