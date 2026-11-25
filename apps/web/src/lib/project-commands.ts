@@ -1,6 +1,7 @@
 import {
   createProjectSchema,
   joinProjectSchema,
+  participantPrefixSchema,
   projectRoleSchema,
   updateProjectSchema,
   type ProjectSummary,
@@ -73,6 +74,24 @@ export async function setMemberRole(
     return unknown('member');
   }
   const reply = await api.send('PATCH', `/projects/${projectId}/members/${userId}`, token, { role: parsedRole.data });
+  return reply.status === 200 ? { ok: true } : failure(reply);
+}
+
+/** Sets a member's participant prefix ("TO" gives TO-001...); empty clears it. */
+export async function setParticipantPrefix(
+  api: ApiClient,
+  token: string,
+  projectId: unknown,
+  userId: unknown,
+  prefix: unknown,
+): Promise<CommandResult> {
+  if (!idSchema.safeParse(projectId).success || !idSchema.safeParse(userId).success) return unknown('member');
+  const typed = text(prefix).trim();
+  const parsed = typed === '' ? { success: true as const, data: null } : participantPrefixSchema.safeParse(typed);
+  if (!parsed.success) {
+    return { ok: false, message: 'Use 1 to 6 letters or digits, e.g. TO.', issues: [{ path: 'participantPrefix', message: 'Use 1 to 6 letters or digits' }] };
+  }
+  const reply = await api.send('PATCH', `/projects/${projectId}/members/${userId}`, token, { participantPrefix: parsed.data });
   return reply.status === 200 ? { ok: true } : failure(reply);
 }
 

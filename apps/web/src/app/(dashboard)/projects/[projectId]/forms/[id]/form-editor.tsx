@@ -1,6 +1,6 @@
 'use client';
 
-import type { FormVersion, QuestionType, StoredFormDefinition } from '@fieldnotes/shared';
+import type { FormKind, FormVersion, QuestionType, StoredFormDefinition } from '@fieldnotes/shared';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import {
@@ -25,6 +25,8 @@ import { publishAction, saveDraftAction } from '../actions';
 
 interface Props {
   projectId: string;
+  /** Interview guides hold open questions only (answered in a recorded interview). */
+  kind: FormKind;
   formId: string;
   version: number;
   initial: StoredFormDefinition;
@@ -51,14 +53,15 @@ function Errors({ messages }: { messages: string[] }) {
   ) : null;
 }
 
-export function FormEditor({ projectId, formId, version, initial, versions }: Props) {
+export function FormEditor({ projectId, kind, formId, version, initial, versions }: Props) {
+  const types = kind === 'INTERVIEW_GUIDE' ? QUESTION_TYPES.filter((t) => t.type === 'long_text') : QUESTION_TYPES;
   const router = useRouter();
   const locks = useMemo(() => locksFrom(versions), [versions]);
   const [questions, setQuestions] = useState<EditorQuestion[]>(() => fromDefinition(initial));
   const [issues, setIssues] = useState<Issue[]>([]);
   const [notice, setNotice] = useState<Notice>(null);
   const [dirty, setDirty] = useState(false);
-  const [newType, setNewType] = useState<QuestionType>('short_text');
+  const [newType, setNewType] = useState<QuestionType>(kind === 'INTERVIEW_GUIDE' ? 'long_text' : 'short_text');
   const [pending, startTransition] = useTransition();
 
   // Warn before leaving the page with unsaved changes.
@@ -204,7 +207,7 @@ export function FormEditor({ projectId, formId, version, initial, versions }: Pr
                   disabled={idLocked}
                   onChange={(e) => updateQuestion(q.key, { type: e.target.value as QuestionType })}
                 >
-                  {QUESTION_TYPES.map((t) => (
+                  {types.map((t) => (
                     <option key={t.type} value={t.type}>
                       {t.label}
                     </option>
@@ -331,7 +334,7 @@ export function FormEditor({ projectId, formId, version, initial, versions }: Pr
           New question:
         </label>
         <select id="new-question-type" value={newType} onChange={(e) => setNewType(e.target.value as QuestionType)}>
-          {QUESTION_TYPES.map((t) => (
+          {types.map((t) => (
             <option key={t.type} value={t.type}>
               {t.label}
             </option>

@@ -1,4 +1,4 @@
-import type { FormSummary } from '@fieldnotes/shared';
+import { FORM_KIND_LABELS, type FormSummary } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { loginPageUrl } from '../../../../../lib/auth-flow';
@@ -27,6 +27,7 @@ export default async function FormsPage({ params }: { params: Promise<{ projectI
             <thead>
               <tr>
                 <th scope="col">Title</th>
+                <th scope="col">Kind</th>
                 <th scope="col">Latest version</th>
                 <th scope="col">Status</th>
               </tr>
@@ -37,6 +38,7 @@ export default async function FormsPage({ params }: { params: Promise<{ projectI
                   <td>
                     <Link href={`${base}/forms/${form.id}`}>{form.title}</Link>
                   </td>
+                  <td>{FORM_KIND_LABELS[form.kind]}</td>
                   <td>{form.latestVersion ? `v${form.latestVersion.version}` : '-'}</td>
                   <td>
                     {form.latestVersion?.isPublished ? (

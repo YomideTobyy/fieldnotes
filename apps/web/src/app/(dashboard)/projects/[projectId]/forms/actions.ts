@@ -28,6 +28,7 @@ export async function createFormAction(projectId: string, _previous: FormState, 
     await commands.createForm(services().api, accessToken, projectId, {
       title: formData.get('title'),
       description: formData.get('description'),
+      kind: formData.get('kind'),
     }),
   );
   if (result.ok) redirect(`/projects/${projectId}/forms/${result.formId}`);

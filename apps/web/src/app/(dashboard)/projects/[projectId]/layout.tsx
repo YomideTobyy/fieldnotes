@@ -30,6 +30,7 @@ export default async function ProjectLayout({
         <nav className="tabs" aria-label="Project sections">
           {lead && <Link href={`${base}/forms`}>Forms</Link>}
           <Link href={`${base}/submissions`}>{lead ? 'Submissions' : 'My submissions'}</Link>
+          <Link href={`${base}/participants`}>{lead ? 'Participants' : 'My participants'}</Link>
           {lead && <Link href={`${base}/team`}>Team</Link>}
           {lead && <Link href={`${base}/settings`}>Settings</Link>}
         </nav>

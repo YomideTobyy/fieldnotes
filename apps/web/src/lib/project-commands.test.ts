@@ -7,6 +7,7 @@ import {
   removeMember,
   replaceJoinCode,
   setMemberRole,
+  setParticipantPrefix,
   turnOffJoinCode,
   updateProject,
 } from './project-commands';
@@ -86,5 +87,19 @@ describe('project commands', () => {
   it('an ended session is reported as such', async () => {
     const { api } = fakeApi({ status: 401, body: null });
     expect(await replaceJoinCode(api, 't', projectId)).toEqual({ ok: false, sessionEnded: true });
+  });
+
+  it('participant prefix: typed any case, sent upper-case; empty clears it; nonsense never sent', async () => {
+    const { api, calls } = fakeApi({ status: 200, body: [] });
+    expect(await setParticipantPrefix(api, 't', projectId, userId, ' to ')).toEqual({ ok: true });
+    expect(await setParticipantPrefix(api, 't', projectId, userId, '')).toEqual({ ok: true });
+    expect(await setParticipantPrefix(api, 't', projectId, userId, 'T-O')).toMatchObject({ ok: false, issues: [{ path: 'participantPrefix' }] });
+    expect(await setParticipantPrefix(api, 't', 'x', userId, 'TO')).toMatchObject({ ok: false });
+    expect(calls).toEqual([
+      ['PATCH', `/projects/${projectId}/members/${userId}`, { participantPrefix: 'TO' }],
+      ['PATCH', `/projects/${projectId}/members/${userId}`, { participantPrefix: null }],
+    ]);
+    const clash = fakeApi({ status: 409, body: { message: 'Another member of this project already uses the prefix TO.' } });
+    expect(await setParticipantPrefix(clash.api, 't', projectId, userId, 'TO')).toMatchObject({ ok: false, message: expect.stringMatching(/already uses/) });
   });
 });

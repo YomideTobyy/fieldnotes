@@ -1,4 +1,4 @@
-import { createFormSchema, formDefinitionSchema } from '@fieldnotes/shared';
+import { createFormSchema, formDefinitionSchema, formKindSchema } from '@fieldnotes/shared';
 import { z } from 'zod';
 import type { ApiClient, ApiReply } from './api';
 import { editorPath, type Issue } from './form-editing';
@@ -46,11 +46,12 @@ export async function createForm(
   api: ApiClient,
   token: string,
   projectId: unknown,
-  input: { title: unknown; description: unknown },
+  input: { title: unknown; description: unknown; kind?: unknown },
 ): Promise<CommandResult<{ formId: string }>> {
   const base = inProject(projectId);
   if (!base) return invalid('Unknown project.') as CommandResult<{ formId: string }>;
   const parsed = createFormSchema.safeParse({
+    kind: formKindSchema.safeParse(input.kind).data ?? 'SURVEY',
     title: typeof input.title === 'string' ? input.title : '',
     description: typeof input.description === 'string' ? input.description : null,
   });

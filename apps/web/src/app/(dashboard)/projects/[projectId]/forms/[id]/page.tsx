@@ -67,7 +67,7 @@ export default async function FormPage({ params }: { params: Promise<{ projectId
             Edit the questions, save, then publish. Once published, a version never changes: field workers download it,
             and later changes go into a new draft.
           </p>
-          <FormEditor projectId={project.id} formId={form.id} version={draft.version} initial={draft.schemaJson} versions={form.versions} />
+          <FormEditor projectId={project.id} kind={form.kind} formId={form.id} version={draft.version} initial={draft.schemaJson} versions={form.versions} />
         </>
       ) : (
         <>

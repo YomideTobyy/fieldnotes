@@ -24,7 +24,7 @@ describe('form commands', () => {
   it('create: trims, sends, and returns the new id', async () => {
     const { api, calls } = fakeApi({ status: 201, body: { id: formId } });
     expect(await createForm(api, 't', projectId, { title: '  Water  ', description: '' })).toEqual({ ok: true, formId });
-    expect(calls).toEqual([{ method: 'POST', path: `${base}/forms`, body: { title: 'Water', description: null } }]);
+    expect(calls).toEqual([{ method: 'POST', path: `${base}/forms`, body: { kind: 'SURVEY', title: 'Water', description: null } }]);
   });
 
   it('create: an empty title never reaches the API', async () => {
@@ -77,5 +77,12 @@ describe('form commands', () => {
   it('an ended session is reported as such (the page goes to the login)', async () => {
     const { api } = fakeApi({ status: 401, body: { message: 'Unauthorized' } });
     expect(await startDraft(api, 't', projectId, formId)).toEqual({ ok: false, sessionEnded: true });
+  });
+
+  it('create: an interview guide keeps its kind; an unknown kind becomes a survey', async () => {
+    const { api, calls } = fakeApi({ status: 201, body: { id: formId } });
+    await createForm(api, 't', projectId, { title: 'Guide', description: '', kind: 'INTERVIEW_GUIDE' });
+    await createForm(api, 't', projectId, { title: 'Other', description: '', kind: 'ADMIN' });
+    expect(calls.map((c) => (c.body as { kind: string }).kind)).toEqual(['INTERVIEW_GUIDE', 'SURVEY']);
   });
 });

@@ -2,6 +2,7 @@ import { formatJoinCode, PROJECT_ROLE_LABELS, type ProjectMember } from '@fieldn
 import { ActionButton } from '../../../../../components/action-button';
 import { when } from '../../../../../lib/format';
 import { load, requireLead } from '../../../../../lib/server';
+import { PrefixForm } from './prefix-form';
 import {
   removeMemberAction,
   replaceJoinCodeAction,
@@ -64,6 +65,7 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
               <th scope="col">Name</th>
               <th scope="col">Email</th>
               <th scope="col">Role</th>
+              <th scope="col">Participant prefix</th>
               <th scope="col">Joined (UTC)</th>
               <th scope="col">
                 <span className="sr-only">Change</span>
@@ -82,6 +84,9 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
                   </td>
                   <td>{m.email}</td>
                   <td>{PROJECT_ROLE_LABELS[m.role]}</td>
+                  <td>
+                    <PrefixForm projectId={project.id} userId={m.userId} name={m.name} prefix={m.participantPrefix} />
+                  </td>
                   <td>{when(m.joinedAt)}</td>
                   <td className="actions">
                     {lastLead ? (
@@ -117,7 +122,8 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
       </div>
       <p className="muted">
         Research leads manage forms, people and the join code, and see every submission. Field workers collect
-        interviews with the mobile app and see only their own.
+        interviews with the mobile app and see only their own. A participant prefix (e.g. TO) lets someone add
+        participants in the app, numbered TO-001, TO-002...: give each person collecting data their own.
       </p>
     </>
   );

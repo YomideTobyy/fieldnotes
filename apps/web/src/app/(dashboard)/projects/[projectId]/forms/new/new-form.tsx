@@ -17,6 +17,17 @@ export function NewFormForm({ projectId }: { projectId: string }) {
           {state.message}
         </p>
       )}
+      <fieldset className="kind">
+        <legend>What kind of form?</legend>
+        <label className="inline">
+          <input type="radio" name="kind" value="SURVEY" defaultChecked /> Survey questionnaire: questions with answers
+          you fill in (numbers, choices, dates, short text)
+        </label>
+        <label className="inline">
+          <input type="radio" name="kind" value="INTERVIEW_GUIDE" /> Interview guide: open questions you ask in a
+          recorded interview, with your notes and follow-ups
+        </label>
+      </fieldset>
       <label htmlFor="title">Title</label>
       <input id="title" name="title" type="text" maxLength={200} required aria-invalid={Boolean(issue('title'))} />
       {issue('title') && <p className="field-error">{issue('title')}</p>}

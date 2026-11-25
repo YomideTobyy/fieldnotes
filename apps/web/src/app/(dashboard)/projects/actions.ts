@@ -76,6 +76,18 @@ export async function setMemberRoleAction(projectId: string, userId: string, rol
   return settle(await commands.setMemberRole(services().api, accessToken, projectId, userId, role));
 }
 
+/** The prefix form on the Team page (used with useActionState, bound to the member). */
+export async function setPrefixAction(
+  projectId: string,
+  userId: string,
+  _previous: ProjectFormState,
+  formData: FormData,
+): Promise<ProjectFormState> {
+  const { accessToken } = await requireUser();
+  const result = settle(await commands.setParticipantPrefix(services().api, accessToken, projectId, userId, formData.get('prefix')));
+  return asState(result, 'Saved.');
+}
+
 export async function removeMemberAction(projectId: string, userId: string) {
   const { accessToken } = await requireUser();
   return settle(await commands.removeMember(services().api, accessToken, projectId, userId));

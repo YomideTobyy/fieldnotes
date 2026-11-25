@@ -1,0 +1,90 @@
+import type { InterviewView, ParticipantDetail } from '@fieldnotes/shared';
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { z } from 'zod';
+import { when } from '../../../../../../lib/format';
+import { load, requireProject } from '../../../../../../lib/server';
+
+function duration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** One participant: their consent, their surveys and every interview, question by question, with audio and notes. */
+export default async function ParticipantPage({ params }: { params: Promise<{ projectId: string; id: string }> }) {
+  const { projectId, id } = await params;
+  if (!z.uuid().safeParse(id).success) notFound();
+  const { accessToken, project } = await requireProject(projectId);
+  const base = `/projects/${project.id}`;
+  const p = await load<ParticipantDetail>(`${base}/participants/${id}`, accessToken);
+
+  return (
+    <>
+      <p>
+        <Link href={`${base}/participants`}>&larr; Participants</Link>
+      </p>
+      <h2 data-testid="participant-code">{p.code}</h2>
+      <dl className="facts card">
+        <dt>Added by</dt>
+        <dd>{p.createdBy.name}</dd>
+        <dt>Consent given</dt>
+        <dd>{p.consentDate}</dd>
+        <dt>Audio recording</dt>
+        <dd>{p.recordingConsent ? 'Agreed' : 'Not agreed: interviews have notes only'}</dd>
+        {p.consentNote && (
+          <>
+            <dt>How consent was given</dt>
+            <dd>{p.consentNote}</dd>
+          </>
+        )}
+      </dl>
+
+      <h3>Surveys</h3>
+      {p.surveys.length === 0 ? (
+        <p className="muted">No survey yet.</p>
+      ) : (
+        <ul>
+          {p.surveys.map((s) => (
+            <li key={s.id} data-testid="participant-survey">
+              <Link href={`${base}/submissions/${s.id}`}>{`${s.formTitle} (v${s.version})`}</Link>
+              <span className="muted">{` by ${s.enumeratorName}, ${when(s.collectedAt)} UTC`}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h3>Interviews</h3>
+      {p.interviews.length === 0 ? <p className="muted">No interview yet.</p> : p.interviews.map((i) => <Interview key={i.id} base={base} interview={i} />)}
+    </>
+  );
+}
+
+function Interview({ base, interview }: { base: string; interview: InterviewView }) {
+  const minutes = Math.round((Date.parse(interview.endedAt) - Date.parse(interview.startedAt)) / 60_000);
+  return (
+    <section className="card" data-testid="interview">
+      <h4>{`${interview.guideTitle} (v${interview.version})`}</h4>
+      <p className="muted">{`By ${interview.interviewer.name}, ${when(interview.startedAt)} UTC, ${minutes} min`}</p>
+      {interview.entries.map((e) => (
+        <div key={e.key} className={`entry${e.parentKey ? ' follow-up' : ''}`} data-testid="interview-entry">
+          <p>
+            <strong>{e.parentKey ? `Follow-up: ${e.question}` : e.question}</strong>
+          </p>
+          {e.recordings.map((r) =>
+            r.uploaded ? (
+              <figure key={r.id}>
+                <audio controls preload="none" src={`${base}/recordings/${r.id}/audio`} aria-label={`Recording, ${duration(r.durationMs)}`} />
+                <figcaption className="muted">{duration(r.durationMs)}</figcaption>
+              </figure>
+            ) : (
+              <p key={r.id} className="muted">
+                {`Recording (${duration(r.durationMs)}) not uploaded from the phone yet.`}
+              </p>
+            ),
+          )}
+          {e.notes && <p className="notes">{e.notes}</p>}
+        </div>
+      ))}
+    </section>
+  );
+}

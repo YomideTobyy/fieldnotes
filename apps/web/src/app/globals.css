@@ -547,3 +547,42 @@ blockquote {
 td.actions {
   white-space: nowrap;
 }
+
+/* Phase 6: participant prefixes, form kinds, interviews. */
+.prefix-form {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.prefix-form input {
+  width: 5.5rem;
+  text-transform: uppercase;
+}
+fieldset.kind {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.9rem;
+  margin: 0 0 0.8rem;
+}
+fieldset.kind label {
+  display: block;
+  margin: 0.3rem 0;
+}
+.entry {
+  border-left: 3px solid var(--border);
+  padding: 0.2rem 0 0.2rem 0.8rem;
+  margin: 0.8rem 0;
+}
+.entry.follow-up {
+  margin-left: 1.5rem;
+}
+.entry audio {
+  display: block;
+  width: 100%;
+  max-width: 28rem;
+  margin: 0.3rem 0;
+}
+.entry .notes {
+  white-space: pre-wrap;
+}

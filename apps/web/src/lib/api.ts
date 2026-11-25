@@ -32,7 +32,7 @@ export interface ApiClient {
    * An authenticated GET whose body is passed on as a stream (a file
    * download). No overall time limit: a large file may take a while.
    */
-  download(path: string, accessToken: string): Promise<Response>;
+  download(path: string, accessToken: string, headers?: Record<string, string>): Promise<Response>;
 }
 
 export interface ApiReply {
@@ -112,10 +112,10 @@ export function createApiClient(baseUrl: string, fetchImpl: Fetch = fetch): ApiC
       }
       return { status: res.status, body: parsed };
     },
-    async download(path, accessToken) {
+    async download(path, accessToken, headers = {}) {
       try {
         return await fetchImpl(`${baseUrl}${path}`, {
-          headers: { authorization: `Bearer ${accessToken}` },
+          headers: { ...headers, authorization: `Bearer ${accessToken}` },
           cache: 'no-store',
         });
       } catch (error) {
