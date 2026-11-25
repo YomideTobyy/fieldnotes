@@ -3,11 +3,13 @@ import {
   projectSummarySchema,
   publicUserSchema,
   syncFormsResponseSchema,
+  syncParticipantsResponseSchema,
   syncSubmissionsResponseSchema,
   type AuthResponse,
   type ProjectSummary,
   type PublicUser,
   type SyncFormsResponse,
+  type SyncParticipant,
   type SyncSubmissionsResponseParsed,
 } from '@fieldnotes/shared';
 
@@ -68,6 +70,17 @@ export interface ApiClient {
   joinProject(accessToken: string, code: string): Promise<JoinProjectResult | null>;
   /** POST /sync/submissions: one result per interview. null: the token is not accepted. */
   submit(accessToken: string, submissions: unknown[]): Promise<SyncSubmissionsResponseParsed | null>;
+  /** POST /sync/participants (Phase 6): one result per participant. */
+  sendParticipants(accessToken: string, participants: unknown[]): Promise<SyncSubmissionsResponseParsed | null>;
+  /** GET /sync/participants: the participants this account added (e.g. after a reset). */
+  myParticipants(accessToken: string): Promise<SyncParticipant[] | null>;
+  /** POST /sync/interviews: finished recorded interviews (details; audio follows). */
+  sendInterviews(accessToken: string, interviews: unknown[]): Promise<SyncSubmissionsResponseParsed | null>;
+  /**
+   * PUT /sync/recordings/:id: one audio file. 'uploaded' (now or before);
+   * 'rejected' (the server can't take this file: mismatch, too large, gone).
+   */
+  uploadRecording(accessToken: string, id: string, bytes: Uint8Array, mimeType: string): Promise<'uploaded' | 'rejected' | null>;
 }
 
 /**
@@ -170,6 +183,45 @@ export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, tim
       if (res.status === 429) return { refused: 'rate_limited', message: await messageOf(res) };
       if (!res.ok) throw new ServerError(await messageOf(res), res.status);
       return projectSummarySchema.parse(await res.json());
+    },
+    async sendParticipants(accessToken, participants) {
+      const res = await call('/sync/participants', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ participants }),
+      });
+      if (res.status === 401) return null;
+      if (!res.ok) throw new ServerError(await messageOf(res), res.status);
+      return syncSubmissionsResponseSchema.parse(await res.json());
+    },
+    async myParticipants(accessToken) {
+      const res = await call('/sync/participants', { headers: { authorization: `Bearer ${accessToken}` } });
+      if (res.status === 401) return null;
+      if (!res.ok) throw new ServerError(await messageOf(res), res.status);
+      return syncParticipantsResponseSchema.parse(await res.json()).participants;
+    },
+    async sendInterviews(accessToken, interviews) {
+      const res = await call('/sync/interviews', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ interviews }),
+      });
+      if (res.status === 401) return null;
+      if (!res.ok) throw new ServerError(await messageOf(res), res.status);
+      return syncSubmissionsResponseSchema.parse(await res.json());
+    },
+    async uploadRecording(accessToken, id, bytes, mimeType) {
+      const res = await call(`/sync/recordings/${id}`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${accessToken}`, 'content-type': mimeType },
+        body: bytes as unknown as BodyInit,
+      });
+      if (res.status === 401) return null;
+      if (res.ok) return 'uploaded';
+      // 404 (not this account's, or the interview never arrived), 413, 415, 422:
+      // sending the same file again won't help.
+      if ([404, 413, 415, 422].includes(res.status)) return 'rejected';
+      throw new ServerError(await messageOf(res), res.status);
     },
     async submit(accessToken, submissions) {
       const res = await call('/sync/submissions', {

@@ -65,6 +65,10 @@ function fakeServer() {
       return { id: randomUUID(), name: 'Water study', description: null, createdAt: new Date().toISOString(), role: 'COLLECTOR' };
     },
     submit: async () => null,
+    sendParticipants: async () => null,
+    myParticipants: async () => null,
+    sendInterviews: async () => null,
+    uploadRecording: async () => null,
   };
   return {
     api,

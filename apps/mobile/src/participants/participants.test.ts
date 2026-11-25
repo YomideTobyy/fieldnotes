@@ -1,0 +1,317 @@
+import { randomUUID } from 'node:crypto';
+import {
+  syncInterviewItemSchema,
+  syncParticipantItemSchema,
+  type FormDefinition,
+  type SyncFormVersion,
+  type SyncSubmissionsResponseParsed,
+} from '@fieldnotes/shared';
+import { describe, expect, it } from 'vitest';
+import { OfflineError } from '../api/client';
+import { nodeSqlite } from '../db/node-sqlite';
+import { migrate } from '../db/sql';
+import { getVersion, saveVersions, switchServer, type LocalFormVersion } from '../forms/form-store';
+import { finishInterview, saveAnswers, startInterview } from '../interviews/interview-store';
+import { uploadQueued, type UploadItem } from '../interviews/upload';
+import {
+  addParticipant,
+  getParticipant,
+  listParticipants,
+  nextParticipantCode,
+  queuedParticipants,
+  rememberServerParticipants,
+} from './participant-store';
+import {
+  addFollowUp,
+  addRecording,
+  deleteRecording,
+  discardRecordedInterview,
+  finishRecordedInterview,
+  forgetOldRecorded,
+  getRecordedInterview,
+  listRecordings,
+  pendingRecordings,
+  queuedRecordedInterviews,
+  recordedSummary,
+  saveEntries,
+  startRecordedInterview,
+  type RecordedEntry,
+} from './recorded-interview-store';
+import { uploadParticipants, uploadRecordedInterviews, uploadRecordingFiles } from './upload-fieldwork';
+
+const SERVER = 'http://192.168.18.3:3002';
+const TAIWO = randomUUID();
+const SADE = randomUUID();
+const PROJECT = randomUUID();
+
+const surveyDefinition: FormDefinition = {
+  questions: [{ id: 'age', type: 'number', label: 'Age', required: true }],
+};
+const guideDefinition: FormDefinition = {
+  questions: [
+    { id: 'arrival', type: 'long_text', label: 'How did you come to Cape Town?', required: false },
+    { id: 'first_job', type: 'long_text', label: 'How did you find your first job?', required: false },
+    { id: 'now', type: 'long_text', label: 'How do you make a living now?', required: false },
+  ],
+};
+
+function version(kind: SyncFormVersion['kind'], definition: FormDefinition, title: string): SyncFormVersion {
+  return {
+    id: randomUUID(),
+    formId: randomUUID(),
+    projectId: PROJECT,
+    kind,
+    title,
+    version: 1,
+    schemaJson: definition,
+    publishedAt: '2026-11-20T10:00:00.000Z',
+  };
+}
+
+async function setup() {
+  const db = nodeSqlite();
+  await migrate(db);
+  await switchServer(db, SERVER);
+  const s = version('SURVEY', surveyDefinition, 'General questionnaire');
+  const g = version('INTERVIEW_GUIDE', guideDefinition, 'Livelihoods guide');
+  await saveVersions(db, [s, g], SERVER);
+  const survey = (await getVersion(db, s.id)) as LocalFormVersion;
+  const guide = (await getVersion(db, g.id)) as LocalFormVersion;
+  const add = (extra: Partial<Parameters<typeof addParticipant>[1]> = {}) =>
+    addParticipant(db, {
+      serverUrl: SERVER,
+      userId: TAIWO,
+      projectId: PROJECT,
+      prefix: 'TO',
+      serverLast: 0,
+      consentDate: '2026-11-24',
+      recordingConsent: true,
+      consentNote: ' Signed form ',
+      newId: randomUUID,
+      ...extra,
+    });
+  return { db, survey, guide, add };
+}
+
+/** A server answer: every item accepted (or the given indexes refused). */
+function accepted(items: unknown[], refused: number[] = []): SyncSubmissionsResponseParsed {
+  return {
+    results: items.map((item, index) =>
+      refused.includes(index)
+        ? { index, status: 'rejected' as const, errors: [{ code: 'code_taken', path: 'code', message: 'Taken.' }] }
+        : { index, status: 'created' as const, id: (item as { id: string }).id },
+    ),
+  } as SyncSubmissionsResponseParsed;
+}
+
+describe('participants on the phone', () => {
+  it('get the next code after the server\'s and the phone\'s own, with consent kept', async () => {
+    const { db, add } = await setup();
+    expect(await nextParticipantCode(db, { serverUrl: SERVER, projectId: PROJECT, prefix: 'TO', serverLast: 4 })).toBe('TO-005');
+    const first = await add({ serverLast: 4 });
+    expect(first).toMatchObject({ code: 'TO-005', consentDate: '2026-11-24', recordingConsent: true, consentNote: 'Signed form', status: 'queued' });
+    // The phone's own count goes on, even if the server's number is older.
+    expect((await add({ serverLast: 2 })).code).toBe('TO-006');
+    // Another prefix in the same project counts on its own.
+    expect((await add({ prefix: 'SZ', userId: SADE })).code).toBe('SZ-001');
+    expect((await listParticipants(db, { serverUrl: SERVER, userId: TAIWO, projectId: PROJECT })).map((p) => p.code)).toEqual(['TO-005', 'TO-006']);
+  });
+
+  it('cannot be added without a real consent date', async () => {
+    const { add } = await setup();
+    await expect(add({ consentDate: '' })).rejects.toThrow(/day consent was given/);
+    await expect(add({ consentDate: '24/11/2026' })).rejects.toThrow(/day consent was given/);
+  });
+
+  it('are sent once in the shape the server checks, and marked by its answer', async () => {
+    const { db, add } = await setup();
+    const a = await add();
+    const b = await add();
+    const sent: unknown[][] = [];
+    const result = await uploadParticipants(db, TAIWO, async (items) => {
+      sent.push(items);
+      for (const item of items) expect(syncParticipantItemSchema.safeParse(item).success).toBe(true);
+      return accepted(items, [1]);
+    });
+    expect(result).toEqual({ sent: 1, rejected: 1, sessionEnded: false });
+    expect((await getParticipant(db, a.id))?.status).toBe('sent');
+    expect(await getParticipant(db, b.id)).toMatchObject({ status: 'rejected', problems: [{ code: 'code_taken', message: 'Taken.' }] });
+    // Nothing left to send.
+    expect(await queuedParticipants(db, TAIWO)).toEqual([]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('offline or a lost session: they stay queued', async () => {
+    const { db, add } = await setup();
+    await add();
+    await expect(
+      uploadParticipants(db, TAIWO, async () => {
+        throw new OfflineError(SERVER, new Error('no network'));
+      }),
+    ).rejects.toBeInstanceOf(OfflineError);
+    expect(await uploadParticipants(db, TAIWO, async () => null)).toEqual({ sent: 0, rejected: 0, sessionEnded: true });
+    expect(await queuedParticipants(db, TAIWO)).toHaveLength(1);
+  });
+
+  it("the server's list (after a reset) is kept as sent, and numbering continues after it", async () => {
+    const { db, add } = await setup();
+    await rememberServerParticipants(db, SERVER, TAIWO, [
+      { id: randomUUID(), projectId: PROJECT, code: 'TO-007', consentDate: '2026-11-01', recordingConsent: false, consentNote: null, createdAt: '2026-11-01T09:00:00.000Z' },
+    ]);
+    expect(await queuedParticipants(db, TAIWO)).toEqual([]);
+    expect((await add()).code).toBe('TO-008');
+  });
+
+  it('surveys name their participant when sent', async () => {
+    const { db, survey, add } = await setup();
+    const p = await add();
+    const s = await startInterview(db, { userId: TAIWO, version: survey, participantId: p.id, newId: randomUUID });
+    expect(s.participantId).toBe(p.id);
+    await saveAnswers(db, s.id, { age: 30 });
+    await finishInterview(db, s.id, surveyDefinition, { newId: randomUUID });
+    // And one without a participant (no prefix in a project): the field is left out.
+    const anonymous = await startInterview(db, { userId: TAIWO, version: survey, newId: randomUUID });
+    await saveAnswers(db, anonymous.id, { age: 41 });
+    await finishInterview(db, anonymous.id, surveyDefinition, { newId: randomUUID });
+    const sent: UploadItem[] = [];
+    await uploadQueued(db, TAIWO, async (items) => {
+      sent.push(...items);
+      return accepted(items);
+    });
+    expect(sent.find((i) => i.id === s.id)?.participantId).toBe(p.id);
+    expect(sent.find((i) => i.id === anonymous.id)).not.toHaveProperty('participantId');
+  });
+});
+
+describe('recorded interviews on the phone', () => {
+  async function started() {
+    const ctx = await setup();
+    const participant = await ctx.add();
+    const interview = await startRecordedInterview(ctx.db, { userId: TAIWO, participantId: participant.id, guide: ctx.guide, newId: randomUUID, now: new Date('2026-09-30T10:00:00Z') });
+    const take = (entryKey: string, bytes = 1000) =>
+      addRecording(ctx.db, {
+        interviewId: interview.id,
+        entryKey,
+        uri: `file:///recordings/${randomUUID()}.m4a`,
+        mimeType: 'audio/mp4',
+        durationMs: 61_500.4,
+        byteSize: bytes,
+        sha256: 'a'.repeat(64),
+        newId: randomUUID,
+      });
+    return { ...ctx, participant, interview, take };
+  }
+
+  it('start with one entry per guide question, in order', async () => {
+    const { interview } = await started();
+    expect(interview.status).toBe('recording');
+    expect(interview.entries.map((e) => e.questionId)).toEqual(['arrival', 'first_job', 'now']);
+    expect(interview.entries.every((e) => e.parentKey === null && e.notes === '')).toBe(true);
+  });
+
+  it('follow-ups go after their question and its earlier follow-ups', () => {
+    const q = (key: string): RecordedEntry => ({ key, questionId: key, parentKey: null, prompt: null, notes: '' });
+    let entries = [q('a'), q('b')];
+    entries = addFollowUp(entries, 'a', ' Who helped? ', 'f1');
+    entries = addFollowUp(entries, 'f1', 'Your cousin?', 'f2'); // a follow-up of a follow-up
+    entries = addFollowUp(entries, 'a', 'And then?', 'f3');
+    expect(entries.map((e) => e.key)).toEqual(['a', 'f1', 'f2', 'f3', 'b']);
+    expect(entries[1]).toEqual({ key: 'f1', questionId: null, parentKey: 'a', prompt: 'Who helped?', notes: '' });
+  });
+
+  it('finishing leaves out questions not asked, and the result is what the server accepts', async () => {
+    const { db, interview, take } = await started();
+    const [arrival, firstJob] = interview.entries;
+    let entries = interview.entries.map((e) => (e.key === firstJob!.key ? { ...e, notes: 'Laughed' } : e));
+    entries = addFollowUp(entries, arrival!.key, 'Who helped you?', 'f-1');
+    expect(await saveEntries(db, interview.id, entries)).toBe(true);
+    await take('f-1');
+    const thrownAway = await take(arrival!.key);
+    expect(await deleteRecording(db, thrownAway.id)).toBe(true);
+
+    expect(await finishRecordedInterview(db, interview.id, new Date('2026-11-24T10:00:00Z'))).toBe(true);
+    const done = await getRecordedInterview(db, interview.id);
+    // "arrival" stays (its follow-up was asked); "now" was never asked.
+    expect(done?.entries.map((e) => e.key)).toEqual([arrival!.key, 'f-1', firstJob!.key]);
+    expect(done?.status).toBe('queued');
+    // No more changes once finished.
+    expect(await saveEntries(db, interview.id, [])).toBe(false);
+    expect(await deleteRecording(db, (await listRecordings(db, interview.id))[0]!.id)).toBe(false);
+
+    const [queued] = await queuedRecordedInterviews(db, TAIWO);
+    const check = syncInterviewItemSchema.safeParse(queued);
+    expect(check.error?.issues ?? []).toEqual([]);
+    expect(queued?.recordings).toEqual([expect.objectContaining({ entryKey: 'f-1', durationMs: 61_500, byteSize: 1000 })]);
+  });
+
+  it('a phone clock set back never makes an interview end before it started', async () => {
+    const { db, interview } = await started();
+    await saveEntries(db, interview.id, interview.entries.map((e, i) => (i === 0 ? { ...e, notes: 'Quiet' } : e)));
+    await finishRecordedInterview(db, interview.id, new Date('2026-01-01T00:00:00Z'));
+    expect((await getRecordedInterview(db, interview.id))?.endedAt).toBe(interview.startedAt);
+  });
+
+  it('nothing asked: nothing to finish; discarding removes it and returns the files to delete', async () => {
+    const { db, interview, take } = await started();
+    expect(await finishRecordedInterview(db, interview.id)).toBe(false);
+    const t = await take(interview.entries[0]!.key);
+    expect((await discardRecordedInterview(db, interview.id)).map((r) => r.uri)).toEqual([t.uri]);
+    expect(await getRecordedInterview(db, interview.id)).toBeNull();
+    expect(await listRecordings(db, interview.id)).toEqual([]);
+  });
+
+  it('send the details first, then each audio file of the ones the server took', async () => {
+    const { db, interview, take } = await started();
+    const key = interview.entries[0]!.key;
+    const ok = await take(key);
+    const gone = await take(key);
+    const refused = await take(key);
+    await finishRecordedInterview(db, interview.id);
+
+    // Before the details are sent, no audio goes.
+    expect(await pendingRecordings(db, TAIWO)).toEqual([]);
+    expect(await uploadRecordedInterviews(db, TAIWO, async (items) => accepted(items))).toEqual({ sent: 1, rejected: 0, sessionEnded: false });
+    expect(await recordedSummary(db, TAIWO)).toMatchObject({ waiting: 0, audioWaiting: 3 });
+
+    const put: string[] = [];
+    const result = await uploadRecordingFiles(
+      db,
+      TAIWO,
+      async (uri) => {
+        if (uri === gone.uri) throw new Error('missing');
+        return new Uint8Array([1, 2, 3]);
+      },
+      async (id) => {
+        put.push(id);
+        return id === refused.id ? 'rejected' : 'uploaded';
+      },
+    );
+    expect(result).toEqual({ sent: 1, rejected: 2, sessionEnded: false });
+    expect(put).toEqual([ok.id, refused.id]);
+    expect((await listRecordings(db, interview.id)).map((r) => r.status)).toEqual(['uploaded', 'failed', 'failed']);
+    expect((await recordedSummary(db, TAIWO)).audioWaiting).toBe(0);
+  });
+
+  it('a lost session stops the audio uploads, leaving the rest for later', async () => {
+    const { db, interview, take } = await started();
+    await take(interview.entries[0]!.key);
+    await finishRecordedInterview(db, interview.id);
+    await uploadRecordedInterviews(db, TAIWO, async (items) => accepted(items));
+    expect(await uploadRecordingFiles(db, TAIWO, async () => new Uint8Array([1]), async () => null)).toEqual({ sent: 0, rejected: 0, sessionEnded: true });
+    expect(await pendingRecordings(db, TAIWO)).toHaveLength(1);
+  });
+
+  it('after 30 days, sent interviews with every file uploaded are removed from the phone', async () => {
+    const { db, interview, take } = await started();
+    const t = await take(interview.entries[0]!.key);
+    await finishRecordedInterview(db, interview.id, new Date('2026-10-01T10:00:00Z'));
+    await uploadRecordedInterviews(db, TAIWO, async (items) => accepted(items));
+    // Not while the audio is still waiting.
+    expect(await forgetOldRecorded(db, new Date('2026-11-24T10:00:00Z'))).toEqual([]);
+    await uploadRecordingFiles(db, TAIWO, async () => new Uint8Array([1]), async () => 'uploaded');
+    // Not too soon.
+    expect(await forgetOldRecorded(db, new Date('2026-10-15T10:00:00Z'))).toEqual([]);
+    expect(await forgetOldRecorded(db, new Date('2026-11-24T10:00:00Z'))).toEqual([t.uri]);
+    expect(await getRecordedInterview(db, interview.id)).toBeNull();
+  });
+});

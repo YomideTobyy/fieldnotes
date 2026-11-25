@@ -25,6 +25,14 @@
       "expo-status-bar",
       "expo-sqlite",
       [
+        "expo-audio",
+        {
+          "microphonePermission": "FieldNotes records interviews, only when you tap Record and only with the participant's consent.",
+          "recordAudioAndroid": true,
+          "enableBackgroundRecording": false
+        }
+      ],
+      [
         "expo-build-properties",
         {
           "android": {

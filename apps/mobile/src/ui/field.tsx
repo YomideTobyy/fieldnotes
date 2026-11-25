@@ -1,4 +1,4 @@
-import { Text, TextInput, View, type TextInputProps } from 'react-native';
+import { Pressable, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { usePalette, useStyles } from './theme';
 
 /**
@@ -31,5 +31,22 @@ export function ProblemBox({ problem, testID }: { problem: Problem; testID: stri
       </Text>
       <Text style={styles.errorText}>{problem.detail}</Text>
     </View>
+  );
+}
+
+/** A tick box: the whole row can be tapped. */
+export function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange(next: boolean): void }) {
+  const styles = useStyles();
+  return (
+    <Pressable
+      style={[styles.option, checked && styles.optionSelected]}
+      onPress={() => onChange(!checked)}
+      accessibilityRole="checkbox"
+      accessibilityLabel={label}
+      accessibilityState={{ checked }}
+    >
+      <View style={styles.optionMark}>{checked && <Text style={styles.optionMarkText}>✓</Text>}</View>
+      <Text style={styles.optionText}>{label}</Text>
+    </Pressable>
   );
 }

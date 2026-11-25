@@ -15,6 +15,8 @@ import type { SqlDb } from '../db/sql';
 export interface UploadItem {
   id: string;
   formVersionId: string;
+  /** The participant the survey is about (Phase 6); left out when none. */
+  participantId?: string;
   answers: unknown;
   collectedAt: string;
 }
@@ -74,17 +76,19 @@ interface QueuedRow {
   form_version_id: string;
   answers: string;
   finished_at: string;
+  participant_id: string | null;
 }
 
 async function queued(db: SqlDb, userId: string): Promise<UploadItem[]> {
   const rows = await db.getAllAsync<QueuedRow>(
-    `SELECT id, form_version_id, answers, finished_at FROM interviews
+    `SELECT id, form_version_id, answers, finished_at, participant_id FROM interviews
      WHERE user_id = ? AND status = 'queued' ORDER BY finished_at, id`,
     userId,
   );
   return rows.map((row) => ({
     id: row.id,
     formVersionId: row.form_version_id,
+    ...(row.participant_id ? { participantId: row.participant_id } : {}),
     answers: JSON.parse(row.answers) as unknown,
     collectedAt: row.finished_at,
   }));

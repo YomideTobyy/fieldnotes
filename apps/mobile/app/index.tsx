@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSession, useSessionState } from '../src/auth/session-context';
 import { useForms, type FormsStatus } from '../src/forms/forms-context';
 import { KEEP_SENT_DAYS, type Interview } from '../src/interviews/interview-store';
-import { useInterviews, type SendStatus } from '../src/interviews/interviews-context';
+import { useInterviews, type FieldworkSummary, type SendStatus } from '../src/interviews/interviews-context';
 import { usePalette, useStyles } from '../src/ui/theme';
 
 /** "24 Nov, 10:32" in the phone's own time zone. */
@@ -52,6 +52,17 @@ function sendText(queued: number, status: SendStatus): string {
   }
 }
 
+/** Participants, recorded interviews and audio waiting to send (Phase 6), or null when none. */
+function fieldworkText(f: FieldworkSummary): string | null {
+  const parts = [
+    f.participantsWaiting > 0 ? plural(f.participantsWaiting, 'participant', 'participants') : null,
+    f.waiting > 0 ? plural(f.waiting, 'recorded interview', 'recorded interviews') : null,
+    f.audioWaiting > 0 ? plural(f.audioWaiting, 'audio recording', 'audio recordings') : null,
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  return `Also waiting to send: ${parts.join(', ')}.`;
+}
+
 /** Home: interviews in progress and waiting to send, the forms, and who is signed in. */
 export default function Home() {
   const session = useSession();
@@ -73,7 +84,16 @@ export default function Home() {
 
   const updating = formsStatus.kind === 'updating';
   const sending = interviews.sendStatus.kind === 'sending';
-  const unsent = interviews.drafts.length + interviews.rejected.length + interviews.queued;
+  const fieldwork = interviews.fieldwork;
+  const unsent =
+    interviews.drafts.length +
+    interviews.rejected.length +
+    interviews.queued +
+    fieldwork.participantsWaiting +
+    fieldwork.inProgress +
+    fieldwork.waiting +
+    fieldwork.audioWaiting;
+  const fieldworkWaiting = fieldworkText(fieldwork);
   const problemStatus = (kind: string) => kind === 'offline' || kind === 'error';
 
   const refresh = async () => {
@@ -107,12 +127,23 @@ export default function Home() {
           >
             {sendText(interviews.queued, interviews.sendStatus)}
           </Text>
+          {fieldworkWaiting && (
+            <Text style={styles.muted} testID="fieldwork-status">
+              {fieldworkWaiting}
+            </Text>
+          )}
+          {fieldwork.inProgress > 0 && (
+            <Text style={styles.muted}>{`${plural(fieldwork.inProgress, 'recorded interview', 'recorded interviews')} not finished (open the participant to continue).`}</Text>
+          )}
+          {fieldwork.rejected > 0 && (
+            <Text style={styles.warning}>{`${plural(fieldwork.rejected, 'recorded interview was', 'recorded interviews were')} not accepted by the server: ask your research lead.`}</Text>
+          )}
           {interviews.sent > 0 && (
             <Text style={styles.muted} testID="sent-count">
               {`Sent from this phone (last ${KEEP_SENT_DAYS} days): ${interviews.sent}`}
             </Text>
           )}
-          {interviews.queued > 0 && (
+          {(interviews.queued > 0 || fieldworkWaiting) && (
             <Pressable
               style={styles.secondaryButton}
               onPress={() => void interviews.sendNow()}
@@ -161,15 +192,36 @@ export default function Home() {
           <Text style={styles.muted}>No published forms in your projects yet. Connect, then tap "Update forms".</Text>
         )}
         {/* Each project, with its forms (one account can be in several). */}
+        {/* With a participant prefix, surveys and interviews are done with a
+            participant (consent first). Without one, surveys are filled in
+            on their own, as before Phase 6. */}
         {projects.map((project) => {
           const own = forms.filter((f) => f.projectId === project.id);
+          const surveys = own.filter((f) => f.kind === 'SURVEY');
+          const withParticipants = project.participantPrefix !== null;
           return (
             <View key={project.id} style={{ gap: 8 }} testID="project-section">
               <Text style={styles.label} accessibilityRole="header" testID="project-heading">
                 {`${project.name} · ${PROJECT_ROLE_LABELS[project.role]}`}
               </Text>
-              {own.length === 0 && <Text style={styles.muted}>No published forms yet.</Text>}
-              {own.map((form) => (
+              <Link href={{ pathname: '/projects/[projectId]', params: { projectId: project.id } }} asChild>
+                <Pressable
+                  style={withParticipants ? styles.button : styles.secondaryButton}
+                  accessibilityRole="link"
+                  accessibilityLabel={`Participants in ${project.name}`}
+                  testID="participants-link"
+                >
+                  <Text style={withParticipants ? styles.buttonText : styles.secondaryButtonText}>
+                    {withParticipants ? 'Participants: surveys and interviews' : 'Participants'}
+                  </Text>
+                </Pressable>
+              </Link>
+              {withParticipants ? (
+                <Text style={styles.muted}>{`Add a participant (with their consent), then fill in surveys and record interviews with them. Your codes: ${project.participantPrefix}-001, ${project.participantPrefix}-002...`}</Text>
+              ) : (
+                <>
+                  {surveys.length === 0 && <Text style={styles.muted}>No published surveys yet.</Text>}
+                  {surveys.map((form) => (
                 <Link key={form.formId} href={{ pathname: '/forms/[versionId]', params: { versionId: form.versionId } }} asChild>
                   <Pressable style={styles.card} accessibilityRole="button" accessibilityLabel={form.title} testID="form-card">
                     <Text style={styles.cardTitle}>{form.title}</Text>
@@ -178,7 +230,9 @@ export default function Home() {
                     </Text>
                   </Pressable>
                 </Link>
-              ))}
+                  ))}
+                </>
+              )}
             </View>
           );
         })}

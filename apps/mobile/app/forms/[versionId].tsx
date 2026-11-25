@@ -77,6 +77,11 @@ export default function FormScreen() {
               <Text style={styles.muted} testID="form-project">{`Project: ${form.projectName}`}</Text>
             ) : null}
             <Text style={styles.muted}>{`Version ${form.version} · saved on this phone, works offline`}</Text>
+            {form.kind === 'INTERVIEW_GUIDE' ? (
+              <View style={styles.note}>
+                <Text style={styles.noteText}>This is an interview guide: start a recorded interview from a participant.</Text>
+              </View>
+            ) : (
             <Pressable
               style={styles.button}
               onPress={start}
@@ -87,6 +92,7 @@ export default function FormScreen() {
             >
               {starting ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>Start interview</Text>}
             </Pressable>
+            )}
             <Text style={styles.sectionTitle}>Questions</Text>
             {(form.definition.questions as Question[]).map((q, index) => (
               <View key={q.id} style={styles.card} testID="question-preview">

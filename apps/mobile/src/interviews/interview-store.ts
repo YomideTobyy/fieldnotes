@@ -37,6 +37,8 @@ export interface Interview {
   formVersion: number;
   /** The project the form belongs to (its name when the interview was started). */
   projectName: string;
+  /** The participant this survey is about (Phase 6), or null. */
+  participantId: string | null;
   answers: Answers;
   status: InterviewStatus;
   startedAt: string;
@@ -53,6 +55,7 @@ interface Row {
   form_title: string;
   form_version: number;
   project_name: string;
+  participant_id: string | null;
   answers: string;
   status: InterviewStatus;
   started_at: string;
@@ -79,6 +82,7 @@ function toInterview(row: Row): Interview {
     formTitle: row.form_title,
     formVersion: row.form_version,
     projectName: row.project_name,
+    participantId: row.participant_id ?? null,
     answers: parseJson<Answers>(row.answers, {}),
     status: row.status,
     startedAt: row.started_at,
@@ -92,19 +96,20 @@ function toInterview(row: Row): Interview {
 /** Starts a new, empty interview of `version` for `userId`. */
 export async function startInterview(
   db: SqlDb,
-  input: { userId: string; version: LocalFormVersion; newId: () => string; now?: Date },
+  input: { userId: string; version: LocalFormVersion; participantId?: string | null; newId: () => string; now?: Date },
 ): Promise<Interview> {
   const id = input.newId().toLowerCase();
   const at = (input.now ?? new Date()).toISOString();
   await db.runAsync(
-    `INSERT INTO interviews (id, user_id, form_version_id, form_title, form_version, project_name, answers, status, started_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, '{}', 'draft', ?, ?)`,
+    `INSERT INTO interviews (id, user_id, form_version_id, form_title, form_version, project_name, participant_id, answers, status, started_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 'draft', ?, ?)`,
     id,
     input.userId,
     input.version.versionId,
     input.version.title,
     input.version.version,
     input.version.projectName,
+    input.participantId ?? null,
     at,
     at,
   );
@@ -233,6 +238,12 @@ export async function summary(db: SqlDb, userId: string): Promise<InterviewSumma
     sent: count('sent'),
     otherAccounts: others?.n ?? 0,
   };
+}
+
+/** The surveys filled in for a participant on this phone, newest first. */
+export async function surveysOf(db: SqlDb, participantId: string): Promise<Interview[]> {
+  const rows = await db.getAllAsync<Row>('SELECT * FROM interviews WHERE participant_id = ? ORDER BY started_at DESC', participantId);
+  return rows.map(toInterview);
 }
 
 /** Interviews of `userId` not sent yet (drafts, waiting, refused). */

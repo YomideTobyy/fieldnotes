@@ -1,0 +1,470 @@
+import type { FormDefinition } from '@fieldnotes/shared';
+import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioPlayer, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import * as Crypto from 'expo-crypto';
+import { useKeepAwake } from 'expo-keep-awake';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSessionState } from '../../src/auth/session-context';
+import { getVersion, type LocalFormVersion } from '../../src/forms/form-store';
+import { useDb } from '../../src/forms/forms-context';
+import { useInterviews } from '../../src/interviews/interviews-context';
+import { deleteRecordingFile, keepRecording, RECORDING_OPTIONS } from '../../src/participants/audio-files';
+import { getParticipant, type Participant } from '../../src/participants/participant-store';
+import {
+  addFollowUp,
+  addRecording,
+  deleteRecording,
+  discardRecordedInterview,
+  finishRecordedInterview,
+  getRecordedInterview,
+  listRecordings,
+  saveEntries,
+  type LocalRecording,
+  type RecordedEntry,
+  type RecordedInterview,
+} from '../../src/participants/recorded-interview-store';
+import { ProblemBox } from '../../src/ui/field';
+import { usePalette, useStyles } from '../../src/ui/theme';
+
+const SAVE_DELAY_MS = 300;
+
+/** 75000 -> "1:15" */
+function clock(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** Keeps the screen on while it is shown (a locked phone would stop the recording). */
+function KeepAwake() {
+  useKeepAwake('recording');
+  return null;
+}
+
+/**
+ * A recorded interview, one question at a time: record the answer (one or
+ * more takes), type short notes, add follow-up questions as they come up.
+ * Everything is saved on the phone as it happens.
+ */
+export default function RecordedInterviewScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const interviewId = String(id);
+  const db = useDb();
+  const state = useSessionState();
+  const interviews = useInterviews();
+  const reloadLists = useRef(interviews.reload);
+  reloadLists.current = interviews.reload;
+  const styles = useStyles();
+  const palette = usePalette();
+
+  const [interview, setInterview] = useState<RecordedInterview | null | undefined>(undefined);
+  const [guide, setGuide] = useState<LocalFormVersion | null>(null);
+  const [participant, setParticipant] = useState<Participant | null>(null);
+  const [entries, setEntries] = useState<RecordedEntry[]>([]);
+  const [recordings, setRecordings] = useState<LocalRecording[]>([]);
+  const [index, setIndex] = useState(0);
+  const [followUp, setFollowUp] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<'finish' | 'discard' | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const recorder = useAudioRecorder(RECORDING_OPTIONS);
+  const recorderState = useAudioRecorderState(recorder, 500);
+  const player = useAudioPlayer(null);
+  /** The entry being recorded right now, or null. */
+  const [recordingKey, setRecordingKey] = useState<string | null>(null);
+  const recordingStarted = useRef(0);
+
+  // Notes wait here until saved (like a survey's answers).
+  const pending = useRef<RecordedEntry[] | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flush = useCallback(async () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const toSave = pending.current;
+    pending.current = null;
+    if (toSave) await saveEntries(db, interviewId, toSave);
+  }, [db, interviewId]);
+
+  useEffect(() => {
+    void (async () => {
+      const found = await getRecordedInterview(db, interviewId);
+      setInterview(found);
+      if (!found) return;
+      setEntries(found.entries);
+      setRecordings(await listRecordings(db, interviewId));
+      setGuide(await getVersion(db, found.formVersionId));
+      setParticipant(await getParticipant(db, found.participantId));
+    })();
+    return () => void flush();
+  }, [db, interviewId, flush]);
+
+  if (state.status === 'signed_out') return <Redirect href="/sign-in" />;
+  if (interview === undefined) {
+    return (
+      <View style={[styles.screen, { justifyContent: 'center' }]}>
+        <ActivityIndicator color={palette.accent} />
+      </View>
+    );
+  }
+
+  const editable = interview?.status === 'recording';
+  const mayRecord = participant?.recordingConsent === true;
+  const questions = (guide?.definition as FormDefinition | undefined)?.questions ?? [];
+  const entry = entries[Math.min(index, entries.length - 1)];
+  const questionNumber = (e: RecordedEntry) => questions.findIndex((q) => q.id === e.questionId) + 1;
+  const textOf = (e: RecordedEntry) => (e.questionId ? (questions.find((q) => q.id === e.questionId)?.label ?? e.questionId) : (e.prompt ?? ''));
+  const titleOf = (e: RecordedEntry) => (e.questionId ? `Question ${questionNumber(e)}` : 'Follow-up');
+  const takes = entry ? recordings.filter((r) => r.entryKey === entry.key) : [];
+  const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
+
+  function changeEntries(next: RecordedEntry[]) {
+    setEntries(next);
+    pending.current = next;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
+  }
+
+  async function startRecording() {
+    if (!entry || recordingKey) return;
+    setProblem(null);
+    const permission = await requestRecordingPermissionsAsync();
+    if (!permission.granted) {
+      setProblem('The app may not use the microphone. Allow it in the phone\'s settings, then try again.');
+      return;
+    }
+    try {
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      recordingStarted.current = Date.now();
+      setRecordingKey(entry.key);
+    } catch (error) {
+      setProblem(`Couldn't start recording: ${(error as Error).message}`);
+    }
+  }
+
+  async function stopRecording() {
+    const key = recordingKey;
+    if (!key) return;
+    const durationMs = recorder.getStatus().durationMillis || Date.now() - recordingStarted.current;
+    setRecordingKey(null);
+    try {
+      await recorder.stop();
+      const uri = recorder.uri;
+      if (!uri) throw new Error('the phone gave no file');
+      const recordingId = Crypto.randomUUID().toLowerCase();
+      const kept = await keepRecording(uri, recordingId);
+      if (kept.byteSize === 0) throw new Error('the recording is empty');
+      await addRecording(db, {
+        interviewId,
+        entryKey: key,
+        uri: kept.uri,
+        mimeType: kept.mimeType,
+        durationMs,
+        byteSize: kept.byteSize,
+        sha256: kept.sha256,
+        newId: () => recordingId,
+      });
+      setRecordings(await listRecordings(db, interviewId));
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    } catch (error) {
+      setProblem(`The recording could not be saved: ${(error as Error).message}`);
+    }
+  }
+
+  async function go(next: number) {
+    if (recordingKey) await stopRecording();
+    setFollowUp(null);
+    setConfirm(null);
+    setIndex(Math.max(0, Math.min(entries.length - 1, next)));
+  }
+
+  async function addFollowUpQuestion() {
+    if (!entry || !followUp?.trim()) return;
+    if (recordingKey) await stopRecording();
+    const key = `f-${Crypto.randomUUID().slice(0, 8)}`;
+    const next = addFollowUp(entries, entry.key, followUp, key);
+    changeEntries(next);
+    await flush();
+    setFollowUp(null);
+    setIndex(next.findIndex((e) => e.key === key));
+  }
+
+  async function removeTake(take: LocalRecording) {
+    if (await deleteRecording(db, take.id)) deleteRecordingFile(take.uri);
+    setRecordings(await listRecordings(db, interviewId));
+  }
+
+  function play(take: LocalRecording) {
+    player.replace({ uri: take.uri });
+    player.play();
+  }
+
+  async function finish() {
+    if (recordingKey) await stopRecording();
+    setBusy(true);
+    await flush();
+    const ok = await finishRecordedInterview(db, interviewId);
+    setBusy(false);
+    if (!ok) {
+      setConfirm(null);
+      setProblem('Nothing recorded or noted yet. Record or note at least one answer, or discard the interview.');
+      return;
+    }
+    interviews.setLastFinished(interview?.guideTitle ?? null);
+    await reloadLists.current();
+    void interviews.sendNow();
+    back();
+  }
+
+  async function discard() {
+    if (recordingKey) {
+      await recorder.stop().catch(() => undefined);
+      setRecordingKey(null);
+    }
+    if (timer.current) clearTimeout(timer.current);
+    pending.current = null;
+    for (const take of await discardRecordedInterview(db, interviewId)) deleteRecordingFile(take.uri);
+    await reloadLists.current();
+    back();
+  }
+
+  return (
+    <SafeAreaView style={styles.screen}>
+      {recordingKey && <KeepAwake />}
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel="Back"
+          disabled={recordingKey !== null}
+          onPress={async () => {
+            await flush();
+            back();
+          }}
+        >
+          <Text style={styles.link}>{recordingKey ? 'Stop recording before leaving' : '‹ Back'}</Text>
+        </Pressable>
+
+        {!interview || !guide || !entry ? (
+          <Text style={styles.text}>
+            {interview ? 'The interview guide is not on the phone any more.' : 'This interview is not on the phone any more.'}
+          </Text>
+        ) : (
+          <>
+            <Text style={styles.title} accessibilityRole="header">
+              {interview.guideTitle}
+            </Text>
+            <Text style={styles.muted}>
+              {`${participant?.code ?? ''} · ${
+                editable
+                  ? 'saved on this phone as you go'
+                  : interview.status === 'queued'
+                    ? 'finished, waiting to send'
+                    : interview.status === 'sent'
+                      ? 'sent'
+                      : 'not accepted by the server'
+              }`}
+            </Text>
+            {editable && !mayRecord && (
+              <View style={styles.note} testID="notes-only">
+                <Text style={styles.noteText}>This participant did not agree to be recorded: type notes only.</Text>
+              </View>
+            )}
+            {interview.status === 'rejected' && (
+              <ProblemBox
+                problem={{ title: 'The server did not accept this interview', detail: interview.problems.map((p) => p.message).join(' ') }}
+                testID="recorded-rejected"
+              />
+            )}
+            {problem && <ProblemBox problem={{ title: 'Something needs attention', detail: problem }} testID="recorder-problem" />}
+
+            {/* The current question */}
+            <View style={styles.questionCard} testID="entry">
+              <Text style={styles.muted}>{`${titleOf(entry)} · ${index + 1} of ${entries.length}`}</Text>
+              {entry.parentKey && <Text style={styles.muted}>{`Following up: ${textOf(entries.find((e) => e.key === entry.parentKey) ?? entry)}`}</Text>}
+              <Text style={styles.cardTitle} testID="entry-text">
+                {textOf(entry)}
+              </Text>
+
+              {editable && mayRecord && (
+                <Pressable
+                  style={[styles.button, recordingKey ? { backgroundColor: palette.danger } : null]}
+                  onPress={() => void (recordingKey ? stopRecording() : startRecording())}
+                  accessibilityRole="button"
+                  accessibilityLabel={recordingKey ? 'Stop recording' : 'Record answer'}
+                >
+                  <Text style={[styles.buttonText, recordingKey ? { color: palette.dangerBg } : null]}>
+                    {recordingKey ? `■ Stop recording  ${clock(recorderState.durationMillis)}` : '● Record answer'}
+                  </Text>
+                </Pressable>
+              )}
+              {takes.map((take, n) => (
+                <View key={take.id} style={styles.row} testID="take">
+                  <Text style={[styles.text, { flexGrow: 1 }]}>{`Recording ${n + 1} · ${clock(take.durationMs)}`}</Text>
+                  <Pressable onPress={() => play(take)} accessibilityRole="button" accessibilityLabel={`Play recording ${n + 1}`}>
+                    <Text style={styles.link}>Play</Text>
+                  </Pressable>
+                  {editable && (
+                    <Pressable onPress={() => void removeTake(take)} accessibilityRole="button" accessibilityLabel={`Delete recording ${n + 1}`}>
+                      <Text style={[styles.link, { color: palette.danger }]}>Delete</Text>
+                    </Pressable>
+                  )}
+                </View>
+              ))}
+
+              <Text style={styles.label}>Notes and observations</Text>
+              {editable ? (
+                <TextInput
+                  style={[styles.input, { minHeight: 80, textAlignVertical: 'top' }]}
+                  multiline
+                  value={entry.notes}
+                  placeholder="Short notes: tone, gestures, what to follow up"
+                  placeholderTextColor={palette.muted}
+                  accessibilityLabel="Notes and observations"
+                  maxLength={5000}
+                  onChangeText={(notes) => changeEntries(entries.map((e) => (e.key === entry.key ? { ...e, notes } : e)))}
+                />
+              ) : (
+                <Text style={styles.text}>{entry.notes || '—'}</Text>
+              )}
+
+              {editable &&
+                (followUp === null ? (
+                  <Pressable onPress={() => setFollowUp('')} accessibilityRole="button" accessibilityLabel="Add a follow-up question">
+                    <Text style={styles.link}>+ Follow-up question</Text>
+                  </Pressable>
+                ) : (
+                  <>
+                    <TextInput
+                      style={styles.input}
+                      value={followUp}
+                      onChangeText={setFollowUp}
+                      placeholder="What did you ask?"
+                      placeholderTextColor={palette.muted}
+                      accessibilityLabel="Follow-up question"
+                      maxLength={1000}
+                      autoFocus
+                    />
+                    <View style={styles.row}>
+                      <Pressable
+                        style={[styles.secondaryButton, { flexGrow: 1 }]}
+                        onPress={() => setFollowUp(null)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Cancel follow-up"
+                      >
+                        <Text style={styles.secondaryButtonText}>Cancel</Text>
+                      </Pressable>
+                      <Pressable
+                        style={[styles.button, { flexGrow: 1 }]}
+                        onPress={() => void addFollowUpQuestion()}
+                        disabled={!followUp.trim()}
+                        accessibilityRole="button"
+                        accessibilityLabel="Add follow-up"
+                      >
+                        <Text style={styles.buttonText}>Add follow-up</Text>
+                      </Pressable>
+                    </View>
+                  </>
+                ))}
+            </View>
+
+            <View style={styles.row}>
+              <Pressable
+                style={[styles.secondaryButton, { flexGrow: 1 }]}
+                onPress={() => void go(index - 1)}
+                disabled={index === 0}
+                accessibilityRole="button"
+                accessibilityLabel="Previous question"
+                accessibilityState={{ disabled: index === 0 }}
+              >
+                <Text style={[styles.secondaryButtonText, index === 0 && { color: palette.muted }]}>‹ Previous</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.secondaryButton, { flexGrow: 1 }]}
+                onPress={() => void go(index + 1)}
+                disabled={index >= entries.length - 1}
+                accessibilityRole="button"
+                accessibilityLabel="Next question"
+                accessibilityState={{ disabled: index >= entries.length - 1 }}
+              >
+                <Text style={[styles.secondaryButtonText, index >= entries.length - 1 && { color: palette.muted }]}>Next ›</Text>
+              </Pressable>
+            </View>
+
+            {/* Every question at a glance: jump to any. */}
+            <Text style={styles.sectionTitle}>All questions</Text>
+            {entries.map((e, n) => {
+              const recorded = recordings.some((r) => r.entryKey === e.key);
+              return (
+                <Pressable
+                  key={e.key}
+                  style={[styles.option, n === index && styles.optionSelected, e.parentKey ? { marginLeft: 24 } : null]}
+                  onPress={() => void go(n)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Go to ${titleOf(e)}: ${textOf(e)}`}
+                >
+                  <Text style={styles.optionText}>
+                    {`${e.parentKey ? '↳ ' : `${questionNumber(e)}. `}${textOf(e)}${recorded ? '  ●' : ''}${e.notes.trim() ? '  ✎' : ''}`}
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            {editable &&
+              (confirm === 'finish' ? (
+                <View style={styles.note} testID="confirm-finish">
+                  <Text style={styles.noteText}>
+                    Finish the interview? Questions with no recording, notes or follow-up are left out as not asked. It
+                    can't be changed afterwards.
+                  </Text>
+                  <View style={styles.row}>
+                    <Pressable style={[styles.secondaryButton, { flexGrow: 1 }]} onPress={() => setConfirm(null)} accessibilityRole="button" accessibilityLabel="Not yet">
+                      <Text style={styles.secondaryButtonText}>Not yet</Text>
+                    </Pressable>
+                    <Pressable
+                      style={[styles.button, { flexGrow: 1 }]}
+                      onPress={() => void finish()}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel="Yes, finish"
+                    >
+                      {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>Yes, finish</Text>}
+                    </Pressable>
+                  </View>
+                </View>
+              ) : confirm === 'discard' ? (
+                <View style={styles.errorBox} testID="confirm-discard">
+                  <Text style={styles.errorTitle}>Discard this interview?</Text>
+                  <Text style={styles.errorText}>Its recordings and notes are removed from this phone. This can't be undone.</Text>
+                  <View style={styles.row}>
+                    <Pressable
+                      style={[styles.button, { flexGrow: 1, backgroundColor: palette.danger }]}
+                      onPress={() => void discard()}
+                      accessibilityRole="button"
+                      accessibilityLabel="Yes, discard it"
+                    >
+                      <Text style={[styles.buttonText, { color: palette.dangerBg }]}>Yes, discard it</Text>
+                    </Pressable>
+                    <Pressable style={[styles.secondaryButton, { flexGrow: 1 }]} onPress={() => setConfirm(null)} accessibilityRole="button" accessibilityLabel="Keep it">
+                      <Text style={styles.secondaryButtonText}>Keep it</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : (
+                <>
+                  <Pressable style={styles.button} onPress={() => setConfirm('finish')} accessibilityRole="button" accessibilityLabel="Finish interview">
+                    <Text style={styles.buttonText}>Finish interview</Text>
+                  </Pressable>
+                  <Pressable onPress={() => setConfirm('discard')} accessibilityRole="button" accessibilityLabel="Discard interview">
+                    <Text style={[styles.link, { color: palette.danger, textAlign: 'center' }]}>Discard interview</Text>
+                  </Pressable>
+                </>
+              ))}
+          </>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
