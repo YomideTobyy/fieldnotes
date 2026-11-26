@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import {
   BadRequestException,
+  ConflictException,
   GoneException,
   HttpException,
   HttpStatus,
@@ -21,6 +22,9 @@ import {
   interviewZipFileName,
   parseParticipantCode,
   recordingFileName,
+  transcriptFileName,
+  type SaveTranscriptInput,
+  type TranscriptView,
   syncInterviewItemSchema,
   syncParticipantItemSchema,
   type FormDefinition,
@@ -71,6 +75,10 @@ function recordingNames(
     );
   }
   return names;
+}
+
+function toTranscriptView(t: { text: string; updatedAt: Date; updatedBy: { id: string; name: string } }): TranscriptView {
+  return { text: t.text, updatedBy: { id: t.updatedBy.id, name: t.updatedBy.name }, updatedAt: t.updatedAt.toISOString() };
 }
 
 /** The same per-item answer as POST /sync/submissions. */
@@ -430,6 +438,7 @@ export class ParticipantsService {
             interviewer: { select: { id: true, name: true } },
             recordings: true,
             formVersion: { select: { version: true, schemaJson: true, formId: true, form: { select: { title: true } } } },
+            transcript: { include: { updatedBy: { select: { id: true, name: true } } } },
           },
         },
         _count: { select: { submissions: true, interviews: true } },
@@ -469,6 +478,8 @@ export class ParticipantsService {
           id: i.id,
           number,
           zipFileName: interviewZipFileName({ code: p.code, startedAt: i.startedAt.toISOString(), interviewNumber: number }),
+          transcript: i.transcript ? toTranscriptView(i.transcript) : null,
+          transcriptFileName: transcriptFileName({ code: p.code, startedAt: i.startedAt.toISOString(), interviewNumber: number }),
           guideTitle: i.formVersion.form.title,
           guideFormId: i.formVersion.formId,
           version: i.formVersion.version,
@@ -496,6 +507,84 @@ export class ParticipantsService {
           })),
         };
       }),
+    };
+  }
+
+  /**
+   * An interview of this project the caller may work on: research leads any,
+   * a field worker only their own. (The same rule as for its recordings.)
+   */
+  private visibleInterview(membership: Membership, id: string): Prisma.InterviewWhereInput {
+    return {
+      id,
+      participant: { projectId: membership.projectId },
+      ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),
+    };
+  }
+
+  /**
+   * Saves an interview's transcript (empty text removes it). Refused (409) if
+   * someone saved a newer version since `baseUpdatedAt`, so nobody's
+   * corrections are silently overwritten. Compare-and-set in one statement:
+   * two saves at the same moment can't both win.
+   */
+  async saveTranscript(membership: Membership, interviewId: string, input: SaveTranscriptInput): Promise<TranscriptView | null> {
+    const interview = await this.prisma.interview.findFirst({ where: this.visibleInterview(membership, interviewId), select: { id: true } });
+    if (!interview) throw new NotFoundException('Interview not found.');
+    const text = input.text.replace(/\r\n?/g, '\n');
+    const base = input.baseUpdatedAt ? new Date(input.baseUpdatedAt) : null;
+    const changedMeanwhile = async () => {
+      const now = await this.prisma.transcript.findUnique({
+        where: { interviewId },
+        include: { updatedBy: { select: { name: true } } },
+      });
+      return new ConflictException(
+        now
+          ? `${now.updatedBy.name} saved this transcript at ${now.updatedAt.toISOString().slice(0, 16).replace('T', ' ')} UTC, after you opened it. Copy your changes, reload the page, and add them to the newer version.`
+          : 'This transcript was removed after you opened it. Copy your changes and reload the page.',
+      );
+    };
+
+    if (text.trim() === '') {
+      if (!base) return null;
+      const { count } = await this.prisma.transcript.deleteMany({ where: { interviewId, updatedAt: base } });
+      if (count === 0) throw await changedMeanwhile();
+      return null;
+    }
+    const now = new Date();
+    if (!base) {
+      try {
+        await this.prisma.transcript.create({ data: { interviewId, text, updatedById: membership.userId, updatedAt: now } });
+      } catch (e) {
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw await changedMeanwhile();
+        throw e;
+      }
+    } else {
+      const { count } = await this.prisma.transcript.updateMany({
+        where: { interviewId, updatedAt: base },
+        data: { text, updatedById: membership.userId, updatedAt: now },
+      });
+      if (count === 0) throw await changedMeanwhile();
+    }
+    const saved = await this.prisma.transcript.findUniqueOrThrow({
+      where: { interviewId },
+      include: { updatedBy: { select: { id: true, name: true } } },
+    });
+    return toTranscriptView(saved);
+  }
+
+  /** The transcript as a text file named for the interview, for GET .../transcript.txt. */
+  async transcriptFile(membership: Membership, interviewId: string): Promise<{ fileName: string; text: string }> {
+    const interview = await this.prisma.interview.findFirst({
+      where: this.visibleInterview(membership, interviewId),
+      include: { transcript: true, participant: { select: { id: true, code: true } } },
+    });
+    if (!interview) throw new NotFoundException('Interview not found.');
+    if (!interview.transcript) throw new NotFoundException('This interview has no transcript yet.');
+    const number = (await this.interviewNumbers(interview.participant.id)).get(interview.id) ?? 1;
+    return {
+      fileName: transcriptFileName({ code: interview.participant.code, startedAt: interview.startedAt.toISOString(), interviewNumber: number }),
+      text: interview.transcript.text,
     };
   }
 

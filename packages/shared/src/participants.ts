@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { stableIdSchema } from './form-definition.js';
+import { transcriptViewSchema } from './transcripts.js';
 
 // Participants and recorded interviews (Phase 6).
 //
@@ -213,6 +214,10 @@ export const interviewViewSchema = z.object({
   number: z.number().int().positive(),
   /** The name the zip of all its recordings downloads as. */
   zipFileName: z.string(),
+  /** Its transcript (Phase 7), or null: none yet. */
+  transcript: transcriptViewSchema.nullable(),
+  /** The name the transcript downloads as. */
+  transcriptFileName: z.string(),
   guideTitle: z.string(),
   guideFormId: z.uuid(),
   version: z.number().int(),

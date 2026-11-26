@@ -586,3 +586,58 @@ fieldset.kind label {
 .entry .notes {
   white-space: pre-wrap;
 }
+
+/* Phase 7: an interview and its transcript, side by side. */
+.interview-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .interview-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.transcript {
+  position: sticky;
+  top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.transcript-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+}
+.transcript-head h5 {
+  margin: 0;
+  font-size: 1rem;
+}
+.transcript p {
+  margin: 0;
+}
+.transcript textarea {
+  width: 100%;
+  min-height: 28rem;
+  max-height: 75vh;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+}
+.transcript-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+.transcript-count {
+  margin-left: auto;
+}

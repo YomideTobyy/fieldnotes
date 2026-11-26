@@ -303,6 +303,53 @@ describe('participants and interviews (e2e)', () => {
       await api().get(`/projects/${projectId}/interviews/${waiting.id}/recordings.zip`).set(as(lead)).expect(410);
     });
 
+    it('transcripts: one per interview, by the lead or the interviewer, never overwriting a newer version', async () => {
+      const path = `/projects/${projectId}/interviews/${interview.item.id}/transcript`;
+      const save = (who: TestAccount, text: string, baseUpdatedAt: string | null) =>
+        api().put(path).set(as(who)).send({ text, baseUpdatedAt });
+
+      const first = await save(lead, 'Interviewer: Welcome.\r\nTO-020: Thank you.', null).expect(200);
+      expect(first.body.transcript).toMatchObject({ text: 'Interviewer: Welcome.\nTO-020: Thank you.', updatedBy: { name: 'Lead' } });
+      // The interviewer corrects it.
+      const second = await save(worker, 'Corrected by the interviewer', first.body.transcript.updatedAt).expect(200);
+      // The lead, still looking at the first version: refused, and told who changed it.
+      const stale = await save(lead, 'The lead overwriting', first.body.transcript.updatedAt).expect(409);
+      expect(stale.body.message).toMatch(/^Taiwo Ojo saved this transcript at .* after you opened it/);
+      await save(lead, 'Starting a new one', null).expect(409);
+
+      // Shown with the interview; downloads as a named text file.
+      const detail = participantDetailSchema.parse(
+        (await api().get(`/projects/${projectId}/participants/${participant.id}`).set(as(lead)).expect(200)).body,
+      );
+      const shown = detail.interviews.find((i) => i.id === interview.item.id)!;
+      expect(shown.transcript).toMatchObject({ text: 'Corrected by the interviewer', updatedBy: { name: 'Taiwo Ojo' } });
+      expect(shown.transcriptFileName).toMatch(/^TO-020_2026-11-24_interview-\d_transcript\.txt$/);
+      const file = await api().get(`${path}.txt`).set(as(lead)).expect(200);
+      expect(file.headers['content-disposition']).toBe(`attachment; filename="${shown.transcriptFileName}"`);
+      expect(file.headers['cache-control']).toBe('no-store');
+      expect(file.text).toBe('\uFEFFCorrected by the interviewer');
+
+      // Another field worker, and project B: as if it didn't exist.
+      await save(other, 'Not mine', second.body.transcript.updatedAt).expect(404);
+      await api().get(`${path}.txt`).set(as(other)).expect(404);
+      await save(leadB, 'Not ours', second.body.transcript.updatedAt).expect(404);
+      await api()
+        .put(`/projects/${projectB}/interviews/${interview.item.id}/transcript`)
+        .set(as(leadB))
+        .send({ text: 'Not ours', baseUpdatedAt: null })
+        .expect(404);
+      // Too long: refused before anything is stored.
+      await save(lead, 'x'.repeat(500_001), second.body.transcript.updatedAt).expect(400);
+
+      // Empty text removes it.
+      expect((await save(worker, '   ', second.body.transcript.updatedAt).expect(200)).body).toEqual({ transcript: null });
+      await api().get(`${path}.txt`).set(as(lead)).expect(404);
+      // The database refuses an empty one too.
+      await expect(
+        prisma.transcript.create({ data: { interviewId: interview.item.id, text: ' ', updatedById: lead.id, updatedAt: new Date() } }),
+      ).rejects.toThrow();
+    });
+
     it("a field worker sees only their own participants and interviews", async () => {
       const list = (await api().get(`/projects/${projectId}/participants`).set(as(other)).expect(200)).body;
       expect(list.every((p: { code: string }) => p.code.startsWith('SZ-'))).toBe(true);

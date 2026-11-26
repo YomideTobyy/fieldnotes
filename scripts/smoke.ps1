@@ -628,7 +628,9 @@ try {
     if (@($r.Json.results)[0].status -ne 'created') { return "participant: $($r.Text)" }
     $again = Invoke-Api POST '/sync/participants' @{ participants = @($item) } $recorder.accessToken
     if (@($again.Json.results)[0].status -ne 'duplicate') { return "sent again: $($again.Text)" }
-    $survey = Invoke-Api POST '/sync/submissions' @{ submissions = @(@{ id = [guid]::NewGuid().ToString(); formVersionId = $versionId; participantId = $participantId; answers = @{ household_size = 5; water_source = 'piped' }; collectedAt = $collectedAt }) } $recorder.accessToken
+    # Collected a day earlier: the dashboard's browser test opens the newest submission and expects the first one's answers.
+    $earlier = (Get-Date).ToUniversalTime().AddDays(-1).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+    $survey = Invoke-Api POST '/sync/submissions' @{ submissions = @(@{ id = [guid]::NewGuid().ToString(); formVersionId = $versionId; participantId = $participantId; answers = @{ household_size = 5; water_source = 'piped' }; collectedAt = $earlier }) } $recorder.accessToken
     if (@($survey.Json.results)[0].status -ne 'created') { return "survey: $($survey.Text)" }
     $true
   }
@@ -778,6 +780,8 @@ try {
       Set-TempEnv 'E2E_ADMIN_PASSWORD' $adminPassword
       Set-TempEnv 'E2E_DATA_FORM_TITLE' 'Smoke household survey'
       Set-TempEnv 'E2E_PROJECT_NAME' 'Smoke project A'
+      Set-TempEnv 'E2E_TRANSCRIPT_PAGE' "/projects/$projectA/participants/$participantId"
+      Set-TempEnv 'E2E_TRANSCRIPT_FILE_NAME' 'FR-001_2026-11-24_interview-1_transcript.txt'
       $browserLog = Join-Path $logDir 'browser.log'
       cmd /c "pnpm --filter @fieldnotes/web exec playwright test --output `"$logDir\playwright`" > `"$browserLog`" 2>&1"
       if ($LASTEXITCODE -ne 0) {
@@ -785,7 +789,7 @@ try {
         return "the browser test failed (see $browserLog): $tail"
       }
       # A skipped test also exits 0: make sure both really ran.
-      if (-not (Select-String -Path $browserLog -Pattern '\b5 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
+      if (-not (Select-String -Path $browserLog -Pattern '\b6 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
         return "the browser tests did not all run (see $browserLog)"
       }
       $true
@@ -846,6 +850,27 @@ try {
       $script:stepNote = "recording: $($recording.mimeType), $($recording.byteSize) bytes, $([math]::Round($recording.durationMs / 1000, 1)) s"
       $true
     }
+  }
+
+  Step "Transcripts: the field worker corrects FR-001's; an edit from an older version is refused; it downloads by name" {
+    $detail = Invoke-Api GET "$P/participants/$participantId" $null $admin.accessToken
+    $ok = Expect $detail 200; if ($ok -ne $true) { return $ok }
+    $current = @($detail.Json.interviews)[0].transcript
+    # The dashboard's browser test saved one (unless browsers were skipped).
+    if (-not $SkipBrowser -and ($null -eq $current -or $current.text -notmatch 'with my cousin')) { return "the transcript saved in the browser is missing: $($detail.Text)" }
+    $base = if ($current) { $current.updatedAt } else { $null }
+    $path = "$P/interviews/$interviewId/transcript"
+    $saved = Invoke-Api PUT $path @{ text = 'Participant: I came by road. (checked by the field worker)'; baseUpdatedAt = $base } $recorder.accessToken
+    $ok = Expect $saved 200; if ($ok -ne $true) { return "the field worker's correction: $ok" }
+    $stale = Invoke-Api PUT $path @{ text = 'Written over'; baseUpdatedAt = $base } $admin.accessToken
+    if ($stale.Status -ne 409 -or $stale.Text -notmatch 'Field Recorder saved this transcript') { return "an edit from the older version: HTTP $($stale.Status) $($stale.Text)" }
+    $other = Invoke-Api PUT $path @{ text = 'Not mine'; baseUpdatedAt = $saved.Json.transcript.updatedAt } $enum.accessToken
+    if ($other.Status -ne 404) { return "another field worker editing it: HTTP $($other.Status)" }
+    $fromB = Invoke-Api GET "$path.txt" $null $leadB.accessToken
+    if ($fromB.Status -ne 404) { return "lead B downloading it: HTTP $($fromB.Status)" }
+    $file = Invoke-Api GET "$path.txt" $null $admin.accessToken
+    if ($file.Status -ne 200 -or $file.Text -notmatch 'checked by the field worker') { return "the download: HTTP $($file.Status)" }
+    $true
   }
 
   Step 'Web: signing out ends the session (the old cookie no longer works)' {

@@ -76,6 +76,7 @@ describe('project isolation (e2e)', () => {
       submissions: await prisma.submission.count({ where: { formVersion: { form: { projectId: projectB } } } }),
       exports: await prisma.export.count({ where: { form: { projectId: projectB } } }),
       analyses: await prisma.analysis.count({ where: { form: { projectId: projectB } } }),
+      transcripts: await prisma.transcript.findMany({ where: { interview: { participant: { projectId: projectB } } } }),
       members: await prisma.projectMember.findMany({ where: { projectId: projectB }, orderBy: { userId: 'asc' } }),
       project: await prisma.project.findUnique({ where: { id: projectB } }),
     });
@@ -191,6 +192,8 @@ describe('project isolation (e2e)', () => {
     ['get', `/participants/${b.participantId}`],
     ['get', `/recordings/${b.recordingId}/audio`],
     ['get', `/interviews/${b.interviewId}/recordings.zip`],
+    ['put', `/interviews/${b.interviewId}/transcript`, { text: 'Planted transcript', baseUpdatedAt: null }],
+    ['get', `/interviews/${b.interviewId}/transcript.txt`],
   ];
 
   describe("through B's own URL, every route answers 404 to A's people (as if B did not exist)", () => {
@@ -222,7 +225,7 @@ describe('project isolation (e2e)', () => {
       );
 
     it("A's research lead gets 404 for each of B's forms, versions, submissions, exports and analyses", async () => {
-      expect(byId()).toHaveLength(15);
+      expect(byId()).toHaveLength(17);
       const before = await snapshotB();
       for (const [method, path, body] of byId()) {
         const res = await api()[method as 'post'](`/projects/${projectA}${path}`).set(as(ownerA)).send(body ?? {});

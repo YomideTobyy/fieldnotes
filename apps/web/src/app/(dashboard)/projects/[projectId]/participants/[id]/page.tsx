@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { when } from '../../../../../../lib/format';
 import { load, requireProject } from '../../../../../../lib/server';
+import { TranscriptEditor } from './transcript-editor';
 
 function duration(ms: number): string {
   const s = Math.round(ms / 1000);
@@ -54,12 +55,22 @@ export default async function ParticipantPage({ params }: { params: Promise<{ pr
       )}
 
       <h3>Interviews</h3>
-      {p.interviews.length === 0 ? <p className="muted">No interview yet.</p> : p.interviews.map((i) => <Interview key={i.id} base={base} interview={i} />)}
+      {p.interviews.length === 0 ? <p className="muted">No interview yet.</p> : p.interviews.map((i) => <Interview key={i.id} base={base} projectId={project.id} participantId={p.id} interview={i} />)}
     </>
   );
 }
 
-function Interview({ base, interview }: { base: string; interview: InterviewView }) {
+function Interview({
+  base,
+  projectId,
+  participantId,
+  interview,
+}: {
+  base: string;
+  projectId: string;
+  participantId: string;
+  interview: InterviewView;
+}) {
   const minutes = Math.round((Date.parse(interview.endedAt) - Date.parse(interview.startedAt)) / 60_000);
   const uploaded = interview.entries.some((e) => e.recordings.some((r) => r.uploaded));
   return (
@@ -75,35 +86,48 @@ function Interview({ base, interview }: { base: string; interview: InterviewView
           <span className="muted">{` ${interview.zipFileName}`}</span>
         </p>
       )}
-      {interview.entries.map((e) => (
-        <div key={e.key} className={`entry${e.parentKey ? ' follow-up' : ''}`} data-testid="interview-entry">
-          <p>
-            <strong>{e.parentKey ? `Follow-up: ${e.question}` : e.question}</strong>
-          </p>
-          {e.recordings.map((r) =>
-            r.uploaded ? (
-              <figure key={r.id}>
-                <audio controls preload="none" src={`${base}/recordings/${r.id}/audio`} aria-label={`Recording, ${duration(r.durationMs)}`} />
-                <figcaption className="muted">
-                  {`${duration(r.durationMs)} · `}
-                  <a
-                    href={`${base}/recordings/${r.id}/audio?download=${encodeURIComponent(r.fileName)}`}
-                    download={r.fileName}
-                    data-testid="download-recording"
-                  >
-                    {`Download ${r.fileName}`}
-                  </a>
-                </figcaption>
-              </figure>
-            ) : (
-              <p key={r.id} className="muted">
-                {`Recording (${duration(r.durationMs)}) not uploaded from the phone yet.`}
+      {/* The interview on the left, its transcript beside it (stacked on narrow screens). */}
+      <div className="interview-columns">
+        <div className="interview-entries">
+          {interview.entries.map((e) => (
+            <div key={e.key} className={`entry${e.parentKey ? ' follow-up' : ''}`} data-testid="interview-entry">
+              <p>
+                <strong>{e.parentKey ? `Follow-up: ${e.question}` : e.question}</strong>
               </p>
-            ),
-          )}
-          {e.notes && <p className="notes">{e.notes}</p>}
+              {e.recordings.map((r) =>
+                r.uploaded ? (
+                  <figure key={r.id}>
+                    <audio controls preload="none" src={`${base}/recordings/${r.id}/audio`} aria-label={`Recording, ${duration(r.durationMs)}`} />
+                    <figcaption className="muted">
+                      {`${duration(r.durationMs)} · `}
+                      <a
+                        href={`${base}/recordings/${r.id}/audio?download=${encodeURIComponent(r.fileName)}`}
+                        download={r.fileName}
+                        data-testid="download-recording"
+                      >
+                        {`Download ${r.fileName}`}
+                      </a>
+                    </figcaption>
+                  </figure>
+                ) : (
+                  <p key={r.id} className="muted">
+                    {`Recording (${duration(r.durationMs)}) not uploaded from the phone yet.`}
+                  </p>
+                ),
+              )}
+              {e.notes && <p className="notes">{e.notes}</p>}
+            </div>
+          ))}
         </div>
-      ))}
+        <TranscriptEditor
+          projectId={projectId}
+          participantId={participantId}
+          interviewId={interview.id}
+          transcript={interview.transcript}
+          downloadHref={`${base}/interviews/${interview.id}/transcript.txt`}
+          fileName={interview.transcriptFileName}
+        />
+      </div>
     </section>
   );
 }

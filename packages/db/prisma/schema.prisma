@@ -48,6 +48,7 @@ model User {
   memberships       ProjectMember[]
   participants      Participant[]
   interviews        Interview[]
+  transcripts       Transcript[]
 }
 
 // One research project. Everything (forms and through them versions,
@@ -237,6 +238,7 @@ model Interview {
   formVersion FormVersion @relation(fields: [formVersionId], references: [id], onDelete: Restrict)
   interviewer User        @relation(fields: [interviewerId], references: [id], onDelete: Restrict)
   recordings  Recording[]
+  transcript  Transcript?
 
   @@index([participantId])
   @@index([interviewerId])
@@ -347,4 +349,22 @@ model Analysis {
   // At most one analysis in progress per question.
   @@unique([formId, questionId], map: "Analysis_one_in_progress_per_question", where: raw("(status = ANY (ARRAY['QUEUED'::\"AnalysisStatus\", 'RUNNING'::\"AnalysisStatus\"]))"))
   @@index([formId, createdAt])
+}
+
+// Phase 7: the transcript of a recorded interview, one per interview, typed or
+// uploaded by the research lead or the interviewer (e.g. made with a free
+// transcription tool from the downloaded recordings). Unlike the interview
+// itself it is a working document: it can be corrected, so it can change.
+model Transcript {
+  interviewId String   @id @db.Uuid
+  text        String
+  updatedById String   @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  // Also the version a change is based on: an edit made from an older one is refused.
+  updatedAt   DateTime @db.Timestamptz(3)
+
+  interview Interview @relation(fields: [interviewId], references: [id], onDelete: Restrict)
+  updatedBy User      @relation(fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@index([updatedById])
 }

@@ -1,6 +1,13 @@
-import { Controller, Get, Header, Param, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, Put, Req, Res } from '@nestjs/common';
 import type { IncomingMessage as Request, ServerResponse as Response } from 'node:http';
-import type { ParticipantDetail, ParticipantSummary } from '@fieldnotes/shared';
+import {
+  saveTranscriptSchema,
+  type ParticipantDetail,
+  type ParticipantSummary,
+  type SaveTranscriptInput,
+  type TranscriptView,
+} from '@fieldnotes/shared';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 import type { Membership } from '../auth/authenticated-request.js';
 import { CurrentMembership, ProjectRoles } from '../auth/decorators.js';
 import { uuidParam } from '../common/params.js';
@@ -23,6 +30,36 @@ export class ParticipantsController {
   @Get('participants/:id')
   detail(@CurrentMembership() membership: Membership, @Param('id', uuidParam) id: string): Promise<ParticipantDetail> {
     return this.participants.detail(membership, id.toLowerCase());
+  }
+
+  /**
+   * Saves (or, with empty text, removes) an interview's transcript. Research
+   * leads, and the field worker who did the interview. 409 if someone saved
+   * a newer version in between (see ParticipantsService.saveTranscript).
+   */
+  @Put('interviews/:id/transcript')
+  async saveTranscript(
+    @CurrentMembership() membership: Membership,
+    @Param('id', uuidParam) id: string,
+    @Body(new ZodValidationPipe(saveTranscriptSchema)) body: SaveTranscriptInput,
+  ): Promise<{ transcript: TranscriptView | null }> {
+    return { transcript: await this.participants.saveTranscript(membership, id.toLowerCase(), body) };
+  }
+
+  /** The transcript as a .txt file named for the interview ("DW-001_..._transcript.txt"). Never cached. */
+  @Get('interviews/:id/transcript.txt')
+  @Header('Cache-Control', 'no-store')
+  async transcriptText(
+    @CurrentMembership() membership: Membership,
+    @Param('id', uuidParam) id: string,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { fileName, text } = await this.participants.transcriptFile(membership, id.toLowerCase());
+    response.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    response.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    // A byte-order mark, so Windows' Notepad shows any accents correctly.
+    response.end('\uFEFF' + text.replace(/\n/g, '\r\n'));
   }
 
   /**

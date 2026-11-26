@@ -89,3 +89,17 @@ export async function proxyInterviewZip(
     passOn: ['content-disposition'],
   });
 }
+
+/** An interview's transcript as a .txt file, named by the API ("DW-001_..._transcript.txt"). */
+export async function proxyTranscriptText(
+  deps: Deps,
+  sessionId: string | undefined,
+  projectId: string,
+  interviewId: string,
+): Promise<Response> {
+  if (!isId(projectId) || !isId(interviewId)) return plain(404, 'Interview not found.');
+  return proxy(deps, sessionId, `/projects/${projectId}/interviews/${interviewId}/transcript.txt`, {
+    refusal: 'This transcript cannot be downloaded.',
+    passOn: ['content-disposition'],
+  });
+}

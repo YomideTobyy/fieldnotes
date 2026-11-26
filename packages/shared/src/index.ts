@@ -12,3 +12,4 @@ export * from './redaction.js';
 export * from './submissions.js';
 export * from './sync.js';
 export * from './version-compatibility.js';
+export * from './transcripts.js';

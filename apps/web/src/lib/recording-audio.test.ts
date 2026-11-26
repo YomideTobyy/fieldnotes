@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ApiClient } from './api';
-import { proxyInterviewZip, proxyRecordingAudio } from './recording-audio';
+import { proxyInterviewZip, proxyRecordingAudio, proxyTranscriptText } from './recording-audio';
 import type { SessionStore } from './session-store';
 
 const projectId = randomUUID();
@@ -80,5 +80,17 @@ describe('downloading recordings through the web server', () => {
     expect((await proxyInterviewZip(none.d, 'session', projectId, 'nope')).status).toBe(404);
     expect((await proxyInterviewZip(none.d, undefined, projectId, interviewId)).status).toBe(303);
     expect(none.asked).toEqual([]);
+  });
+});
+
+describe('downloading a transcript through the web server', () => {
+  it("keeps the API's file name; never cached", async () => {
+    const interviewId = randomUUID();
+    const file = deps(new Response('﻿Hello', { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'attachment; filename="DW-001_2026-11-26_interview-1_transcript.txt"' } }));
+    const res = await proxyTranscriptText(file.d, 'session', projectId, interviewId);
+    expect(file.asked[0]!.path).toBe(`/projects/${projectId}/interviews/${interviewId}/transcript.txt`);
+    expect(res.headers.get('content-disposition')).toBe('attachment; filename="DW-001_2026-11-26_interview-1_transcript.txt"');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect((await proxyTranscriptText(file.d, 'session', 'x', interviewId)).status).toBe(404);
   });
 });
