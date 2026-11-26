@@ -1,7 +1,9 @@
-// `pnpm platform-owner [new-email]`: a new password for the account that runs
-// this server (the platform owner), and optionally a new email for it, in the
-// local dev database. For when the owner's password is forgotten (no one else
-// may reset it). Prints the password once (only a hash is stored); every old
+// `pnpm platform-owner [new-email] [--choose-password]`: a new password for the
+// account that runs this server (the platform owner), and optionally a new
+// email for it, in the local dev database. For when the owner's password is
+// forgotten (no one else may reset it). The password is made up and printed
+// once, or, with --choose-password, typed by you (twice, hidden, never on the
+// command line, so it isn't kept in the terminal's history). Every old
 // session of that account is ended.
 //
 // Refuses to run unless DATABASE_URL points at this computer.
@@ -9,13 +11,50 @@ import { randomInt } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { databaseTarget, PrismaClient, prismaClientOptions } from '@fieldnotes/db';
-import { normalizeEmail } from '@fieldnotes/shared';
+import { newPasswordSchema, normalizeEmail } from '@fieldnotes/shared';
 import { z } from 'zod';
 import { PasswordService } from '../users/password.service.js';
 import { isLocalDatabase } from './local-only.js';
 
 /** Easy to type: no 0/O, 1/l/I. */
 const ALPHABET = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** Reads a line from the terminal without showing what is typed. */
+function askHidden(question: string): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    const input = process.stdin;
+    if (!input.isTTY) {
+      reject(new Error('--choose-password needs a terminal to type in.'));
+      return;
+    }
+    process.stdout.write(question);
+    input.setRawMode(true);
+    input.resume();
+    input.setEncoding('utf8');
+    let typed = '';
+    const onData = (chunk: string) => {
+      for (const char of chunk) {
+        if (char === '\r' || char === '\n') {
+          input.setRawMode(false);
+          input.pause();
+          input.off('data', onData);
+          process.stdout.write('\n');
+          resolvePromise(typed);
+          return;
+        }
+        if (char === '\u0003') {
+          // Ctrl+C
+          input.setRawMode(false);
+          process.stdout.write('\n');
+          process.exit(130);
+        }
+        if (char === '\u007f' || char === '\b') typed = typed.slice(0, -1);
+        else typed += char;
+      }
+    };
+    input.on('data', onData);
+  });
+}
 
 function readablePassword(): string {
   const chars = Array.from({ length: 16 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
@@ -34,7 +73,9 @@ async function main() {
     process.exit(1);
   }
 
-  const requested = process.argv.slice(2).find((arg) => arg !== '--');
+  const args = process.argv.slice(2).filter((arg) => arg !== '--');
+  const choose = args.includes('--choose-password');
+  const requested = args.find((arg) => !arg.startsWith('--'));
   let newEmail: string | null = null;
   if (requested) {
     const parsed = z.email().safeParse(requested.trim());
@@ -62,7 +103,22 @@ async function main() {
         return;
       }
     }
-    const password = readablePassword();
+    let password = readablePassword();
+    if (choose) {
+      const first = await askHidden('New password (at least 8 characters, not shown): ');
+      const checked = newPasswordSchema.safeParse(first);
+      if (!checked.success) {
+        console.error(`${checked.error.issues[0]?.message ?? 'Not a usable password'}. Nothing changed.`);
+        process.exitCode = 1;
+        return;
+      }
+      if ((await askHidden('Type it again: ')) !== first) {
+        console.error('The two passwords differ. Nothing changed.');
+        process.exitCode = 1;
+        return;
+      }
+      password = first;
+    }
     const passwordHash = await new PasswordService().hash(password);
     await db.$transaction([
       db.user.update({
@@ -78,8 +134,12 @@ async function main() {
     console.log(`\nThe platform owner (${owner.name}) in ${databaseTarget(url!)}:\n`);
     if (newEmail && newEmail !== owner.email) console.log(`  Email:     ${newEmail}   (was ${owner.email})`);
     else console.log(`  Email:     ${owner.email}`);
-    console.log(`  Password:  ${password}\n`);
-    console.log('The password is shown only this once (only a hash is stored).');
+    if (choose) {
+      console.log('  Password:  the one you typed\n');
+    } else {
+      console.log(`  Password:  ${password}\n`);
+      console.log('The password is shown only this once (only a hash is stored).');
+    }
     console.log('Sign in to the dashboard with these; change nothing else. Run again for a new password.\n');
   } finally {
     await db.$disconnect();

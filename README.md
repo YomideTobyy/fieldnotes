@@ -384,7 +384,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm db:deploy` | Apply pending migrations without creating new ones (what a server does) |
 | `pnpm seed:dev` | Create (or give a new password to) the test enumerator `enumerator@example.com` in your **local** dev database; prints the password once. Refuses any database that isn't on this computer |
 | `pnpm seed:demo` | Create (or refresh) the demo project "Demo: livelihoods study" in your **local** dev database: a research lead `demo.lead@example.com` (dashboard), a field worker `demo.worker@example.com` with participant prefix DW (phone), a published survey and interview guide. Prints both passwords once. Touches nothing else |
-| `pnpm platform-owner [new-email]` | Give the platform owner (the account that runs the server) a new password, and optionally a new email, in your **local** dev database; prints the password once and ends that account's old sessions. Stop `pnpm api:dev` first (this rebuilds the API) |
+| `pnpm platform-owner [new-email] [--choose-password]` | Give the platform owner (the account that runs the server) a new password (made up, or typed by you twice, hidden, with `--choose-password`), and optionally a new email, in your **local** dev database; prints the password once and ends that account's old sessions. Stop `pnpm api:dev` first (this rebuilds the API) |
 | `pnpm db:studio` | Browse the database in your browser |
 | `docker compose down -v` | Stop the containers **and delete all data** |
 
