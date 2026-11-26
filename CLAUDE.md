@@ -99,6 +99,22 @@ Phase 5 complete: many independent research projects on one server.
   members), Settings, Accounts (platform owner), /signup. App: create
   account, then "Join a project"; forms listed by project.
 - An independent review's findings were fixed (see README "Research
-  projects (Phase 5)"). No Phase 6 is planned yet: ask the user.
+  projects (Phase 5)").
 Removed in Phase 5: the global Role enum, JoinCode table, POST /auth/join.
 Rules above that say ADMIN/ENUMERATOR now mean OWNER/COLLECTOR per project.
+Phase 6 complete: participants, consent, surveys and recorded interviews
+(README "Participants, consent and recorded interviews (Phase 6)").
+- Participants: code PREFIX-NNN, prefix per field worker per project (set by
+  the research lead on Team), consent date required, recordingConsent
+  separate; append-only. No names stored.
+- Form.kind SURVEY | INTERVIEW_GUIDE (fixed; guides open questions only).
+  Submissions may name a participantId (same project; collectors: own only).
+- Interviews: entries (guide questions + follow-ups via parentKey, notes),
+  recordings with sha256/byteSize; details via POST /sync/interviews, audio
+  via PUT /sync/recordings/:id into RECORDINGS_DIR (back it up with the DB).
+  Dashboard plays audio through the web server (Range passed on, no-store).
+- App: Participants screen per project, consent screen, participant page,
+  recorder (expo-audio, keep-awake); sends participants -> surveys ->
+  interviews -> audio. Without a prefix, anonymous surveys work as before.
+- Migration 20261124210000_participants_interviews (adds only).
+- Transcription deferred (user's decision). No Phase 7 is planned: ask.

@@ -9,7 +9,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import { OfflineError } from '../api/client';
 import { nodeSqlite } from '../db/node-sqlite';
-import { migrate } from '../db/sql';
+import { migrate, oneTransactionAtATime } from '../db/sql';
 import { getVersion, saveVersions, switchServer, type LocalFormVersion } from '../forms/form-store';
 import { finishInterview, saveAnswers, startInterview } from '../interviews/interview-store';
 import { uploadQueued, type UploadItem } from '../interviews/upload';
@@ -313,5 +313,26 @@ describe('recorded interviews on the phone', () => {
     expect(await forgetOldRecorded(db, new Date('2026-10-15T10:00:00Z'))).toEqual([]);
     expect(await forgetOldRecorded(db, new Date('2026-11-24T10:00:00Z'))).toEqual([t.uri]);
     expect(await getRecordedInterview(db, interview.id)).toBeNull();
+  });
+});
+
+describe('the phone database', () => {
+  it('runs transactions started at the same moment one after another', async () => {
+    const raw = nodeSqlite();
+    await migrate(raw);
+    const write = (db: typeof raw, key: string) =>
+      db.withTransactionAsync(async () => {
+        await db.runAsync('INSERT INTO meta (key, value) VALUES (?, ?)', key, '1');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+    // Unqueued, two at once trip over each other (what happened at sign-in).
+    await expect(Promise.all([write(raw, 'a'), write(raw, 'b')])).rejects.toThrow();
+    const db = oneTransactionAtATime(nodeSqlite());
+    await migrate(db);
+    await Promise.all([write(db as typeof raw, 'a'), write(db as typeof raw, 'b'), write(db as typeof raw, 'c')]);
+    expect(await db.getAllAsync<{ key: string }>("SELECT key FROM meta WHERE key IN ('a', 'b', 'c') ORDER BY key")).toHaveLength(3);
+    // A failed one doesn't block the ones after it.
+    await expect(db.withTransactionAsync(async () => { throw new Error('boom'); })).rejects.toThrow('boom');
+    await write(db as typeof raw, 'd');
   });
 });

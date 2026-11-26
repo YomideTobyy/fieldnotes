@@ -4,7 +4,7 @@ import * as Crypto from 'expo-crypto';
 import { useKeepAwake } from 'expo-keep-awake';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSessionState } from '../../src/auth/session-context';
 import { getVersion, type LocalFormVersion } from '../../src/forms/form-store';
@@ -233,7 +233,7 @@ export default function RecordedInterviewScreen() {
 
   return (
     <SafeAreaView style={styles.screen}>
-      {recordingKey && <KeepAwake />}
+      {recordingKey && Platform.OS !== 'web' && <KeepAwake />}
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Pressable
           accessibilityRole="link"

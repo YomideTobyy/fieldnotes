@@ -125,6 +125,18 @@ function Invoke-Web([string]$Method, [string]$Path, [hashtable]$Form = $null, [s
   }
 }
 
+# Uploads raw bytes (an audio file) with PUT. Returns only the HTTP status.
+function Invoke-RawPut([string]$Path, [byte[]]$Bytes, [string]$ContentType, [string]$Token) {
+  try {
+    $response = Invoke-WebRequest -Method PUT -Uri "$script:baseUrl$Path" -Headers @{ Authorization = "Bearer $Token" } `
+      -Body $Bytes -ContentType $ContentType -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+    return [int]$response.StatusCode
+  } catch [System.Net.WebException] {
+    if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
+    return 0
+  }
+}
+
 # Runs one numbered check. The block returns $true (PASS) or a reason string (FAIL).
 function Step([string]$name, [scriptblock]$check) {
   $number = $script:results.Count + 1
@@ -581,6 +593,109 @@ try {
     $true
   }
 
+  # --- Phase 6: participants (consent first), interview guides, recorded interviews ---
+
+  $recorderEmail = 'smoke.recorder@example.com'
+  $recorderPassword = 'smoke-recorder-password-1'
+  $recorder = $null
+  Step 'Participants: a new field worker gets the prefix FR from the research lead, and the phone learns it' {
+    $code = Invoke-Api POST "$P/join-code" $null $admin.accessToken
+    $ok = Expect $code 200; if ($ok -ne $true) { return "join code: $ok" }
+    $r = Invoke-Api POST '/auth/register' @{ email = $recorderEmail; password = $recorderPassword; name = 'Field Recorder' }
+    $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
+    $script:recorder = $r.Json
+    $joined = Invoke-Api POST '/projects/join' @{ code = $code.Json.joinCode } $r.Json.accessToken
+    $ok = Expect $joined 200; if ($ok -ne $true) { return "joining: $ok" }
+    # No prefix yet: no participants.
+    $early = @{ id = [guid]::NewGuid().ToString(); projectId = $projectA; code = 'FR-001'; consentDate = '2026-11-24'; recordingConsent = $true; consentNote = 'Signed form'; createdAt = $collectedAt }
+    $notYet = Invoke-Api POST '/sync/participants' @{ participants = @($early) } $r.Json.accessToken
+    if (@(@($notYet.Json.results)[0].errors)[0].code -ne 'wrong_prefix') { return "without a prefix: $($notYet.Text)" }
+    $set = Invoke-Api PATCH "$P/members/$($r.Json.user.id)" @{ participantPrefix = 'fr' } $admin.accessToken
+    $ok = Expect $set 200; if ($ok -ne $true) { return "setting the prefix: $ok" }
+    $sync = Invoke-Api GET '/sync/forms' $null $r.Json.accessToken
+    $project = @($sync.Json.projects) | Where-Object { $_.id -eq $projectA }
+    if ($project.participantPrefix -ne 'FR' -or $project.lastParticipantNumber -ne 0) { return "the phone was told: $($sync.Text)" }
+    $true
+  }
+  $recorder = $script:recorder
+
+  $participantId = [guid]::NewGuid().ToString()
+  Step 'Participants: FR-001 is added with consent (sending twice is harmless); a survey is filled in for them' {
+    $item = @{ id = $participantId; projectId = $projectA; code = 'FR-001'; consentDate = '2026-11-24'; recordingConsent = $true; consentNote = 'Signed form'; createdAt = $collectedAt }
+    $r = Invoke-Api POST '/sync/participants' @{ participants = @($item) } $recorder.accessToken
+    if (@($r.Json.results)[0].status -ne 'created') { return "participant: $($r.Text)" }
+    $again = Invoke-Api POST '/sync/participants' @{ participants = @($item) } $recorder.accessToken
+    if (@($again.Json.results)[0].status -ne 'duplicate') { return "sent again: $($again.Text)" }
+    $survey = Invoke-Api POST '/sync/submissions' @{ submissions = @(@{ id = [guid]::NewGuid().ToString(); formVersionId = $versionId; participantId = $participantId; answers = @{ household_size = 5; water_source = 'piped' }; collectedAt = $collectedAt }) } $recorder.accessToken
+    if (@($survey.Json.results)[0].status -ne 'created') { return "survey: $($survey.Text)" }
+    $true
+  }
+
+  $recordingId = [guid]::NewGuid().ToString()
+  $audioText = 'fake-audio: smoke test answer ' + [guid]::NewGuid().ToString('N')
+  Step 'Recorded interviews: a guide is published; an interview with a follow-up is sent, then its audio (checked byte for byte)' {
+    $guide = Invoke-Api POST "$P/forms" @{ title = 'Smoke interview guide'; kind = 'INTERVIEW_GUIDE' } $admin.accessToken
+    $ok = Expect $guide 201; if ($ok -ne $true) { return $ok }
+    $guideDefinition = @{ questions = @(
+      @{ id = 'arrival'; type = 'long_text'; label = 'How did you come here?'; required = $false },
+      @{ id = 'work'; type = 'long_text'; label = 'How do you make a living?'; required = $false }
+    ) }
+    $null = Invoke-Api PUT "$P/forms/$($guide.Json.id)/versions/1" @{ schemaJson = $guideDefinition } $admin.accessToken
+    $pub = Invoke-Api POST "$P/forms/$($guide.Json.id)/versions/1/publish" $null $admin.accessToken
+    $ok = Expect $pub 200; if ($ok -ne $true) { return "publish: $ok" }
+    $audio = [Text.Encoding]::ASCII.GetBytes($audioText)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $hash = -join ($sha.ComputeHash($audio) | ForEach-Object { $_.ToString('x2') })
+    $interview = @{
+      id = [guid]::NewGuid().ToString(); participantId = $participantId; formVersionId = $pub.Json.id
+      startedAt = '2026-11-24T09:00:00.000Z'; endedAt = '2026-11-24T09:40:00.000Z'
+      entries = @(
+        @{ key = 'q1'; questionId = 'arrival'; parentKey = $null; prompt = $null; notes = 'Relaxed' },
+        @{ key = 'f1'; questionId = $null; parentKey = 'q1'; prompt = 'Who helped you?'; notes = 'A cousin' }
+      )
+      recordings = @(@{ id = $recordingId; entryKey = 'f1'; mimeType = 'audio/mp4'; durationMs = 30000; byteSize = $audio.Length; sha256 = $hash })
+    }
+    $sent = Invoke-Api POST '/sync/interviews' @{ interviews = @($interview) } $recorder.accessToken
+    if (@($sent.Json.results)[0].status -ne 'created') { return "interview: $($sent.Text)" }
+    $wrong = Invoke-RawPut "/sync/recordings/$recordingId" ([Text.Encoding]::ASCII.GetBytes('not the same bytes')) 'audio/mp4' $recorder.accessToken
+    if ($wrong -ne 422) { return "wrong bytes: HTTP $wrong" }
+    $other = Invoke-RawPut "/sync/recordings/$recordingId" $audio 'audio/mp4' $enum.accessToken
+    if ($other -ne 404) { return "another field worker's upload: HTTP $other" }
+    $put = Invoke-RawPut "/sync/recordings/$recordingId" $audio 'audio/mp4' $recorder.accessToken
+    if ($put -ne 200) { return "upload: HTTP $put" }
+    $true
+  }
+
+  Step "Participants: the research lead sees FR-001's survey, interview and audio; another field worker and project B can't" {
+    $detail = Invoke-Api GET "$P/participants/$participantId" $null $admin.accessToken
+    $ok = Expect $detail 200; if ($ok -ne $true) { return $ok }
+    $d = $detail.Json
+    if ($d.code -ne 'FR-001' -or @($d.surveys).Count -ne 1 -or @($d.interviews).Count -ne 1) { return "detail: $($detail.Text)" }
+    $entries = @(@($d.interviews)[0].entries)
+    if ($entries.Count -ne 2 -or $entries[1].question -ne 'Who helped you?' -or -not @($entries[1].recordings)[0].uploaded) { return "entries: $($detail.Text)" }
+    # (Audio comes back as bytes, not text.)
+    $play = Invoke-WebRequest -Uri "$script:baseUrl$P/recordings/$recordingId/audio" -Headers @{ Authorization = "Bearer $($admin.accessToken)" } -UseBasicParsing -TimeoutSec 60
+    $played = if ($play.Content -is [byte[]]) { [Text.Encoding]::ASCII.GetString($play.Content) } else { [string]$play.Content }
+    if ($play.StatusCode -ne 200 -or $played -ne $audioText) { return "playing it: HTTP $($play.StatusCode), $($played.Length) characters" }
+    $own = Invoke-Api GET "$P/participants/$participantId" $null $recorder.accessToken
+    if ($own.Status -ne 200) { return "its own field worker: HTTP $($own.Status)" }
+    foreach ($check in @(
+      @('field worker A (not theirs)', $enum.accessToken, "$P/participants/$participantId"),
+      @('field worker A (not theirs)', $enum.accessToken, "$P/recordings/$recordingId/audio"),
+      @('lead B', $leadB.accessToken, "$P/participants/$participantId"),
+      @('lead B', $leadB.accessToken, "$PB/participants/$participantId"),
+      @('lead B', $leadB.accessToken, "$PB/recordings/$recordingId/audio")
+    )) {
+      $r = Invoke-Api GET $check[2] $null $check[1]
+      if ($r.Status -ne 404) { return "$($check[0]): GET $($check[2]) answered HTTP $($r.Status)" }
+    }
+    $mine = Invoke-Api GET "$P/participants" $null $enum.accessToken
+    if (@($mine.Json | Where-Object { $_.code -eq 'FR-001' }).Count -ne 0) { return "field worker A's list shows FR-001" }
+    $upload = Invoke-RawPut "/sync/recordings/$recordingId" ([Text.Encoding]::ASCII.GetBytes($audioText)) 'audio/mp4' $workerB.accessToken
+    if ($upload -ne 404) { return "B's field worker uploading to A's recording: HTTP $upload" }
+    $true
+  }
+
   # --- The web dashboard (signs in the way a browser does) ------------------
 
   Step 'Web: a signed-out visitor is sent to the login page' {
@@ -633,6 +748,19 @@ try {
     $true
   }
 
+  Step 'Web: the participants pages show FR-001 and its interview, and the recording plays through the web server' {
+    if (-not $webCookie) { return 'no signed-in session (the sign-in step failed)' }
+    $list = Invoke-Web GET "/projects/$projectA/participants" -Cookie $webCookie
+    if ($list.Status -ne 200 -or $list.Text -notmatch 'FR-001') { return "the participants page: HTTP $($list.Status)" }
+    $page = Invoke-Web GET "/projects/$projectA/participants/$participantId" -Cookie $webCookie
+    if ($page.Status -ne 200 -or $page.Text -notmatch 'Who helped you\?' -or $page.Text -notmatch 'A cousin') { return "the participant's page: HTTP $($page.Status)" }
+    $audio = Invoke-Web GET "/projects/$projectA/recordings/$recordingId/audio" -Cookie $webCookie
+    if ($audio.Status -ne 200 -or $audio.Text -ne $audioText) { return "the recording: HTTP $($audio.Status)" }
+    $other = Invoke-Web GET "/projects/$projectB/participants/$participantId" -Cookie $webCookie
+    if ($other.Status -ne 404) { return "through project B's address: HTTP $($other.Status)" }
+    $true
+  }
+
   if (-not $SkipBrowser) {
     Step 'Web: in a real browser (Playwright + Edge): forms, data and users' {
       Set-TempEnv 'E2E_BASE_URL' $script:webUrl
@@ -655,7 +783,7 @@ try {
   }
 
   if (-not $SkipBrowser) {
-    Step 'Mobile app (web build, in a real browser): sign in, create an account, fill in interviews offline, send them' {
+    Step 'Mobile app (web build, in a real browser): sign in, create an account, interviews offline, participants with consent, a recorded interview' {
       # The dashboard's browser test turns sign-up off at its end: on again, with a fresh code.
       $code = Invoke-Api POST "$P/join-code" $null $admin.accessToken
       $ok = Expect $code 200; if ($ok -ne $true) { return "could not turn on joining: $ok" }
@@ -666,13 +794,15 @@ try {
       Set-TempEnv 'E2E_JOIN_CODE' $code.Json.joinCode
       Set-TempEnv 'E2E_PROJECT_NAME' 'Smoke project A'
       Set-TempEnv 'E2E_JOINER_NAME' 'Phone Tester'
+      Set-TempEnv 'E2E_RECORDER_EMAIL' $recorderEmail
+      Set-TempEnv 'E2E_RECORDER_PASSWORD' $recorderPassword
       $mobileTestLog = Join-Path $logDir 'mobile-browser.log'
       cmd /c "pnpm --filter @fieldnotes/mobile exec playwright test --output `"$logDir\playwright-mobile`" > `"$mobileTestLog`" 2>&1"
       if ($LASTEXITCODE -ne 0) {
         $tail = (Get-Content $mobileTestLog -Tail 15) -join ' | '
         return "the mobile browser test failed (see $mobileTestLog): $tail"
       }
-      if (-not (Select-String -Path $mobileTestLog -Pattern '\b2 passed\b' -Quiet) -or (Select-String -Path $mobileTestLog -Pattern '\bskipped\b' -Quiet)) {
+      if (-not (Select-String -Path $mobileTestLog -Pattern '\b3 passed\b' -Quiet) -or (Select-String -Path $mobileTestLog -Pattern '\bskipped\b' -Quiet)) {
         return "the mobile browser tests did not all run (see $mobileTestLog)"
       }
       $true
@@ -684,6 +814,26 @@ try {
       $fromPhone = @(@($r.Json.items) | Where-Object { $_.enumeratorName -eq 'Phone Tester' })
       if ($fromPhone.Count -ne 2) { return "expected 2 interviews from the app, found $($fromPhone.Count)" }
       $script:stepNote = 'household sizes: ' + ((@($fromPhone) | ForEach-Object { $_.answers.household_size } | Sort-Object) -join ', ')
+      $true
+    }
+
+    Step "The app's participant FR-002 reached the server with consent, a survey and a recorded interview (audio uploaded)" {
+      $list = Invoke-Api GET "$P/participants" $null $admin.accessToken
+      $ok = Expect $list 200; if ($ok -ne $true) { return $ok }
+      # ($fr, not $p: PowerShell names ignore case, and $P is the project's address.)
+      $fr = @($list.Json) | Where-Object { $_.code -eq 'FR-002' }
+      if (-not $fr) { return "no FR-002 in: $($list.Text)" }
+      if (-not $fr.recordingConsent -or $fr.consentNote -ne 'Signed form') { return "consent: $($list.Text)" }
+      $d = (Invoke-Api GET "$P/participants/$($fr.id)" $null $admin.accessToken).Json
+      if (@($d.surveys).Count -ne 1 -or @($d.interviews).Count -ne 1) { return "surveys $(@($d.surveys).Count), interviews $(@($d.interviews).Count)" }
+      $entries = @(@($d.interviews)[0].entries)
+      # The question asked, its follow-up; the one never asked is left out.
+      if ($entries.Count -ne 2 -or $entries[1].question -ne 'Who helped you when you arrived?' -or $entries[1].notes -ne 'Mentioned an uncle') { return "entries: $(ConvertTo-Json $entries -Depth 6 -Compress)" }
+      $recording = @($entries[0].recordings)[0]
+      if (-not $recording -or -not $recording.uploaded) { return "the recording was not uploaded: $(ConvertTo-Json $entries[0] -Depth 6 -Compress)" }
+      $play = Invoke-Api GET "$P/recordings/$($recording.id)/audio" $null $admin.accessToken
+      if ($play.Status -ne 200) { return "playing it: HTTP $($play.Status)" }
+      $script:stepNote = "recording: $($recording.mimeType), $($recording.byteSize) bytes, $([math]::Round($recording.durationMs / 1000, 1)) s"
       $true
     }
   }

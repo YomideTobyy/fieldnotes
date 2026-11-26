@@ -16,5 +16,8 @@ export default defineConfig({
     // A phone-sized window.
     viewport: { width: 390, height: 844 },
     trace: 'retain-on-failure',
+    // Recorded interviews: a fake microphone (a test tone), allowed without asking.
+    permissions: ['microphone'],
+    launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
   },
 });

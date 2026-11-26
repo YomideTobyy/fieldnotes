@@ -249,6 +249,18 @@ What it does to existing data (nothing is deleted):
 
 After it, sign in to the dashboard as before: your forms are under **Default project**. On phones, the app refreshes its forms once to learn their projects.
 
+### Upgrading an existing database to participants and recorded interviews (Phase 6)
+
+Phase 6 adds a migration, `20261124210000_participants_interviews`. It only adds tables and columns (nothing existing changes). Back up first, then run it once:
+
+```powershell
+pnpm infra:up
+pnpm build
+pnpm db:deploy
+```
+
+After it, every existing form is a **survey**. On phones, the app refreshes its forms once to learn each form's kind and the account's participant prefix.
+
 ### Smoke test: the one-command final check
 
 ```powershell
@@ -786,4 +798,30 @@ Choices made where the requirements left room. Each one names the safer option, 
   - Two simultaneous joins failing.
 
   Accepted and documented: a taken email is revealed at sign-up (rate limited), and rate limits are kept in memory per API process, as since Phase 2f.
+
+### Participants, consent and recorded interviews (Phase 6)
+- **Participants, not names.** A participant is a code, `PREFIX-NNN` (`TO-001`). Each field worker has their own **prefix** in a project, set by the research lead on the Team page (unique in the project, 1-6 letters or digits). No names are stored.
+  - The phone counts the numbers itself, so participants can be added offline. It starts after the highest number the server knows for that prefix (sent with `GET /sync/forms`), and after the phone's own. On a new or reset phone, `GET /sync/participants` brings back the account's participants, so codes aren't given out twice.
+  - The server checks the prefix is the sender's own, and refuses a code already taken (`code_taken`).
+- **Consent first.** A participant can't exist without a consent date. Whether they agreed to be **audio-recorded** is stored separately, with an optional note ("signed form"). An interview with recordings for someone who didn't agree is refused (`no_recording_consent`); a notes-only interview is fine.
+- **Participants never change** once sent (a database trigger refuses updates and deletes, like submissions). A mistake is a new participant plus a note to the research lead.
+- **Two kinds of form**, fixed when the form is created: **survey** (the forms so far) and **interview guide**. A guide holds open questions only (long text), checked when it is published. A form's kind can never change (trigger).
+- **Surveys for a participant:** a submission may name a participant (`participantId`). It must be in the same project as the form (checked by the API and by a trigger), and a field worker may only use their own participants. Research leads may use any in their project.
+  - Projects where a field worker has **no prefix** keep working as before: the app lists the surveys to fill in on their own. With a prefix, work starts from a participant.
+- **Recorded interviews** follow a guide version. Each **entry** is a guide question asked, or a **follow-up** added on the spot (its `parentKey` is the entry it follows), with the field worker's typed notes. Each entry can have **several recordings** (takes).
+  - On finishing, guide questions with nothing (no recording, notes or follow-up) are left out as "not asked".
+  - The interview's details are sent first (`POST /sync/interviews`, small), then each audio file on its own (`PUT /sync/recordings/:id`, the raw bytes).
+  - **Each file is checked:** the interview says each recording's size and SHA-256 (a fingerprint of the exact bytes). The upload is counted as it arrives and refused past the size (413), and kept only if the fingerprint matches (422). It is written to a temporary file and renamed into place, so a half-received file is never served. Only the interviewer, still a member of the project, may upload it. Uploading again is harmless.
+  - Interviews never change once sent; a recording may only gain its upload time, once (trigger).
+  - Files are stored in `RECORDINGS_DIR` (default `storage/recordings/`, ignored by Git), outside the database. **Back that folder up with the database.**
+- **Listening in the dashboard:** the participant's page shows consent, surveys and interviews with their entries, follow-ups, notes and an audio player. The audio streams through the web server (the browser still never talks to the API), with `Range` passed on so you can skip around, and is never cached.
+- **Who sees what:** research leads see every participant of their project; field workers only their own (list, page, audio). Project isolation works as in Phase 5: both locks, on every new route.
+- **On the phone:**
+  - Recording uses `expo-audio`: one channel, AAC at 64 kbit/s, about 30 MB an hour. The screen is kept on while recording (a locked phone would stop it).
+  - Each recording is moved at once from the phone's temporary folder into the app's own folder, and fingerprinted there.
+  - Sending, in order: participants, surveys, recorded interviews, then audio files one at a time. Everything has an id made on the phone, so every step can be repeated safely.
+  - Sent interviews whose audio is all uploaded leave the phone after 30 days, files included. Ones with a refused file stay.
+  - The web build (for testing) records in the browser's memory, so a recording there must be sent before the page is reloaded.
+- **Transcription is not built yet** (the user's decision). The recordings are stored so it can be added later as a worker job.
+- **Tests:** `apps/api/test/participants.e2e.test.ts` (prefixes, consent, surveys, guides, interviews, uploads, playback with ranges, who sees what, database rules, isolation). **11 more mutation checks, all caught (42 in total).** Phone storage and sending tests run on Node's SQLite. `pnpm smoke` adds a field worker with a prefix: a participant, a survey and an interview with its audio over HTTP, the dashboard playing it, and the app in Edge adding a participant with consent, filling in a survey and recording an interview with Edge's fake microphone.
 

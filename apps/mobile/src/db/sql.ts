@@ -14,6 +14,31 @@ export interface SqlDb {
 }
 
 /**
+ * The same database, with its transactions run one after another.
+ *
+ * The app has one connection, and several things write at once (downloading
+ * forms, restoring participants, sending). Two transactions started together
+ * on one connection trip over each other: the second "BEGIN" fails, or one's
+ * "COMMIT" finds the other already ended it ("cannot commit - no transaction
+ * is active"). Queued, each waits for the one before. (A transaction must
+ * never start another inside itself: it would wait for itself forever.)
+ */
+export function oneTransactionAtATime(db: SqlDb): SqlDb {
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    execAsync: (sql) => db.execAsync(sql),
+    runAsync: (sql, ...params) => db.runAsync(sql, ...params),
+    getFirstAsync: (sql, ...params) => db.getFirstAsync(sql, ...params),
+    getAllAsync: (sql, ...params) => db.getAllAsync(sql, ...params),
+    withTransactionAsync(work) {
+      const run = last.then(() => db.withTransactionAsync(work));
+      last = run.catch(() => undefined);
+      return run;
+    },
+  };
+}
+
+/**
  * The tables, by schema version. PRAGMA user_version records how far a
  * phone's database has come; each step runs once, inside a transaction with
  * its version bump, so an app update never loses data. Never edit a step that

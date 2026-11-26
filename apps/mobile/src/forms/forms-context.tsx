@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 import { OfflineError } from '../api/client';
 import { useSession, useSessionState } from '../auth/session-context';
-import { migrate, type SqlDb } from '../db/sql';
+import { migrate, oneTransactionAtATime, type SqlDb } from '../db/sql';
 import { listForms, listProjects, type LocalForm, type LocalProject } from './form-store';
 import { lastFormsSync, syncForms } from './sync-forms';
 
@@ -19,7 +19,19 @@ export function DatabaseProvider({ children }: { children: ReactNode }) {
 }
 
 export function useDb(): SqlDb {
-  return useSQLiteContext() as unknown as SqlDb;
+  const raw = useSQLiteContext();
+  // One wrapper per connection, so every screen shares the same queue.
+  return useMemo(() => queued(raw as unknown as SqlDb), [raw]);
+}
+
+const wrappers = new WeakMap<object, SqlDb>();
+function queued(db: SqlDb): SqlDb {
+  let wrapper = wrappers.get(db);
+  if (!wrapper) {
+    wrapper = oneTransactionAtATime(db);
+    wrappers.set(db, wrapper);
+  }
+  return wrapper;
 }
 
 export type FormsStatus =

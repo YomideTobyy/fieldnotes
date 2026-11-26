@@ -4,9 +4,9 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSessionState } from '../../../src/auth/session-context';
 import { useDb, useForms } from '../../../src/forms/forms-context';
+import { useInterviews } from '../../../src/interviews/interviews-context';
 import { listParticipants, PARTICIPANT_STATUS_TEXT, type Participant } from '../../../src/participants/participant-store';
 import { useStyles } from '../../../src/ui/theme';
-
 
 /** A project's participants on this phone (the ones this field worker added), and adding one. */
 export default function ProjectParticipants() {
@@ -14,6 +14,8 @@ export default function ProjectParticipants() {
   const db = useDb();
   const state = useSessionState();
   const { projects } = useForms();
+  // Changes after each reload (e.g. once the server's list is restored at sign-in).
+  const { fieldwork } = useInterviews();
   const styles = useStyles();
   const [participants, setParticipants] = useState<Participant[]>([]);
   const project = projects.find((p) => p.id === projectId);
@@ -25,7 +27,7 @@ export default function ProjectParticipants() {
     useCallback(() => {
       if (!serverUrl || !userId) return;
       void listParticipants(db, { serverUrl, userId, projectId: String(projectId) }).then(setParticipants);
-    }, [db, serverUrl, userId, projectId]),
+    }, [db, serverUrl, userId, projectId, fieldwork]),
   );
 
   if (state.status === 'signed_out') return <Redirect href="/sign-in" />;
