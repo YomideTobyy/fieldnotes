@@ -33,6 +33,7 @@
     "db:deploy": "pnpm --filter @fieldnotes/db db:deploy",
     "seed:dev": "pnpm --filter @fieldnotes/shared --filter @fieldnotes/db build && pnpm --filter @fieldnotes/api build && node apps/api/dist/scripts/seed-dev.js",
     "seed:demo": "pnpm --filter @fieldnotes/shared --filter @fieldnotes/db build && pnpm --filter @fieldnotes/api build && node apps/api/dist/scripts/seed-demo.js",
+    "platform-owner": "pnpm --filter @fieldnotes/shared --filter @fieldnotes/db build && pnpm --filter @fieldnotes/api build && node apps/api/dist/scripts/platform-owner.js",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",
     "infra:ps": "docker compose ps",
