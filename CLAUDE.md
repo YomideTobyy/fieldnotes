@@ -117,4 +117,21 @@ Phase 6 complete: participants, consent, surveys and recorded interviews
   recorder (expo-audio, keep-awake); sends participants -> surveys ->
   interviews -> audio. Without a prefix, anonymous surveys work as before.
 - Migration 20261124210000_participants_interviews (adds only).
-- Transcription deferred (user's decision). No Phase 7 is planned: ask.
+- Transcription deferred (user's decision).
+- After Phase 6: pnpm seed:demo (demo project, DW prefix); recordings download
+  named DW-001_<date>_interview-N_Q2-followup-1_take-1.m4a (shared rules,
+  API zip per interview); app takes have UUID v7 ids (take order); app
+  playback pause/skip.
+Phase 7 complete: transcripts and themes across interviews
+(README "Transcripts and themes across interviews (Phase 7)").
+- Transcript: one per interview (user's choice), editable by research leads
+  and the interviewer, beside the interview on the dashboard; uploads
+  .txt/.srt/.vtt; saves carry baseUpdatedAt (409 if someone saved since).
+- Analysis.scope: SURVEY_QUESTION | INTERVIEW_QUESTION | PROJECT, with
+  projectId and target ("<formId>:<questionId>" or "project"). Material is
+  gathered in packages/db/src/theme-input.ts (shared by API preview and
+  worker); fair-share shortening to 400k characters. Themes carry
+  participantIds. User accepted sending transcripts to OpenAI.
+- Dashboard: project page "AI themes" (previews first; smoke never starts a
+  paid analysis). Mutation checks: 48/48.
+- No Phase 8 is planned: ask the user.

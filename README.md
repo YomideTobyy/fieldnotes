@@ -261,6 +261,16 @@ pnpm db:deploy
 
 After it, every existing form is a **survey**. On phones, the app refreshes its forms once to learn each form's kind and the account's participant prefix.
 
+### Upgrading to transcripts and themes across interviews (Phase 7)
+
+Phase 7 adds two migrations: `20261126120000_transcripts` (a new table) and `20261126130000_analysis_scopes` (analyses can now be about an interview question or a whole project; existing analyses are kept and given their project). Back up first, then:
+
+```powershell
+pnpm infra:up
+pnpm build
+pnpm db:deploy
+```
+
 ### Smoke test: the one-command final check
 
 ```powershell
@@ -828,6 +838,22 @@ Choices made where the requirements left room. Each one names the safer option, 
   - Sending, in order: participants, surveys, recorded interviews, then audio files one at a time. Everything has an id made on the phone, so every step can be repeated safely.
   - Sent interviews whose audio is all uploaded leave the phone after 30 days, files included. Ones with a refused file stay.
   - The web build (for testing) records in the browser's memory, so a recording there must be sent before the page is reloaded.
-- **Transcription is not built yet** (the user's decision). The recordings are stored so it can be added later as a worker job.
+- **Automatic transcription is not built** (the user's decision): recordings are downloaded, transcribed with other tools, and the transcripts brought back (Phase 7).
 - **Tests:** `apps/api/test/participants.e2e.test.ts` (prefixes, consent, surveys, guides, interviews, uploads, playback with ranges, who sees what, database rules, isolation). **11 more mutation checks, all caught (42 in total).** Phone storage and sending tests run on Node's SQLite. `pnpm smoke` adds a field worker with a prefix: a participant, a survey and an interview with its audio over HTTP, the dashboard playing it, and the app in Edge adding a participant with consent, filling in a survey and recording an interview with Edge's fake microphone.
 
+### Transcripts and themes across interviews (Phase 7)
+- **One transcript per interview** (the user's choice), shown **beside the interview** on the participant's page (stacked on narrow screens).
+  - Upload a `.txt`, or a subtitle file (`.srt`, `.vtt`) as many free transcription tools make: cue numbers, timings and headers are dropped; WebVTT speakers become "Name: ...". Or paste or type it. A Word document: copy its text in.
+  - Research leads and the interviewer can edit it; download it as `DW-001_2026-11-26_interview-1_transcript.txt`.
+  - **Nobody's corrections are silently overwritten:** a save names the version it started from, and is refused (409, "Taiwo saved this transcript at ... after you opened it") if someone saved since. One database statement compares and saves, so two saves at the same moment can't both win.
+  - Unlike interviews, a transcript is a working document, so it can change. Empty text removes it; the database refuses an empty or over-long (500,000 characters) one.
+- **Themes, three ways** (all research-lead only, each one paid request, each starting from a preview of exactly what would be sent; the page **AI themes** in the project menu):
+  1. **A survey question** (as since Phase 3c, from the survey's AI themes tab).
+  2. **An interview question across all its interviews:** for each interview where it was asked, the interviewer's notes on it and its follow-ups, and the whole transcript (the model is told to use only the parts about that question).
+  3. **Everything in the project:** one item per participant (their survey answers, the interviewers' notes, the transcripts), plus each survey response without a participant.
+  - Each theme lists the **participants** it came from (DW-001, DW-002... linking to their pages), as well as survey responses. Quotes are kept only if they appear word for word in what was sent, as before.
+  - **Privacy:** the user accepted sending transcripts to OpenAI. The existing filter still removes what it can recognise (the team's names, phone numbers, emails, links, ID numbers, and names given in personal survey questions); names that appear only in speech are not recognised. Personal survey questions are left out entirely.
+  - **Size:** one request holds up to 400,000 characters (about 100,000 tokens; `THEME_LIMITS` in `packages/db`) and 300 items. If everything doesn't fit, each item gets a fair share (short ones stay whole; the rest share what is left, cut at a word and marked "[...]"). How many were shortened is shown in the preview and the result. Analysing one interview question at a time avoids most shortening.
+  - The model gets different instructions for each kind (`apps/worker/src/ai/theme-model.ts`), including keeping quotes in the language spoken (e.g. Pidgin or Yoruba).
+- **The data model:** `Analysis` gained `projectId`, `scope` (SURVEY_QUESTION, INTERVIEW_QUESTION, PROJECT) and `target` (`<formId>:<questionId>` or `project`). One analysis in progress per target (a unique index). Database rules: the scope, form, question and target always agree, and an analysis's form is always one of its project's (a trigger). The migration gives existing analyses their form's project (tested on old data).
+- **Tests:** shared (file reading, fair shares), worker (what is gathered and sent for both new kinds, names removed, unasked questions skipped, shortening, themes linked to participants, database rules; fake AI model), API (`themes.e2e.test.ts`, `participants.e2e.test.ts`: previews send nothing, requests, refusals, research leads only, other projects 404), the isolation test's route list, and **48 mutation checks, all caught**. `pnpm smoke` (49 steps) edits a transcript in a real browser, and checks the theme previews over HTTP and in the dashboard. It never starts an analysis: that would be a real, paid request.
