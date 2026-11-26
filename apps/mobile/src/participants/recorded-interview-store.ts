@@ -4,17 +4,16 @@ import type { LocalFormVersion } from '../forms/form-store';
 
 // Recorded interviews on this phone (Phase 6).
 //
-// An interview follows a guide, one question at a time. Each question, and
-// each follow-up added on the spot, is an "entry" with the field worker's
-// notes; its answer is recorded as one or more audio files ("recordings").
-// Everything is saved as it happens, so leaving the app or a crash loses
-// nothing:
+// An interview follows a guide, one question at a time. Each question and
+// follow-up is an "entry" with the field worker's notes and its first audio
+// position. Entries save as they change. The continuous audio file is saved
+// when stopped; closing the app while it is recording may lose that file:
 //
 //   recording -> queued (finished) -> sent -> (each audio file) uploaded
 //                                  \-> rejected (the server's reasons kept)
 //
-// The interview's details go first (small); the audio files follow, one by
-// one, each checked by the server against its size and SHA-256.
+// The interview's details go first (small); its single audio file follows and
+// is checked by the server against its size and SHA-256.
 
 export interface RecordedEntry {
   key: string;
@@ -25,6 +24,8 @@ export interface RecordedEntry {
   /** For a follow-up: what was asked. */
   prompt: string | null;
   notes: string;
+  /** First time this entry was shown during recording, in audio milliseconds. */
+  startMs?: number | null;
 }
 
 export interface LocalRecording {
@@ -133,9 +134,18 @@ export async function saveEntries(db: SqlDb, id: string, entries: RecordedEntry[
   return changes > 0;
 }
 
+/** Stores the first audio position at which a question or follow-up is shown. */
+export async function markEntryShown(db: SqlDb, id: string, key: string, startMs: number): Promise<boolean> {
+  const interview = await getRecordedInterview(db, id);
+  if (!interview || interview.status !== 'recording') return false;
+  const entry = interview.entries.find((item) => item.key === key);
+  if (!entry || entry.startMs != null) return false;
+  return saveEntries(db, id, interview.entries.map((item) => (item.key === key ? { ...item, startMs: Math.max(0, Math.trunc(startMs)) } : item)));
+}
+
 /** A follow-up to `parentKey`, placed after it (and after its earlier follow-ups). */
 export function addFollowUp(entries: RecordedEntry[], parentKey: string, prompt: string, newKey: string): RecordedEntry[] {
-  const followUp: RecordedEntry = { key: newKey, questionId: null, parentKey, prompt: prompt.trim(), notes: '' };
+  const followUp: RecordedEntry = { key: newKey, questionId: null, parentKey, prompt: prompt.trim(), notes: '', startMs: null };
   // After the parent and everything that already follows it up.
   const family = new Set([parentKey]);
   let insertAt = entries.findIndex((e) => e.key === parentKey) + 1;
@@ -213,7 +223,7 @@ export async function finishRecordedInterview(db: SqlDb, id: string, now = new D
   const recorded = new Set(recordings.map((r) => r.entryKey));
   const parents = new Set(interview.entries.flatMap((e) => (e.parentKey ? [e.parentKey] : [])));
   const kept = interview.entries.filter(
-    (e) => e.parentKey !== null || e.notes.trim() !== '' || recorded.has(e.key) || parents.has(e.key),
+    (e) => e.parentKey !== null || e.notes.trim() !== '' || recorded.has(e.key) || parents.has(e.key) || e.startMs != null,
   );
   if (kept.length === 0) return false;
   // Never before the start (a phone clock set back would make the server refuse it).

@@ -72,6 +72,16 @@ describe('interviews', () => {
 
   it('entries are guide questions or follow-ups of earlier entries; recordings belong to an entry', () => {
     expect(syncInterviewItemSchema.safeParse(base).success).toBe(true);
+    expect(syncInterviewItemSchema.safeParse({
+      ...base,
+      entries: base.entries.map((entry, index) => ({ ...entry, startMs: index ? null : 0 })),
+      recordings: [recording(20, 'q1')],
+    }).success).toBe(true);
+    expect(syncInterviewItemSchema.safeParse({
+      ...base,
+      entries: [{ ...base.entries[0], startMs: -1 }],
+      recordings: [],
+    }).success).toBe(false);
     const problems = (value: object) => {
       const result = syncInterviewItemSchema.safeParse(value);
       return result.success ? [] : result.error.issues.map((i) => i.path.join('.'));
@@ -125,6 +135,10 @@ describe('download names', () => {
     });
     expect(name).toBe('DW-001_2026-11-26_interview-2_Q1-followup-1_take-1.m4a');
     expect(name).toMatch(DOWNLOAD_NAME_PATTERN);
+    expect(recordingFileName({
+      code: 'DW-001', startedAt: '2026-11-26T09:30:00.000Z', interviewNumber: 1,
+      entryLabel: 'Q1', take: 1, mimeType: 'audio/mp4', continuous: true,
+    })).toBe('DW-001_2026-11-26_interview-1.m4a');
     expect(recordingFileName({ code: 'TO-010', startedAt: '2026-01-02T00:00:00Z', interviewNumber: 1, entryLabel: 'Q2', take: 3, mimeType: 'audio/webm' })).toBe(
       'TO-010_2026-01-02_interview-1_Q2_take-3.webm',
     );

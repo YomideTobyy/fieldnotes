@@ -1,0 +1,143 @@
+# FieldNotes
+
+Offline-first survey and fieldwork collection platform.
+
+## Stack
+
+Monorepo (pnpm workspaces): apps/api (NestJS), apps/worker (BullMQ),
+apps/web (Next.js admin), apps/mobile (Expo), packages/shared (Zod).
+Postgres + Prisma, Redis, Docker Compose.
+
+## Rules
+
+- Build in small phases. Stop after each phase and explain what you built.
+- Explain every new concept in plain language. I am a learner.
+- Never commit secrets. Use .env and .env.example.
+- Submissions are append-only. Client-generated UUIDs make sync idempotent.
+- Form versions are immutable once published.
+- Roles are per project: OWNER ("Research lead") and COLLECTOR ("Field worker").
+  Accounts have no global role; one platform owner manages accounts.
+- Projects are isolated: every project route checks membership AND filters
+  every query by projectId (see Phase 5).
+
+## Current phase
+
+Phase 1 complete (monorepo, Docker, Prisma schema, auth, guards, tests).
+Phase 2 complete: form definitions and answer validation (shared), forms API
+with versioning, sync API, submissions API with CSV export, rotating refresh
+tokens and sessions, rate limiting, user management, env validation, CORS,
+GitHub Actions CI, and `pnpm smoke` (end-to-end check). Decisions are recorded
+in README.md under "Decisions".
+Phase 3 complete: apps/worker (BullMQ jobs: exports and AI theme analysis
+of submissions) and apps/web (the admin web dashboard).
+
+- 3a done: worker skeleton (plain TypeScript + BullMQ, job contracts in
+  packages/shared/src/jobs.ts, Zod-checked job data, retries, graceful
+  shutdown, `ping` job, `pnpm worker:dev` / `pnpm worker:ping`).
+- 3b done: exports as background jobs. The database (schema, migrations,
+  client) moved to packages/db, shared by api and worker. Export table,
+  POST /forms/:id/exports, GET /exports[/:id[/download]], snapshot reads,
+  hourly expiry job, files in EXPORTS_DIR.
+- 3c done: AI theme analysis in the worker. Provider is a setting:
+  AI_PROVIDER=openai (default, the user has OpenAI API credit; model
+  gpt-6-luna) or anthropic (claude-opus-5-5); one file per provider in
+  apps/worker/src/ai. The user chose "remove personal details first":
+  redaction in packages/shared/src/redaction.ts, `personal` flag on
+  questions, preview endpoint, only redacted answers are ever sent. Tests
+  never call the real API; `pnpm ai:check` does (paid, made-up answers).
+- 3d done: apps/web (Next.js 16, port 3001): sign-in with server-side
+  sessions (tokens in Redis, only a random id in an httpOnly cookie,
+  refresh under a Redis lock), admin-only, every page calls requireAdmin().
+  The browser never calls the API (CORS_ORIGINS stays empty). Redirects must
+  stay relative (see lib/redirect.ts).
+- 3e done: form builder (forms list, new form, draft editor as a client
+  component validated with the shared Zod rules, locked ids/types after
+  publishing, server actions that re-check the session and arguments).
+  Playwright browser test (apps/web/e2e, Edge) runs in `pnpm smoke`, not CI.
+- 3f done: form tabs (Questions, Submissions, Exports, AI themes),
+  submissions list/detail (shared formatAnswer), exports with auto-refresh
+  and downloads streamed through the web server (/exports/:id/download),
+  AI preview page (sends nothing) and analysis results. Browser tests never
+  start a (paid) analysis.
+- 3g done: user management (list, new user with a generated password,
+  rename, change role, reset password, deactivate/reactivate; your own page
+  offers nothing the API would refuse). Browser test checks each step from
+  a second browser (what the login page says to that user).
+  Phase 4: apps/mobile (Expo SDK 58), the enumerators' offline app using
+  GET /sync/forms and POST /sync/submissions.
+- 4a done: sign-in with an offline-first session (secure store; offline
+  never signs out; single-flight refresh), server address on the sign-in
+  screen, web build tested in Edge by `pnpm smoke`.
+- 4b done: forms stored on the phone in SQLite (expo-sqlite; storage code
+  uses a small SqlDb interface, tested with node:sqlite), synced with the
+  server's serverTime as the position, versions stored once by id, cleared
+  when the server changes, schema versioned with PRAGMA user_version.
+- 4c-4e done together (the user asked for one complete build, tested once):
+  sign-up in the app with a join code (user's choice: admin shares a code
+  from the dashboard's Users page; POST /auth/join, ENUMERATOR only, rate
+  limited; JoinCode table, one row), interviews on the phone (drafts saved
+  as you type, finish checked with shared validateAnswers, client UUIDs),
+  automatic sending queue (batches by count and UTF-8 size, per-item
+  results, split on 413, offline-safe), several accounts per phone, forms
+  kept per server, 30-day cleanup of sent ones, installable Android APK via
+  EAS Build (`pnpm mobile:apk`, cleartext HTTP allowed for LAN, backup off).
+  Phase 4 complete (the join-code sign-up of 4c was replaced in Phase 5).
+  Phase 5 complete: many independent research projects on one server.
+- Roles are per project: ProjectMember OWNER ("Research lead") / COLLECTOR
+  ("Field worker"). Accounts have no global role; isPlatformOwner (first
+  account, or PLATFORM_OWNER_EMAIL) manages accounts only, never project
+  data. Anyone can register; LEAD_SIGNUP=open|closed (default closed)
+  decides who starts projects. Join codes are per project.
+- Every project route is /projects/:projectId/... with TWO locks: AccessGuard
+  (@ProjectRoles, membership read fresh, 404 for non-members) and every
+  service query filtered by projectId. Keep both for any new route, and add
+  it to apps/api/test/isolation.e2e.test.ts and scripts/mutation-check.mjs.
+- Field workers see only their own submissions; sync sends all the user's
+  projects (a project joined since the last sync in full) and refuses
+  uploads to other projects' versions.
+- Migration 20261124180000_projects moved old data into "Default project".
+- Dashboard: /projects/[projectId]/..., project switcher, Team (join code,
+  members), Settings, Accounts (platform owner), /signup. App: create
+  account, then "Join a project"; forms listed by project.
+- An independent review's findings were fixed (see README "Research
+  projects (Phase 5)").
+  Removed in Phase 5: the global Role enum, JoinCode table, POST /auth/join.
+  Rules above that say ADMIN/ENUMERATOR now mean OWNER/COLLECTOR per project.
+  Phase 6 complete: participants, consent, surveys and recorded interviews
+  (README "Participants, consent and recorded interviews (Phase 6)").
+- Participants: code PREFIX-NNN, prefix per field worker per project (set by
+  the research lead on Team), consent date required, recordingConsent
+  separate; append-only. No names stored.
+- Form.kind SURVEY | INTERVIEW_GUIDE (fixed; guides open questions only).
+  Submissions may name a participantId (same project; collectors: own only).
+- Interviews: entries (guide questions + follow-ups via parentKey, notes),
+  recordings with sha256/byteSize; details via POST /sync/interviews, audio
+  via PUT /sync/recordings/:id into RECORDINGS_DIR (back it up with the DB).
+  Dashboard plays audio through the web server (Range passed on, no-store).
+- App: Participants screen per project, consent screen, participant page,
+  recorder (expo-audio, keep-awake); sends participants -> surveys ->
+  interviews -> audio. Without a prefix, anonymous surveys work as before.
+- Migration 20261124210000_participants_interviews (adds only).
+- Transcription deferred (user's decision).
+- After Phase 6: pnpm seed:demo (demo project, DW prefix); recordings download
+  named DW-001\_<date>\_interview-N_Q2-followup-1_take-1.m4a (shared rules,
+  API zip per interview); app takes have UUID v7 ids (take order); app
+  playback pause/skip.
+  Phase 7 complete: transcripts and themes across interviews
+  (README "Transcripts and themes across interviews (Phase 7)").
+- Transcript: one per interview (user's choice), editable by research leads
+  and the interviewer, beside the interview on the dashboard; uploads
+  .txt/.srt/.vtt; saves carry baseUpdatedAt (409 if someone saved since).
+- Analysis.scope: SURVEY_QUESTION | INTERVIEW_QUESTION | PROJECT, with
+  projectId and target ("<formId>:<questionId>" or "project"). Material is
+  gathered in packages/db/src/theme-input.ts (shared by API preview and
+  worker); fair-share shortening to 400k characters. Themes carry
+  participantIds. User accepted sending transcripts to OpenAI.
+- Dashboard: project page "AI themes" (previews first; smoke never starts a
+  paid analysis). Mutation checks: 48/48.
+- Requested interview-recording follow-up: new phone interviews use one
+  continuous audio file with `startMs` chapter markers; pause/resume and stop
+  controls; dashboard chapters seek in one player. Older per-question files
+  remain supported. No migration was needed (the file points to the first
+  entry). See README "Recorded interview audio" and its tests.
+- No Phase 8 is planned: ask the user.

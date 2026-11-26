@@ -89,8 +89,10 @@ export default function ParticipantScreen() {
       guide,
       newId: Crypto.randomUUID,
     });
-    await interviews.reload();
     router.push({ pathname: '/recorded/[id]', params: { id: interview.id } });
+    // The saved interview is ready to open now; refreshing the home-screen
+    // counts can finish in the background instead of holding this screen open.
+    void interviews.reload();
     setStarting(null);
   }
 

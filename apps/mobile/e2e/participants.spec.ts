@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 
 // Phase 6 in the app's web build: a field worker with a participant prefix
 // adds a participant (consent first), fills in a survey for them, records an
-// interview with a follow-up (Edge's fake microphone), and everything is sent.
+// interview with one continuous recording across guide questions and a
+// follow-up (Edge's fake microphone), and everything is sent.
 
 const email = process.env.E2E_RECORDER_EMAIL ?? '';
 const password = process.env.E2E_RECORDER_PASSWORD ?? '';
@@ -54,10 +55,28 @@ test('participants: consent first, then a survey and a recorded interview, all s
   // --- A recorded interview, with a follow-up --------------------------------
   await button(page, 'Interview: Smoke interview guide').click();
   await expect(page.getByTestId('entry-text')).toHaveText('How did you come here?');
-  await button(page, 'Record answer').click();
-  await expect(button(page, 'Stop recording')).toBeVisible();
-  await page.waitForTimeout(3000);
+  await expect(page.getByTestId('recording-warning')).toContainText('unfinished audio file may be lost');
+  await button(page, 'Start recording').click();
+  await expect(button(page, 'Pause recording')).toBeVisible();
+  await page.waitForTimeout(1200);
+  await button(page, 'Next question').click();
+  await expect(page.getByTestId('entry-text')).toHaveText('How do you make a living?');
+  await page.waitForTimeout(1200);
+  await field(page, 'Notes and observations').fill('Described current work');
+  await button(page, 'Add a follow-up question').click();
+  await field(page, 'Follow-up question').fill('Who helped you find the work?');
+  await button(page, 'Add follow-up').click();
+  await expect(page.getByTestId('entry-text')).toHaveText('Who helped you find the work?');
+  await field(page, 'Notes and observations').fill('Mentioned an uncle');
+  await page.waitForTimeout(1200);
+  await button(page, 'Pause recording').click();
+  await expect(page.getByTestId('continuous-recorder')).toContainText('Recording paused');
+  await button(page, 'Resume recording').click();
+  await page.waitForTimeout(500);
   await button(page, 'Stop recording').click();
+  await expect(button(page, 'Start recording')).toBeVisible();
+  await button(page, 'Previous question').click();
+  await button(page, 'Previous question').click();
   await expect(page.getByTestId('take')).toHaveCount(1);
   // Listening back: play, the position and skip buttons appear; pause.
   await button(page, 'Play recording 1').click();
@@ -66,12 +85,9 @@ test('participants: consent first, then a survey and a recorded interview, all s
   await button(page, 'Pause recording 1').click();
   await expect(button(page, 'Play recording 1')).toBeVisible();
   await field(page, 'Notes and observations').fill('Calm, smiled');
-  await button(page, 'Add a follow-up question').click();
-  await field(page, 'Follow-up question').fill('Who helped you when you arrived?');
-  await button(page, 'Add follow-up').click();
-  await expect(page.getByTestId('entry-text')).toHaveText('Who helped you when you arrived?');
-  await field(page, 'Notes and observations').fill('Mentioned an uncle');
-  // The second guide question is never asked: left out when finishing.
+  // The third guide question is never asked: left out when finishing.
+  await button(page, 'Next question').click();
+  await expect(page.getByTestId('entry-text')).toHaveText('How do you make a living?');
   await button(page, 'Finish interview').click();
   await button(page, 'Yes, finish').click();
   await expect(page.getByTestId('participant-code')).toHaveText('FR-002');

@@ -30,6 +30,7 @@ import {
   forgetOldRecorded,
   getRecordedInterview,
   listRecordings,
+  markEntryShown,
   pendingRecordings,
   queuedRecordedInterviews,
   recordedSummary,
@@ -216,7 +217,24 @@ describe('recorded interviews on the phone', () => {
     entries = addFollowUp(entries, 'f1', 'Your cousin?', 'f2'); // a follow-up of a follow-up
     entries = addFollowUp(entries, 'a', 'And then?', 'f3');
     expect(entries.map((e) => e.key)).toEqual(['a', 'f1', 'f2', 'f3', 'b']);
-    expect(entries[1]).toEqual({ key: 'f1', questionId: null, parentKey: 'a', prompt: 'Who helped?', notes: '' });
+    expect(entries[1]).toEqual({ key: 'f1', questionId: null, parentKey: 'a', prompt: 'Who helped?', notes: '', startMs: null });
+  });
+
+  it('stores the first time each entry was reached in the continuous recording', async () => {
+    const { db, interview } = await started();
+    const [first, second] = interview.entries;
+    expect(await markEntryShown(db, interview.id, first!.key, 0)).toBe(true);
+    expect(await markEntryShown(db, interview.id, first!.key, 50)).toBe(false);
+    const followUp = addFollowUp((await getRecordedInterview(db, interview.id))!.entries, first!.key, 'Who helped?', 'f-1');
+    expect(await saveEntries(db, interview.id, followUp)).toBe(true);
+    expect(await markEntryShown(db, interview.id, 'f-1', 245_000)).toBe(true);
+    expect(await markEntryShown(db, interview.id, second!.key, 310_000)).toBe(true);
+    expect(await finishRecordedInterview(db, interview.id)).toBe(true);
+    expect((await queuedRecordedInterviews(db, TAIWO))[0]?.entries.map(({ key, startMs }) => ({ key, startMs }))).toEqual([
+      { key: first!.key, startMs: 0 },
+      { key: 'f-1', startMs: 245_000 },
+      { key: second!.key, startMs: 310_000 },
+    ]);
   });
 
   it('finishing leaves out questions not asked, and the result is what the server accepts', async () => {

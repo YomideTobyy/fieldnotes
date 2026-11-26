@@ -43,7 +43,7 @@ import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { ZipFile } from './zip.js';
 
-type StoredEntry = { key: string; questionId: string | null; parentKey: string | null; prompt: string | null; notes: string };
+type StoredEntry = { key: string; questionId: string | null; parentKey: string | null; prompt: string | null; notes: string; startMs?: number | null };
 type StoredRecording = { id: string; entryKey: string; mimeType: string; uploadedAt: Date | null };
 
 /**
@@ -57,6 +57,7 @@ function recordingNames(
   recordings: StoredRecording[],
 ): Map<string, string> {
   const labels = entryLabels(interview.entries, interview.guideQuestionIds);
+  const continuous = recordings.length === 1 && interview.entries.some((entry) => entry.startMs != null);
   const names = new Map<string, string>();
   const takes = new Map<string, number>();
   for (const r of [...recordings].sort((a, b) => a.id.localeCompare(b.id))) {
@@ -71,6 +72,7 @@ function recordingNames(
         entryLabel: labels.get(r.entryKey) ?? 'entry',
         take,
         mimeType: r.mimeType,
+        continuous,
       }),
     );
   }
@@ -468,7 +470,9 @@ export class ParticipantsService {
         const questions = (i.formVersion.schemaJson as FormDefinition).questions;
         const labels = new Map(questions.map((q) => [q.id, q.label]));
         const entries = i.entriesJson as StoredEntry[];
+        const chapters = entryLabels(entries, questions.map((q) => q.id));
         const number = numbers.get(i.id) ?? 1;
+        const continuousRecording = i.recordings.length === 1 && entries.some((entry) => entry.startMs != null);
         const fileNames = recordingNames(
           p.code,
           { startedAt: i.startedAt, number, entries, guideQuestionIds: questions.map((q) => q.id) },
@@ -486,13 +490,27 @@ export class ParticipantsService {
           interviewer: i.interviewer,
           startedAt: i.startedAt.toISOString(),
           endedAt: i.endedAt.toISOString(),
+          recordings:
+            continuousRecording
+              ? i.recordings.map((r) => ({
+                  id: r.id,
+                  entryKey: r.entryKey,
+                  mimeType: r.mimeType,
+                  durationMs: r.durationMs,
+                  byteSize: r.byteSize,
+                  uploaded: r.uploadedAt !== null,
+                  fileName: fileNames.get(r.id)!,
+                }))
+              : [],
           entries: entries.map((e) => ({
             key: e.key,
             questionId: e.questionId,
             parentKey: e.parentKey,
             question: e.questionId ? (labels.get(e.questionId) ?? e.questionId) : (e.prompt ?? 'Follow-up'),
+            chapterLabel: chapters.get(e.key) ?? 'Q',
             notes: e.notes,
-            recordings: i.recordings
+            startMs: e.startMs ?? null,
+            recordings: continuousRecording ? [] : i.recordings
               .filter((r) => r.entryKey === e.key)
               .sort((a, b) => a.id.localeCompare(b.id))
               .map((r) => ({

@@ -134,4 +134,9 @@ Phase 7 complete: transcripts and themes across interviews
   participantIds. User accepted sending transcripts to OpenAI.
 - Dashboard: project page "AI themes" (previews first; smoke never starts a
   paid analysis). Mutation checks: 48/48.
+- Requested interview-recording follow-up: new phone interviews use one
+  continuous audio file with `startMs` chapter markers; pause/resume and stop
+  controls; dashboard chapters seek in one player. Older per-question files
+  remain supported. No migration was needed (the file points to the first
+  entry). See README "Recorded interview audio" and its tests.
 - No Phase 8 is planned: ask the user.

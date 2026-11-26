@@ -88,6 +88,8 @@ export const interviewEntrySchema = z
     parentKey: entryKeySchema.nullable(),
     prompt: z.string().trim().max(1000).nullable(),
     notes: z.string().max(5000),
+    /** Offset in the interview-wide recording, in milliseconds. Older interviews omit it. */
+    startMs: z.number().int().min(0).nullable().optional(),
   })
   .refine((entry) => (entry.questionId === null) !== (entry.parentKey === null), {
     message: 'An entry is either a guide question (questionId) or a follow-up (parentKey)',
@@ -224,6 +226,8 @@ export const interviewViewSchema = z.object({
   interviewer: person,
   startedAt: z.iso.datetime(),
   endedAt: z.iso.datetime(),
+  /** Present for continuous recordings; legacy recordings remain attached to entries. */
+  recordings: z.array(recordingViewSchema),
   entries: z.array(
     z.object({
       key: z.string(),
@@ -231,7 +235,10 @@ export const interviewViewSchema = z.object({
       parentKey: z.string().nullable(),
       /** The guide question's words (as in that version), or the follow-up as asked. */
       question: z.string(),
+      /** Position in the guide, or its follow-up path, such as Q2-followup-1. */
+      chapterLabel: z.string(),
       notes: z.string(),
+      startMs: z.number().int().min(0).nullable(),
       recordings: z.array(recordingViewSchema),
     }),
   ),
@@ -310,7 +317,12 @@ export function recordingFileName(input: {
   entryLabel: string;
   take: number;
   mimeType: string;
+  /** A single file for the whole interview has no question or take suffix. */
+  continuous?: boolean;
 }): string {
+  if (input.continuous) {
+    return `${input.code}_${day(input.startedAt)}_interview-${input.interviewNumber}.${recordingExtension(input.mimeType)}`;
+  }
   return `${input.code}_${day(input.startedAt)}_interview-${input.interviewNumber}_${input.entryLabel}_take-${input.take}.${recordingExtension(input.mimeType)}`;
 }
 

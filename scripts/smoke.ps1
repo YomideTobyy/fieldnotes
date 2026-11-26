@@ -646,7 +646,8 @@ try {
     $script:guideFormId = $guide.Json.id
     $guideDefinition = @{ questions = @(
       @{ id = 'arrival'; type = 'long_text'; label = 'How did you come here?'; required = $false },
-      @{ id = 'work'; type = 'long_text'; label = 'How do you make a living?'; required = $false }
+      @{ id = 'work'; type = 'long_text'; label = 'How do you make a living?'; required = $false },
+      @{ id = 'later'; type = 'long_text'; label = 'How did things change later?'; required = $false }
     ) }
     $null = Invoke-Api PUT "$P/forms/$($guide.Json.id)/versions/1" @{ schemaJson = $guideDefinition } $admin.accessToken
     $pub = Invoke-Api POST "$P/forms/$($guide.Json.id)/versions/1/publish" $null $admin.accessToken
@@ -782,11 +783,12 @@ try {
       Set-TempEnv 'E2E_ADMIN_EMAIL' $adminEmail
       Set-TempEnv 'E2E_ADMIN_PASSWORD' $adminPassword
       Set-TempEnv 'E2E_DATA_FORM_TITLE' 'Smoke household survey'
+      Set-TempEnv 'E2E_DATA_SUBMISSION_ID' $submissionId
       Set-TempEnv 'E2E_PROJECT_NAME' 'Smoke project A'
       Set-TempEnv 'E2E_TRANSCRIPT_PAGE' "/projects/$projectA/participants/$participantId"
       Set-TempEnv 'E2E_TRANSCRIPT_FILE_NAME' 'FR-001_2026-11-24_interview-1_transcript.txt'
       $browserLog = Join-Path $logDir 'browser.log'
-      cmd /c "pnpm --filter @fieldnotes/web exec playwright test --output `"$logDir\playwright`" > `"$browserLog`" 2>&1"
+      cmd /c "pnpm --filter @fieldnotes/web exec playwright test --grep-invert `"continuous interview has one player`" --output `"$logDir\playwright`" > `"$browserLog`" 2>&1"
       if ($LASTEXITCODE -ne 0) {
         $tail = (Get-Content $browserLog -Tail 15) -join ' | '
         return "the browser test failed (see $browserLog): $tail"
@@ -843,14 +845,37 @@ try {
       if (-not $fr.recordingConsent -or $fr.consentNote -ne 'Signed form') { return "consent: $($list.Text)" }
       $d = (Invoke-Api GET "$P/participants/$($fr.id)" $null $admin.accessToken).Json
       if (@($d.surveys).Count -ne 1 -or @($d.interviews).Count -ne 1) { return "surveys $(@($d.surveys).Count), interviews $(@($d.interviews).Count)" }
-      $entries = @(@($d.interviews)[0].entries)
-      # The question asked, its follow-up; the one never asked is left out.
-      if ($entries.Count -ne 2 -or $entries[1].question -ne 'Who helped you when you arrived?' -or $entries[1].notes -ne 'Mentioned an uncle') { return "entries: $(ConvertTo-Json $entries -Depth 6 -Compress)" }
-      $recording = @($entries[0].recordings)[0]
-      if (-not $recording -or -not $recording.uploaded) { return "the recording was not uploaded: $(ConvertTo-Json $entries[0] -Depth 6 -Compress)" }
+      $shown = @($d.interviews)[0]
+      $entries = @($shown.entries)
+      # Both guide questions and the follow-up are present; the third, unasked question is left out.
+      if ($entries.Count -ne 3 -or $entries[2].question -ne 'Who helped you find the work?' -or $entries[2].notes -ne 'Mentioned an uncle') { return "entries: $(ConvertTo-Json $entries -Depth 6 -Compress)" }
+      if (@($shown.recordings).Count -ne 1 -or @($entries | Where-Object { @($_.recordings).Count -gt 0 }).Count -ne 0) { return "expected one interview-level audio file: $(ConvertTo-Json $shown -Depth 6 -Compress)" }
+      if ($entries[0].startMs -ne 0 -or $null -eq $entries[1].startMs -or $null -eq $entries[2].startMs) { return "chapter offsets are missing: $(ConvertTo-Json $entries -Depth 6 -Compress)" }
+      $recording = @($shown.recordings)[0]
+      if (-not $recording -or -not $recording.uploaded) { return "the recording was not uploaded: $(ConvertTo-Json $shown -Depth 6 -Compress)" }
+      # Edge's fake microphone produces WebM; real phone recordings use M4A.
+      $extension = if ($recording.mimeType -eq 'audio/webm') { 'webm' } else { 'm4a' }
+      if ($recording.fileName -notmatch "^FR-002_\d{4}-\d{2}-\d{2}_interview-1\.$extension`$") { return "unexpected continuous recording name: $($recording.fileName)" }
       $play = Invoke-Api GET "$P/recordings/$($recording.id)/audio" $null $admin.accessToken
       if ($play.Status -ne 200) { return "playing it: HTTP $($play.Status)" }
       $script:stepNote = "recording: $($recording.mimeType), $($recording.byteSize) bytes, $([math]::Round($recording.durationMs / 1000, 1)) s"
+      $true
+    }
+
+    Step 'Web: the continuous interview has one player and chapters that seek in its recording' {
+      if ($SkipBrowser) { return $true }
+      $list = Invoke-Api GET "$P/participants" $null $admin.accessToken
+      $fr = @($list.Json) | Where-Object { $_.code -eq 'FR-002' }
+      if (-not $fr) { return 'FR-002 is missing' }
+      Set-TempEnv 'E2E_BASE_URL' $script:webUrl
+      Set-TempEnv 'E2E_CONTINUOUS_PAGE' "/projects/$projectA/participants/$($fr.id)"
+      $log = Join-Path $logDir 'continuous-recording-browser.log'
+      cmd /c "pnpm --filter @fieldnotes/web exec playwright test e2e/continuous-recording.spec.ts --output `"$logDir\playwright-continuous`" > `"$log`" 2>&1"
+      if ($LASTEXITCODE -ne 0) {
+        $tail = (Get-Content $log -Tail 15) -join ' | '
+        return "the continuous recording browser test failed (see $log): $tail"
+      }
+      if (-not (Select-String -Path $log -Pattern '\b1 passed\b' -Quiet) -or (Select-String -Path $log -Pattern '\bskipped\b' -Quiet)) { return "the continuous recording browser test did not run (see $log)" }
       $true
     }
   }

@@ -85,6 +85,23 @@ h2 {
   color: var(--accent);
 }
 
+.chapter-button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0.25rem 0;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.chapter-button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 2px;
+}
+
 .button:focus-visible,
 input:focus-visible {
   outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);

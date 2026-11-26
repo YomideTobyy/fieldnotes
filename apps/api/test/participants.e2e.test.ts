@@ -303,6 +303,47 @@ describe('participants and interviews (e2e)', () => {
       await api().get(`/projects/${projectId}/interviews/${waiting.id}/recordings.zip`).set(as(lead)).expect(410);
     });
 
+    it('returns one continuous recording with chapter offsets and an interview-level download name', async () => {
+      const bytes = audio(`continuous-${randomUUID()}`);
+      const item = {
+        id: randomUUID(),
+        participantId: participant.id,
+        formVersionId: guideVersion,
+        startedAt: '2026-11-26T09:00:00.000Z',
+        endedAt: '2026-11-26T09:30:00.000Z',
+        entries: [
+          { key: 'q1', questionId: 'arrival', parentKey: null, prompt: null, notes: '', startMs: 0 },
+          { key: 'f1', questionId: null, parentKey: 'q1', prompt: 'Who helped?', notes: '', startMs: 245_000 },
+          { key: 'q2', questionId: 'first_job', parentKey: null, prompt: null, notes: '', startMs: 310_000 },
+        ],
+        recordings: [{ id: randomUUID(), entryKey: 'q1', mimeType: 'audio/mp4', durationMs: 1_800_000, byteSize: bytes.length, sha256: sha(bytes) }],
+      };
+      expect((await sendInterviews(worker, [item])).body.results[0].status).toBe('created');
+      const detail = participantDetailSchema.parse(
+        (await api().get(`/projects/${projectId}/participants/${participant.id}`).set(as(lead)).expect(200)).body,
+      );
+      const shown = detail.interviews.find((value) => value.id === item.id)!;
+      expect(shown.recordings).toEqual([
+        expect.objectContaining({ entryKey: 'q1', fileName: 'TO-020_2026-11-26_interview-3.m4a', uploaded: false }),
+      ]);
+      expect(shown.entries.map(({ question, startMs }) => ({ question, startMs }))).toEqual([
+        { question: 'How did you come to Cape Town?', startMs: 0 },
+        { question: 'Who helped?', startMs: 245_000 },
+        { question: 'How did you find your first job here?', startMs: 310_000 },
+      ]);
+      expect(shown.entries.every(({ recordings }) => recordings.length === 0)).toBe(true);
+      const recording = item.recordings[0]!;
+      await upload(worker, recording.id, bytes).expect(200);
+      const zip = await api()
+        .get(`/projects/${projectId}/interviews/${item.id}/recordings.zip`)
+        .set(as(lead))
+        .buffer(true)
+        .parse(binary as never)
+        .expect(200);
+      expect(readZip(zip.body as Buffer).map((file) => file.name)).toEqual(['TO-020_2026-11-26_interview-3.m4a']);
+      expect(Buffer.compare(readZip(zip.body as Buffer)[0]!.data, bytes)).toBe(0);
+    });
+
     it('transcripts: one per interview, by the lead or the interviewer, never overwriting a newer version', async () => {
       const path = `/projects/${projectId}/interviews/${interview.item.id}/transcript`;
       const save = (who: TestAccount, text: string, baseUpdatedAt: string | null) =>

@@ -2,11 +2,17 @@
 // turn, runs the tests that should notice, and reports whether they did.
 // A check whose removal no test notices is an untested check.
 //
-//   node scripts/mutation-check.mjs            (from apps/api; needs Postgres + Redis like pnpm test)
+//   node apps/api/scripts/mutation-check.mjs --check (from the repository root)
+//   node scripts/mutation-check.mjs                 (from apps/api; needs Postgres + Redis like pnpm test)
 //
 // Every file is restored afterwards, even if the run is interrupted by an error.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const apiDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const absolute = (file) => resolve(apiDir, file);
 
 const isolation = ['test/isolation.e2e.test.ts'];
 const projects = ['test/projects.e2e.test.ts'];
@@ -82,7 +88,7 @@ const mutations = [
 // --check: change nothing; confirm every check's original code is in place
 // (e.g. after a run was interrupted while one was removed).
 if (process.argv[2] === '--check') {
-  const missing = mutations.filter(([, file, find]) => readFileSync(file, 'utf8').split(find).length - 1 !== 1);
+  const missing = mutations.filter(([, file, find]) => readFileSync(absolute(file), 'utf8').split(find).length - 1 !== 1);
   for (const [name] of missing) console.log(`NOT IN PLACE: ${name}`);
   console.log(`${mutations.length - missing.length}/${mutations.length} checks in place.`);
   process.exit(missing.length === 0 ? 0 : 1);
@@ -92,20 +98,21 @@ const only = process.argv[2] ? Number(process.argv[2]) : null;
 const results = [];
 for (const [index, [name, file, find, replace, tests]] of mutations.entries()) {
   if (only !== null && index !== only) continue;
-  const original = readFileSync(file, 'utf8');
+  const path = absolute(file);
+  const original = readFileSync(path, 'utf8');
   const count = original.split(find).length - 1;
   if (count !== 1) {
     results.push([name, `NOT APPLIED (text found ${count} times)`]);
     continue;
   }
   try {
-    writeFileSync(file, original.replace(find, replace));
-    const run = spawnSync('npx', ['vitest', 'run', ...tests], { shell: true, encoding: 'utf8' });
+    writeFileSync(path, original.replace(find, replace));
+    const run = spawnSync('npx', ['vitest', 'run', ...tests], { cwd: apiDir, shell: true, encoding: 'utf8' });
     const output = (run.stdout + run.stderr).replace(/\x1b\[[0-9;]*m/g, '');
     const failed = /Tests\s+(\d+) failed/.exec(output)?.[1];
     results.push([name, run.status !== 0 && failed ? `caught (${failed} failing)` : 'NOT CAUGHT']);
   } finally {
-    writeFileSync(file, original);
+    writeFileSync(path, original);
   }
   console.log(`${results.at(-1)[1].padEnd(22)} ${name}`);
 }

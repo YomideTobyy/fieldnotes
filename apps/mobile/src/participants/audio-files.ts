@@ -2,7 +2,7 @@ import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import { RecordingPresets, type RecordingOptions } from 'expo-audio';
 
-// Audio files on the phone (Android / iOS). The web build has its own version
+// Continuous interview audio on the phone (Android / iOS). The web build has its own version
 // (audio-files.web.ts); Metro picks the right one.
 //
 // A recording starts in a temporary folder the phone may clear at any time,
@@ -37,7 +37,7 @@ export interface KeptRecording {
   sha256: string;
 }
 
-/** Moves a finished recording into the app's folder and fingerprints it. */
+/** Moves the stopped interview recording into the app's folder and fingerprints it. */
 export async function keepRecording(tempUri: string, id: string): Promise<KeptRecording> {
   const source = new File(tempUri);
   const extension = source.extension || '.m4a';
@@ -59,7 +59,7 @@ export async function readRecording(uri: string): Promise<Uint8Array> {
   return file.bytes();
 }
 
-/** Deletes a recording's file (a take thrown away, or one the server has had for a while). */
+/** Deletes an interview audio file that was discarded or safely removed after upload. */
 export function deleteRecordingFile(uri: string): void {
   try {
     const file = new File(uri);

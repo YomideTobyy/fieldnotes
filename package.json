@@ -24,7 +24,7 @@
     "ai:check": "pnpm --filter @fieldnotes/worker ai:check",
     "web:dev": "pnpm --filter @fieldnotes/shared build && pnpm --filter @fieldnotes/web dev",
     "mobile:start": "pnpm --filter @fieldnotes/shared build && pnpm --filter @fieldnotes/mobile start",
-    "test": "pnpm --filter @fieldnotes/shared --filter @fieldnotes/db build && pnpm -r test",
+    "test": "pnpm --filter @fieldnotes/shared --filter @fieldnotes/db build && pnpm -r --workspace-concurrency=1 test",
     "test:shared": "pnpm --filter @fieldnotes/shared test",
     "smoke": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1",
     "db:migrate": "pnpm --filter @fieldnotes/db db:migrate",

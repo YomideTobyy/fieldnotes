@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { when } from '../../../../../../lib/format';
 import { load, requireProject } from '../../../../../../lib/server';
+import { ContinuousRecording } from './continuous-recording';
 import { TranscriptEditor } from './transcript-editor';
 
 function duration(ms: number): string {
@@ -72,7 +73,10 @@ function Interview({
   interview: InterviewView;
 }) {
   const minutes = Math.round((Date.parse(interview.endedAt) - Date.parse(interview.startedAt)) / 60_000);
-  const uploaded = interview.entries.some((e) => e.recordings.some((r) => r.uploaded));
+  const continuous = interview.recordings.length === 1 && interview.entries.some((entry) => entry.startMs !== null);
+  const uploaded = continuous
+    ? interview.recordings.some((recording) => recording.uploaded)
+    : interview.entries.some((e) => e.recordings.some((r) => r.uploaded));
   return (
     <section className="card" data-testid="interview">
       <h4>{`Interview ${interview.number}: ${interview.guideTitle} (v${interview.version})`}</h4>
@@ -89,12 +93,34 @@ function Interview({
       {/* The interview on the left, its transcript beside it (stacked on narrow screens). */}
       <div className="interview-columns">
         <div className="interview-entries">
+          {continuous && interview.recordings[0]!.uploaded && (
+            <div className="entry">
+              <ContinuousRecording
+                src={`${base}/recordings/${interview.recordings[0]!.id}/audio`}
+                label={`Continuous interview recording, ${duration(interview.recordings[0]!.durationMs)}`}
+                chapters={interview.entries.flatMap((entry) =>
+                  entry.startMs === null
+                    ? []
+                    : [{ key: entry.key, label: entry.chapterLabel, question: entry.question, startMs: entry.startMs }],
+                )}
+              />
+              <p className="muted">
+                <a
+                  href={`${base}/recordings/${interview.recordings[0]!.id}/audio?download=${encodeURIComponent(interview.recordings[0]!.fileName)}`}
+                  download={interview.recordings[0]!.fileName}
+                  data-testid="download-recording"
+                >
+                  {`Download ${interview.recordings[0]!.fileName}`}
+                </a>
+              </p>
+            </div>
+          )}
           {interview.entries.map((e) => (
             <div key={e.key} className={`entry${e.parentKey ? ' follow-up' : ''}`} data-testid="interview-entry">
               <p>
                 <strong>{e.parentKey ? `Follow-up: ${e.question}` : e.question}</strong>
               </p>
-              {e.recordings.map((r) =>
+              {!continuous && e.recordings.map((r) =>
                 r.uploaded ? (
                   <figure key={r.id}>
                     <audio controls preload="none" src={`${base}/recordings/${r.id}/audio`} aria-label={`Recording, ${duration(r.durationMs)}`} />

@@ -28,6 +28,7 @@ import {
   finishRecordedInterview,
   getRecordedInterview,
   listRecordings,
+  markEntryShown,
   saveEntries,
   type LocalRecording,
   type RecordedEntry,
@@ -51,9 +52,9 @@ function KeepAwake() {
 }
 
 /**
- * A recorded interview, one question at a time: record the answer (one or
- * more takes), type short notes, add follow-up questions as they come up.
- * Everything is saved on the phone as it happens.
+ * A recorded interview, one question at a time: record one continuous file,
+ * type short notes, add follow-up questions as they come up.
+ * Entry data is saved as it changes; the audio file is kept when stopped.
  */
 export default function RecordedInterviewScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -83,8 +84,7 @@ export default function RecordedInterviewScreen() {
   const player = useAudioPlayer(null);
   const playback = useAudioPlayerStatus(player);
   const [activeTake, setActiveTake] = useState<string | null>(null);
-  /** The entry being recorded right now, or null. */
-  const [recordingKey, setRecordingKey] = useState<string | null>(null);
+  const [recordingStatus, setRecordingStatus] = useState<'idle' | 'recording' | 'paused' | 'stopping'>('idle');
   const recordingStarted = useRef(0);
 
   // Notes wait here until saved (like a survey's answers).
@@ -111,6 +111,24 @@ export default function RecordedInterviewScreen() {
     return () => void flush();
   }, [db, interviewId, flush]);
 
+  const questions = (guide?.definition as FormDefinition | undefined)?.questions ?? [];
+  const entry = entries[Math.min(index, entries.length - 1)];
+
+  function changeEntries(next: RecordedEntry[]) {
+    setEntries(next);
+    pending.current = next;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
+  }
+
+  useEffect(() => {
+    if (!entry || recordingStatus !== 'recording' || entry.startMs != null) return;
+    const startMs = Math.max(0, Math.trunc(recorder.getStatus().durationMillis));
+    const next = entries.map((item) => (item.key === entry.key ? { ...item, startMs } : item));
+    changeEntries(next);
+    void markEntryShown(db, interviewId, entry.key, startMs);
+  }, [db, entries, entry?.key, interviewId, recordingStatus]);
+
   if (state.status === 'signed_out') return <Redirect href="/sign-in" />;
   if (interview === undefined) {
     return (
@@ -122,23 +140,14 @@ export default function RecordedInterviewScreen() {
 
   const editable = interview?.status === 'recording';
   const mayRecord = participant?.recordingConsent === true;
-  const questions = (guide?.definition as FormDefinition | undefined)?.questions ?? [];
-  const entry = entries[Math.min(index, entries.length - 1)];
   const questionNumber = (e: RecordedEntry) => questions.findIndex((q) => q.id === e.questionId) + 1;
   const textOf = (e: RecordedEntry) => (e.questionId ? (questions.find((q) => q.id === e.questionId)?.label ?? e.questionId) : (e.prompt ?? ''));
   const titleOf = (e: RecordedEntry) => (e.questionId ? `Question ${questionNumber(e)}` : 'Follow-up');
   const takes = entry ? recordings.filter((r) => r.entryKey === entry.key) : [];
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
-  function changeEntries(next: RecordedEntry[]) {
-    setEntries(next);
-    pending.current = next;
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
-  }
-
   async function startRecording() {
-    if (!entry || recordingKey) return;
+    if (!entry || recordingStatus !== 'idle') return;
     setProblem(null);
     stopListening();
     const permission = await requestRecordingPermissionsAsync();
@@ -151,28 +160,39 @@ export default function RecordedInterviewScreen() {
       await recorder.prepareToRecordAsync();
       recorder.record();
       recordingStarted.current = Date.now();
-      setRecordingKey(entry.key);
+      setRecordingStatus('recording');
     } catch (error) {
       setProblem(`Couldn't start recording: ${(error as Error).message}`);
     }
   }
 
-  async function stopRecording() {
-    const key = recordingKey;
-    if (!key) return;
+  async function pauseRecording() {
+    if (recordingStatus !== 'recording') return;
+    recorder.pause();
+    setRecordingStatus('paused');
+  }
+
+  async function resumeRecording() {
+    if (recordingStatus !== 'paused') return;
+    recorder.record();
+    setRecordingStatus('recording');
+  }
+
+  async function stopRecording(): Promise<boolean> {
+    if (recordingStatus === 'idle') return true;
+    if (recordingStatus === 'stopping') return false;
     const durationMs = recorder.getStatus().durationMillis || Date.now() - recordingStarted.current;
-    setRecordingKey(null);
+    setRecordingStatus('stopping');
     try {
       await recorder.stop();
       const uri = recorder.uri;
       if (!uri) throw new Error('the phone gave no file');
-      // Time-ordered, so the server numbers takes in the order they were made.
       const recordingId = uuidV7(Date.now(), Crypto.getRandomBytes(10));
       const kept = await keepRecording(uri, recordingId);
       if (kept.byteSize === 0) throw new Error('the recording is empty');
       await addRecording(db, {
         interviewId,
-        entryKey: key,
+        entryKey: entries[0]!.key,
         uri: kept.uri,
         mimeType: kept.mimeType,
         durationMs,
@@ -181,14 +201,17 @@ export default function RecordedInterviewScreen() {
         newId: () => recordingId,
       });
       setRecordings(await listRecordings(db, interviewId));
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      return true;
     } catch (error) {
       setProblem(`The recording could not be saved: ${(error as Error).message}`);
+      return false;
+    } finally {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      setRecordingStatus('idle');
     }
   }
 
   async function go(next: number) {
-    if (recordingKey) await stopRecording();
     stopListening();
     setFollowUp(null);
     setConfirm(null);
@@ -197,7 +220,6 @@ export default function RecordedInterviewScreen() {
 
   async function addFollowUpQuestion() {
     if (!entry || !followUp?.trim()) return;
-    if (recordingKey) await stopRecording();
     const key = `f-${Crypto.randomUUID().slice(0, 8)}`;
     const next = addFollowUp(entries, entry.key, followUp, key);
     changeEntries(next);
@@ -239,7 +261,7 @@ export default function RecordedInterviewScreen() {
   }
 
   async function finish() {
-    if (recordingKey) await stopRecording();
+    if (recordingStatus !== 'idle' && !(await stopRecording())) return;
     setBusy(true);
     await flush();
     const ok = await finishRecordedInterview(db, interviewId);
@@ -256,9 +278,9 @@ export default function RecordedInterviewScreen() {
   }
 
   async function discard() {
-    if (recordingKey) {
+    if (recordingStatus !== 'idle') {
       await recorder.stop().catch(() => undefined);
-      setRecordingKey(null);
+      setRecordingStatus('idle');
     }
     if (timer.current) clearTimeout(timer.current);
     pending.current = null;
@@ -269,18 +291,18 @@ export default function RecordedInterviewScreen() {
 
   return (
     <SafeAreaView style={styles.screen}>
-      {recordingKey && Platform.OS !== 'web' && <KeepAwake />}
+      {recordingStatus !== 'idle' && Platform.OS !== 'web' && <KeepAwake />}
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Pressable
           accessibilityRole="link"
           accessibilityLabel="Back"
-          disabled={recordingKey !== null}
+          disabled={recordingStatus !== 'idle'}
           onPress={async () => {
             await flush();
             back();
           }}
         >
-          <Text style={styles.link}>{recordingKey ? 'Stop recording before leaving' : '‹ Back'}</Text>
+          <Text style={styles.link}>{recordingStatus !== 'idle' ? 'Stop recording before leaving' : '‹ Back'}</Text>
         </Pressable>
 
         {!interview || !guide || !entry ? (
@@ -308,6 +330,11 @@ export default function RecordedInterviewScreen() {
                 <Text style={styles.noteText}>This participant did not agree to be recorded: type notes only.</Text>
               </View>
             )}
+            {editable && mayRecord && (
+              <View style={styles.note} testID="recording-warning">
+                <Text style={styles.noteText}>If FieldNotes closes before you stop the recording, the unfinished audio file may be lost.</Text>
+              </View>
+            )}
             {interview.status === 'rejected' && (
               <ProblemBox
                 problem={{ title: 'The server did not accept this interview', detail: interview.problems.map((p) => p.message).join(' ') }}
@@ -325,16 +352,37 @@ export default function RecordedInterviewScreen() {
               </Text>
 
               {editable && mayRecord && (
-                <Pressable
-                  style={[styles.button, recordingKey ? { backgroundColor: palette.danger } : null]}
-                  onPress={() => void (recordingKey ? stopRecording() : startRecording())}
-                  accessibilityRole="button"
-                  accessibilityLabel={recordingKey ? 'Stop recording' : 'Record answer'}
-                >
-                  <Text style={[styles.buttonText, recordingKey ? { color: palette.dangerBg } : null]}>
-                    {recordingKey ? `■ Stop recording  ${clock(recorderState.durationMillis)}` : '● Record answer'}
-                  </Text>
-                </Pressable>
+                <View style={{ gap: 8 }} testID="continuous-recorder">
+                  {recordingStatus === 'idle' ? (
+                    <Pressable style={styles.button} onPress={() => void startRecording()} accessibilityRole="button" accessibilityLabel="Start recording">
+                      <Text style={styles.buttonText}>● Start recording</Text>
+                    </Pressable>
+                  ) : (
+                    <>
+                      <Text style={styles.muted} accessibilityLiveRegion="polite">
+                        {recordingStatus === 'paused' ? `Recording paused · ${clock(recorderState.durationMillis)}` : `Recording interview · ${clock(recorderState.durationMillis)}`}
+                      </Text>
+                      {recordingStatus === 'recording' ? (
+                        <Pressable style={styles.secondaryButton} onPress={() => void pauseRecording()} accessibilityRole="button" accessibilityLabel="Pause recording">
+                          <Text style={styles.secondaryButtonText}>Pause recording</Text>
+                        </Pressable>
+                      ) : recordingStatus === 'paused' ? (
+                        <Pressable style={styles.secondaryButton} onPress={() => void resumeRecording()} accessibilityRole="button" accessibilityLabel="Resume recording">
+                          <Text style={styles.secondaryButtonText}>Resume recording</Text>
+                        </Pressable>
+                      ) : null}
+                      <Pressable
+                        style={[styles.button, { backgroundColor: palette.danger }]}
+                        onPress={() => void stopRecording()}
+                        disabled={recordingStatus === 'stopping'}
+                        accessibilityRole="button"
+                        accessibilityLabel="Stop recording"
+                      >
+                        {recordingStatus === 'stopping' ? <ActivityIndicator color={palette.dangerBg} /> : <Text style={[styles.buttonText, { color: palette.dangerBg }]}>■ Stop recording</Text>}
+                      </Pressable>
+                    </>
+                  )}
+                </View>
               )}
               {takes.map((take, n) => {
                 const active = take.id === activeTake;

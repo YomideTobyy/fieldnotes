@@ -1,6 +1,6 @@
 import { RecordingPresets, type RecordingOptions } from 'expo-audio';
 
-// Audio files in the web build (used for testing in a browser). The browser
+// Continuous interview audio in the web build (used for testing in a browser). The browser
 // records into memory and gives a "blob:" address; it lasts only until the
 // page is reloaded, so on the web a recording must be sent before that (the
 // sender marks a lost one as failed). Phones keep real files (audio-files.ts).
