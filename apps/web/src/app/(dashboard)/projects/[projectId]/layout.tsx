@@ -1,10 +1,11 @@
 import { PROJECT_ROLE_LABELS } from '@fieldnotes/shared';
-import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { ProjectNav, type NavItem } from '../../../../components/project-nav';
 import { requireProject } from '../../../../lib/server';
 
 // The frame of one project's pages: its name, the visitor's role in it, and
-// its sections. (Each page checks access itself as well.)
+// a menu of its sections (down the side, or behind "☰ Menu" on a phone).
+// (Each page checks access itself as well.)
 
 export default async function ProjectLayout({
   children,
@@ -17,26 +18,32 @@ export default async function ProjectLayout({
   const { project } = await requireProject(projectId);
   const base = `/projects/${project.id}`;
   const lead = project.role === 'OWNER';
+  const items: NavItem[] = [
+    { href: base, label: 'Overview' },
+    ...(lead ? [{ href: `${base}/forms`, label: 'Forms' }] : []),
+    { href: `${base}/participants`, label: lead ? 'Participants' : 'My participants' },
+    { href: `${base}/submissions`, label: lead ? 'Submissions' : 'My submissions' },
+    ...(lead
+      ? [
+          { href: `${base}/themes`, label: 'AI themes' },
+          { href: `${base}/team`, label: 'Team' },
+          { href: `${base}/settings`, label: 'Settings' },
+        ]
+      : []),
+  ];
 
   return (
-    <>
-      <div className="project-head">
-        <p className="muted">
+    <div className="project-frame">
+      <aside className="project-side">
+        <p className="muted small-text">
           Project · <span data-testid="project-role">{PROJECT_ROLE_LABELS[project.role]}</span>
         </p>
-        <h1 className="project-name" data-testid="project-name">
+        <p className="project-name" data-testid="project-name">
           {project.name}
-        </h1>
-        <nav className="tabs" aria-label="Project sections">
-          {lead && <Link href={`${base}/forms`}>Forms</Link>}
-          <Link href={`${base}/submissions`}>{lead ? 'Submissions' : 'My submissions'}</Link>
-          <Link href={`${base}/participants`}>{lead ? 'Participants' : 'My participants'}</Link>
-          {lead && <Link href={`${base}/themes`}>AI themes</Link>}
-          {lead && <Link href={`${base}/team`}>Team</Link>}
-          {lead && <Link href={`${base}/settings`}>Settings</Link>}
-        </nav>
-      </div>
-      {children}
-    </>
+        </p>
+        <ProjectNav items={items} />
+      </aside>
+      <div className="project-main">{children}</div>
+    </div>
   );
 }
