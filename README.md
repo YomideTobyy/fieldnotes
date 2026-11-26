@@ -816,6 +816,11 @@ Choices made where the requirements left room. Each one names the safer option, 
   - Interviews never change once sent; a recording may only gain its upload time, once (trigger).
   - Files are stored in `RECORDINGS_DIR` (default `storage/recordings/`, ignored by Git), outside the database. **Back that folder up with the database.**
 - **Listening in the dashboard:** the participant's page shows consent, surveys and interviews with their entries, follow-ups, notes and an audio player. The audio streams through the web server (the browser still never talks to the API), with `Range` passed on so you can skip around, and is never cached.
+- **Downloading recordings** (for transcribing with other tools): each recording on the participant's page has a download link, and each interview a **Download all recordings (zip)** link.
+  - Files are named for whose they are and what they answer: `DW-001_2026-11-26_interview-1_Q2-followup-1_take-1.m4a` (participant, the interview's date and number, the guide question, its follow-up if any, and the take). The zip is `DW-001_2026-11-26_interview-1_recordings.zip`, its files in interview order.
+  - The API makes the names (shared rules in `packages/shared`), so the dashboard and the zip always agree. Takes are numbered in the order they were recorded: the app gives recordings time-ordered ids (UUID v7). Recordings made before this change have random ids, so their take numbers may not follow recording order.
+  - The zip is built by the API as it is sent (stored, not compressed: audio is already compressed), so a long interview doesn't fill the server's memory. It has the same two locks as every project route (in the isolation test, and two more mutation checks: 44 in all).
+- **Listening back on the phone:** play/pause, back 3 s and 10 s, forward 10 s, and where you are, for each take.
 - **Who sees what:** research leads see every participant of their project; field workers only their own (list, page, audio). Project isolation works as in Phase 5: both locks, on every new route.
 - **On the phone:**
   - Recording uses `expo-audio`: one channel, AAC at 64 kbit/s, about 30 MB an hour. The screen is kept on while recording (a locked phone would stop it).

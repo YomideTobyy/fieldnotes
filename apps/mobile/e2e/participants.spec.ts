@@ -56,9 +56,15 @@ test('participants: consent first, then a survey and a recorded interview, all s
   await expect(page.getByTestId('entry-text')).toHaveText('How did you come here?');
   await button(page, 'Record answer').click();
   await expect(button(page, 'Stop recording')).toBeVisible();
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(3000);
   await button(page, 'Stop recording').click();
   await expect(page.getByTestId('take')).toHaveCount(1);
+  // Listening back: play, the position and skip buttons appear; pause.
+  await button(page, 'Play recording 1').click();
+  await expect(page.getByTestId('player')).toBeVisible();
+  await expect(page.getByTestId('player-position')).toContainText(' / 0:0');
+  await button(page, 'Pause recording 1').click();
+  await expect(button(page, 'Play recording 1')).toBeVisible();
   await field(page, 'Notes and observations').fill('Calm, smiled');
   await button(page, 'Add a follow-up question').click();
   await field(page, 'Follow-up question').fill('Who helped you when you arrived?');

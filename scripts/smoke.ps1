@@ -121,6 +121,8 @@ function Invoke-Web([string]$Method, [string]$Path, [hashtable]$Form = $null, [s
     Status = [int]$response.StatusCode
     Location = $location
     SetCookie = $setCookie
+    # The name a download is saved under (Content-Disposition), or ''.
+    Disposition = if ($response.Content.Headers.ContentDisposition) { $response.Content.Headers.ContentDisposition.ToString() } else { '' }
     Text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
   }
 }
@@ -632,6 +634,7 @@ try {
   }
 
   $recordingId = [guid]::NewGuid().ToString()
+  $interviewId = [guid]::NewGuid().ToString()
   $audioText = 'fake-audio: smoke test answer ' + [guid]::NewGuid().ToString('N')
   Step 'Recorded interviews: a guide is published; an interview with a follow-up is sent, then its audio (checked byte for byte)' {
     $guide = Invoke-Api POST "$P/forms" @{ title = 'Smoke interview guide'; kind = 'INTERVIEW_GUIDE' } $admin.accessToken
@@ -647,7 +650,7 @@ try {
     $sha = [System.Security.Cryptography.SHA256]::Create()
     $hash = -join ($sha.ComputeHash($audio) | ForEach-Object { $_.ToString('x2') })
     $interview = @{
-      id = [guid]::NewGuid().ToString(); participantId = $participantId; formVersionId = $pub.Json.id
+      id = $interviewId; participantId = $participantId; formVersionId = $pub.Json.id
       startedAt = '2026-11-24T09:00:00.000Z'; endedAt = '2026-11-24T09:40:00.000Z'
       entries = @(
         @{ key = 'q1'; questionId = 'arrival'; parentKey = $null; prompt = $null; notes = 'Relaxed' },
@@ -748,14 +751,21 @@ try {
     $true
   }
 
-  Step 'Web: the participants pages show FR-001 and its interview, and the recording plays through the web server' {
+  Step 'Web: the participants pages show FR-001 and its interview; the recording plays, and downloads under its name (alone or in a zip)' {
     if (-not $webCookie) { return 'no signed-in session (the sign-in step failed)' }
     $list = Invoke-Web GET "/projects/$projectA/participants" -Cookie $webCookie
     if ($list.Status -ne 200 -or $list.Text -notmatch 'FR-001') { return "the participants page: HTTP $($list.Status)" }
     $page = Invoke-Web GET "/projects/$projectA/participants/$participantId" -Cookie $webCookie
     if ($page.Status -ne 200 -or $page.Text -notmatch 'Who helped you\?' -or $page.Text -notmatch 'A cousin') { return "the participant's page: HTTP $($page.Status)" }
+    $fileName = 'FR-001_2026-11-24_interview-1_Q1-followup-1_take-1.m4a'
+    if ($page.Text -notmatch [regex]::Escape($fileName) -or $page.Text -notmatch 'Download all recordings') { return "the page lacks the download links ($fileName)" }
     $audio = Invoke-Web GET "/projects/$projectA/recordings/$recordingId/audio" -Cookie $webCookie
     if ($audio.Status -ne 200 -or $audio.Text -ne $audioText) { return "the recording: HTTP $($audio.Status)" }
+    $download = Invoke-Web GET "/projects/$projectA/recordings/$recordingId/audio?download=$fileName" -Cookie $webCookie
+    if ($download.Status -ne 200 -or $download.Disposition -notmatch [regex]::Escape($fileName)) { return "downloading it: HTTP $($download.Status), '$($download.Disposition)'" }
+    $zip = Invoke-Web GET "/projects/$projectA/interviews/$interviewId/recordings.zip" -Cookie $webCookie
+    if ($zip.Status -ne 200 -or -not $zip.Text.StartsWith('PK') -or $zip.Text -notmatch [regex]::Escape($fileName) -or $zip.Text -notmatch [regex]::Escape($audioText)) { return "the zip: HTTP $($zip.Status)" }
+    if ($zip.Disposition -notmatch 'FR-001_2026-11-24_interview-1_recordings\.zip') { return "the zip's name: '$($zip.Disposition)'" }
     $other = Invoke-Web GET "/projects/$projectB/participants/$participantId" -Cookie $webCookie
     if ($other.Status -ne 404) { return "through project B's address: HTTP $($other.Status)" }
     $true

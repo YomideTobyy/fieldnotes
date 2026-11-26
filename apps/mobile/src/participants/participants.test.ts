@@ -336,3 +336,19 @@ describe('the phone database', () => {
     await write(db as typeof raw, 'd');
   });
 });
+
+describe('recording ids', () => {
+  it('are valid UUIDs (version 7) that sort in the order they were made', async () => {
+    const { uuidV7 } = await import('./ids');
+    const { randomBytes } = await import('node:crypto');
+    const { z } = await import('zod');
+    const first = uuidV7(Date.parse('2026-11-26T09:30:00.000Z'), randomBytes(10));
+    const second = uuidV7(Date.parse('2026-11-26T09:30:00.001Z'), randomBytes(10));
+    const later = uuidV7(Date.parse('2026-11-26T10:00:00.000Z'), new Uint8Array(10).fill(0));
+    for (const id of [first, second, later]) {
+      expect(z.uuid().safeParse(id).success).toBe(true);
+      expect(id[14]).toBe('7');
+    }
+    expect([later, second, first].sort()).toEqual([first, second, later]);
+  });
+});

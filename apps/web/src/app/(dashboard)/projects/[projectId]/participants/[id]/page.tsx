@@ -61,10 +61,20 @@ export default async function ParticipantPage({ params }: { params: Promise<{ pr
 
 function Interview({ base, interview }: { base: string; interview: InterviewView }) {
   const minutes = Math.round((Date.parse(interview.endedAt) - Date.parse(interview.startedAt)) / 60_000);
+  const uploaded = interview.entries.some((e) => e.recordings.some((r) => r.uploaded));
   return (
     <section className="card" data-testid="interview">
-      <h4>{`${interview.guideTitle} (v${interview.version})`}</h4>
+      <h4>{`Interview ${interview.number}: ${interview.guideTitle} (v${interview.version})`}</h4>
       <p className="muted">{`By ${interview.interviewer.name}, ${when(interview.startedAt)} UTC, ${minutes} min`}</p>
+      {uploaded && (
+        <p>
+          {/* A plain link: the web server streams the zip from the API. */}
+          <a href={`${base}/interviews/${interview.id}/recordings.zip`} download={interview.zipFileName} data-testid="download-all">
+            Download all recordings (zip)
+          </a>
+          <span className="muted">{` ${interview.zipFileName}`}</span>
+        </p>
+      )}
       {interview.entries.map((e) => (
         <div key={e.key} className={`entry${e.parentKey ? ' follow-up' : ''}`} data-testid="interview-entry">
           <p>
@@ -74,7 +84,16 @@ function Interview({ base, interview }: { base: string; interview: InterviewView
             r.uploaded ? (
               <figure key={r.id}>
                 <audio controls preload="none" src={`${base}/recordings/${r.id}/audio`} aria-label={`Recording, ${duration(r.durationMs)}`} />
-                <figcaption className="muted">{duration(r.durationMs)}</figcaption>
+                <figcaption className="muted">
+                  {`${duration(r.durationMs)} · `}
+                  <a
+                    href={`${base}/recordings/${r.id}/audio?download=${encodeURIComponent(r.fileName)}`}
+                    download={r.fileName}
+                    data-testid="download-recording"
+                  >
+                    {`Download ${r.fileName}`}
+                  </a>
+                </figcaption>
               </figure>
             ) : (
               <p key={r.id} className="muted">

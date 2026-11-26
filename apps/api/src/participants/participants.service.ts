@@ -17,7 +17,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  entryLabels,
+  interviewZipFileName,
   parseParticipantCode,
+  recordingFileName,
   syncInterviewItemSchema,
   syncParticipantItemSchema,
   type FormDefinition,
@@ -34,6 +37,41 @@ import { Prisma } from '@fieldnotes/db';
 import type { Membership } from '../auth/authenticated-request.js';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { ZipFile } from './zip.js';
+
+type StoredEntry = { key: string; questionId: string | null; parentKey: string | null; prompt: string | null; notes: string };
+type StoredRecording = { id: string; entryKey: string; mimeType: string; uploadedAt: Date | null };
+
+/**
+ * Each recording's download name. Takes are numbered per entry in the order
+ * they were recorded: recording ids made by the app are time-ordered
+ * (UUID v7), so sorting by id gives that order.
+ */
+function recordingNames(
+  code: string,
+  interview: { startedAt: Date; number: number; entries: StoredEntry[]; guideQuestionIds: string[] },
+  recordings: StoredRecording[],
+): Map<string, string> {
+  const labels = entryLabels(interview.entries, interview.guideQuestionIds);
+  const names = new Map<string, string>();
+  const takes = new Map<string, number>();
+  for (const r of [...recordings].sort((a, b) => a.id.localeCompare(b.id))) {
+    const take = (takes.get(r.entryKey) ?? 0) + 1;
+    takes.set(r.entryKey, take);
+    names.set(
+      r.id,
+      recordingFileName({
+        code,
+        startedAt: interview.startedAt.toISOString(),
+        interviewNumber: interview.number,
+        entryLabel: labels.get(r.entryKey) ?? 'entry',
+        take,
+        mimeType: r.mimeType,
+      }),
+    );
+  }
+  return names;
+}
 
 /** The same per-item answer as POST /sync/submissions. */
 export interface SyncItemsResponse {
@@ -387,7 +425,7 @@ export class ParticipantsService {
         },
         interviews: {
           where: mine ? { interviewerId: membership.userId } : {},
-          orderBy: { startedAt: 'asc' },
+          orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
           include: {
             interviewer: { select: { id: true, name: true } },
             recordings: true,
@@ -398,6 +436,7 @@ export class ParticipantsService {
       },
     });
     if (!p) throw new NotFoundException('Participant not found.');
+    const numbers = await this.interviewNumbers(p.id);
     return {
       id: p.id,
       code: p.code,
@@ -417,10 +456,19 @@ export class ParticipantsService {
         collectedAt: s.collectedAt.toISOString(),
       })),
       interviews: p.interviews.map((i): InterviewView => {
-        const labels = new Map((i.formVersion.schemaJson as FormDefinition).questions.map((q) => [q.id, q.label]));
-        const entries = i.entriesJson as { key: string; questionId: string | null; parentKey: string | null; prompt: string | null; notes: string }[];
+        const questions = (i.formVersion.schemaJson as FormDefinition).questions;
+        const labels = new Map(questions.map((q) => [q.id, q.label]));
+        const entries = i.entriesJson as StoredEntry[];
+        const number = numbers.get(i.id) ?? 1;
+        const fileNames = recordingNames(
+          p.code,
+          { startedAt: i.startedAt, number, entries, guideQuestionIds: questions.map((q) => q.id) },
+          i.recordings,
+        );
         return {
           id: i.id,
+          number,
+          zipFileName: interviewZipFileName({ code: p.code, startedAt: i.startedAt.toISOString(), interviewNumber: number }),
           guideTitle: i.formVersion.form.title,
           guideFormId: i.formVersion.formId,
           version: i.formVersion.version,
@@ -435,6 +483,7 @@ export class ParticipantsService {
             notes: e.notes,
             recordings: i.recordings
               .filter((r) => r.entryKey === e.key)
+              .sort((a, b) => a.id.localeCompare(b.id))
               .map((r) => ({
                 id: r.id,
                 entryKey: r.entryKey,
@@ -442,10 +491,75 @@ export class ParticipantsService {
                 durationMs: r.durationMs,
                 byteSize: r.byteSize,
                 uploaded: r.uploadedAt !== null,
+                fileName: fileNames.get(r.id)!,
               })),
           })),
         };
       }),
+    };
+  }
+
+  /** 1, 2, 3... for a participant's interviews, oldest first (all of them, so names never change with who asks). */
+  private async interviewNumbers(participantId: string): Promise<Map<string, number>> {
+    const all = await this.prisma.interview.findMany({
+      where: { participantId },
+      orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+    });
+    return new Map(all.map((i, index) => [i.id, index + 1]));
+  }
+
+  /**
+   * Every uploaded recording of an interview of this project (a field worker:
+   * only their own interviews), with their download names, for
+   * GET /projects/:projectId/interviews/:id/recordings.zip.
+   */
+  async interviewRecordings(membership: Membership, id: string): Promise<{ fileName: string; files: ZipFile[] }> {
+    const interview = await this.prisma.interview.findFirst({
+      where: {
+        id,
+        participant: { projectId: membership.projectId },
+        ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),
+      },
+      include: {
+        participant: { select: { id: true, code: true } },
+        recordings: true,
+        formVersion: { select: { schemaJson: true } },
+      },
+    });
+    if (!interview) throw new NotFoundException('Interview not found.');
+    const uploaded = interview.recordings.filter((r) => r.uploadedAt !== null);
+    if (uploaded.length === 0) throw new GoneException('No recording of this interview has been uploaded from the phone yet.');
+    const number = (await this.interviewNumbers(interview.participant.id)).get(interview.id) ?? 1;
+    const names = recordingNames(
+      interview.participant.code,
+      {
+        startedAt: interview.startedAt,
+        number,
+        entries: interview.entriesJson as StoredEntry[],
+        guideQuestionIds: (interview.formVersion.schemaJson as FormDefinition).questions.map((q) => q.id),
+      },
+      interview.recordings,
+    );
+    // In the order of the interview (question, its follow-ups, the next...), then by take.
+    const place = new Map((interview.entriesJson as StoredEntry[]).map((e, index) => [e.key, index]));
+    const ordered = [...uploaded].sort(
+      (a, b) => (place.get(a.entryKey) ?? 0) - (place.get(b.entryKey) ?? 0) || a.id.localeCompare(b.id),
+    );
+    const files: ZipFile[] = [];
+    for (const r of ordered) {
+      // Named by the recording's id, never by user input.
+      const path = join(this.recordingsDir, r.id);
+      try {
+        await stat(path);
+      } catch {
+        throw new GoneException('A file of this interview is missing on the server.');
+      }
+      files.push({ name: names.get(r.id)!, path });
+    }
+    return {
+      fileName: interviewZipFileName({ code: interview.participant.code, startedAt: interview.startedAt.toISOString(), interviewNumber: number }),
+      files,
     };
   }
 

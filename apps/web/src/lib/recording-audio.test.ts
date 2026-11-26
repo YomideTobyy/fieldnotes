@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ApiClient } from './api';
-import { proxyRecordingAudio } from './recording-audio';
+import { proxyInterviewZip, proxyRecordingAudio } from './recording-audio';
 import type { SessionStore } from './session-store';
 
 const projectId = randomUUID();
@@ -50,5 +50,35 @@ describe('playing a recording through the web server', () => {
     const res = await proxyRecordingAudio(gone.d, 'session', projectId, recordingId, null);
     expect(res.status).toBe(410);
     expect(await res.text()).toMatch(/not been uploaded/);
+  });
+});
+
+describe('downloading recordings through the web server', () => {
+  it('one recording: saved under its plain name; a name that could break the header is ignored', async () => {
+    const ok = deps(new Response('voice', { status: 200, headers: { 'content-type': 'audio/mp4' } }));
+    const res = await proxyRecordingAudio(ok.d, 'session', projectId, recordingId, null, 'DW-001_2026-11-26_interview-1_Q1_take-1.m4a');
+    expect(res.headers.get('content-disposition')).toBe('attachment; filename="DW-001_2026-11-26_interview-1_Q1_take-1.m4a"');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const bad = deps(new Response('voice', { status: 200 }));
+    const res2 = await proxyRecordingAudio(bad.d, 'session', projectId, recordingId, null, 'x"\r\nSet-Cookie: a=b');
+    expect(res2.headers.get('content-disposition')).toBeNull();
+    expect(res2.headers.get('set-cookie')).toBeNull();
+  });
+
+  it("an interview's zip: the API's name is kept; refusals and made-up ids as for playing", async () => {
+    const interviewId = randomUUID();
+    const zip = deps(
+      new Response('PK', { status: 200, headers: { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="DW-001_2026-11-26_interview-1_recordings.zip"' } }),
+    );
+    const res = await proxyInterviewZip(zip.d, 'session', projectId, interviewId);
+    expect(zip.asked[0]!.path).toBe(`/projects/${projectId}/interviews/${interviewId}/recordings.zip`);
+    expect(res.headers.get('content-type')).toBe('application/zip');
+    expect(res.headers.get('content-disposition')).toBe('attachment; filename="DW-001_2026-11-26_interview-1_recordings.zip"');
+    const gone = deps(new Response(JSON.stringify({ message: 'No recording of this interview has been uploaded from the phone yet.' }), { status: 410 }));
+    expect((await proxyInterviewZip(gone.d, 'session', projectId, interviewId)).status).toBe(410);
+    const none = deps(new Response('x'));
+    expect((await proxyInterviewZip(none.d, 'session', projectId, 'nope')).status).toBe(404);
+    expect((await proxyInterviewZip(none.d, undefined, projectId, interviewId)).status).toBe(303);
+    expect(none.asked).toEqual([]);
   });
 });

@@ -1,5 +1,12 @@
 import type { FormDefinition } from '@fieldnotes/shared';
-import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioPlayer, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import {
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
 import * as Crypto from 'expo-crypto';
 import { useKeepAwake } from 'expo-keep-awake';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
@@ -11,6 +18,7 @@ import { getVersion, type LocalFormVersion } from '../../src/forms/form-store';
 import { useDb } from '../../src/forms/forms-context';
 import { useInterviews } from '../../src/interviews/interviews-context';
 import { deleteRecordingFile, keepRecording, RECORDING_OPTIONS } from '../../src/participants/audio-files';
+import { uuidV7 } from '../../src/participants/ids';
 import { getParticipant, type Participant } from '../../src/participants/participant-store';
 import {
   addFollowUp,
@@ -71,7 +79,10 @@ export default function RecordedInterviewScreen() {
 
   const recorder = useAudioRecorder(RECORDING_OPTIONS);
   const recorderState = useAudioRecorderState(recorder, 500);
+  // Listening back: one take at a time, with pause and skipping (for transcribing by ear).
   const player = useAudioPlayer(null);
+  const playback = useAudioPlayerStatus(player);
+  const [activeTake, setActiveTake] = useState<string | null>(null);
   /** The entry being recorded right now, or null. */
   const [recordingKey, setRecordingKey] = useState<string | null>(null);
   const recordingStarted = useRef(0);
@@ -129,6 +140,7 @@ export default function RecordedInterviewScreen() {
   async function startRecording() {
     if (!entry || recordingKey) return;
     setProblem(null);
+    stopListening();
     const permission = await requestRecordingPermissionsAsync();
     if (!permission.granted) {
       setProblem('The app may not use the microphone. Allow it in the phone\'s settings, then try again.');
@@ -154,7 +166,8 @@ export default function RecordedInterviewScreen() {
       await recorder.stop();
       const uri = recorder.uri;
       if (!uri) throw new Error('the phone gave no file');
-      const recordingId = Crypto.randomUUID().toLowerCase();
+      // Time-ordered, so the server numbers takes in the order they were made.
+      const recordingId = uuidV7(Date.now(), Crypto.getRandomBytes(10));
       const kept = await keepRecording(uri, recordingId);
       if (kept.byteSize === 0) throw new Error('the recording is empty');
       await addRecording(db, {
@@ -176,6 +189,7 @@ export default function RecordedInterviewScreen() {
 
   async function go(next: number) {
     if (recordingKey) await stopRecording();
+    stopListening();
     setFollowUp(null);
     setConfirm(null);
     setIndex(Math.max(0, Math.min(entries.length - 1, next)));
@@ -193,13 +207,35 @@ export default function RecordedInterviewScreen() {
   }
 
   async function removeTake(take: LocalRecording) {
+    if (take.id === activeTake) stopListening();
     if (await deleteRecording(db, take.id)) deleteRecordingFile(take.uri);
     setRecordings(await listRecordings(db, interviewId));
   }
 
-  function play(take: LocalRecording) {
-    player.replace({ uri: take.uri });
+  function stopListening() {
+    if (playback.playing) player.pause();
+    setActiveTake(null);
+  }
+
+  /** Play, pause, or carry on (from the start again once it has ended). */
+  function togglePlay(take: LocalRecording) {
+    if (take.id !== activeTake) {
+      player.replace({ uri: take.uri });
+      setActiveTake(take.id);
+      player.play();
+      return;
+    }
+    if (playback.playing) {
+      player.pause();
+      return;
+    }
+    if (playback.duration > 0 && playback.currentTime >= playback.duration - 0.25) void player.seekTo(0);
     player.play();
+  }
+
+  function skip(seconds: number) {
+    const end = playback.duration > 0 ? playback.duration : Number.MAX_SAFE_INTEGER;
+    void player.seekTo(Math.min(end, Math.max(0, playback.currentTime + seconds)));
   }
 
   async function finish() {
@@ -300,19 +336,46 @@ export default function RecordedInterviewScreen() {
                   </Text>
                 </Pressable>
               )}
-              {takes.map((take, n) => (
-                <View key={take.id} style={styles.row} testID="take">
-                  <Text style={[styles.text, { flexGrow: 1 }]}>{`Recording ${n + 1} · ${clock(take.durationMs)}`}</Text>
-                  <Pressable onPress={() => play(take)} accessibilityRole="button" accessibilityLabel={`Play recording ${n + 1}`}>
-                    <Text style={styles.link}>Play</Text>
-                  </Pressable>
-                  {editable && (
-                    <Pressable onPress={() => void removeTake(take)} accessibilityRole="button" accessibilityLabel={`Delete recording ${n + 1}`}>
-                      <Text style={[styles.link, { color: palette.danger }]}>Delete</Text>
-                    </Pressable>
-                  )}
-                </View>
-              ))}
+              {takes.map((take, n) => {
+                const active = take.id === activeTake;
+                const playing = active && playback.playing;
+                return (
+                  <View key={take.id} style={{ gap: 4 }} testID="take">
+                    <View style={styles.row}>
+                      <Text style={[styles.text, { flexGrow: 1 }]}>{`Recording ${n + 1} · ${clock(take.durationMs)}`}</Text>
+                      <Pressable
+                        onPress={() => togglePlay(take)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${playing ? 'Pause' : 'Play'} recording ${n + 1}`}
+                      >
+                        <Text style={styles.link}>{playing ? '❚❚ Pause' : '▶ Play'}</Text>
+                      </Pressable>
+                      {editable && (
+                        <Pressable onPress={() => void removeTake(take)} accessibilityRole="button" accessibilityLabel={`Delete recording ${n + 1}`}>
+                          <Text style={[styles.link, { color: palette.danger }]}>Delete</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                    {active && (
+                      // Back and forward, and where you are: for listening closely or transcribing by ear.
+                      <View style={styles.row} testID="player">
+                        <Pressable onPress={() => skip(-10)} accessibilityRole="button" accessibilityLabel="Back 10 seconds">
+                          <Text style={styles.link}>« 10 s</Text>
+                        </Pressable>
+                        <Pressable onPress={() => skip(-3)} accessibilityRole="button" accessibilityLabel="Back 3 seconds">
+                          <Text style={styles.link}>‹ 3 s</Text>
+                        </Pressable>
+                        <Text style={[styles.muted, { flexGrow: 1, textAlign: 'center' }]} testID="player-position">
+                          {`${clock(playback.currentTime * 1000)} / ${clock((playback.duration || take.durationMs / 1000) * 1000)}`}
+                        </Text>
+                        <Pressable onPress={() => skip(10)} accessibilityRole="button" accessibilityLabel="Forward 10 seconds">
+                          <Text style={styles.link}>10 s »</Text>
+                        </Pressable>
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
 
               <Text style={styles.label}>Notes and observations</Text>
               {editable ? (

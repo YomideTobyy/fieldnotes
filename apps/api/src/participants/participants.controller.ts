@@ -5,6 +5,7 @@ import type { Membership } from '../auth/authenticated-request.js';
 import { CurrentMembership, ProjectRoles } from '../auth/decorators.js';
 import { uuidParam } from '../common/params.js';
 import { ParticipantsService, parseRange } from './participants.service.js';
+import { writeZip } from './zip.js';
 
 // A project's participants, their surveys and interviews, and the recordings
 // (Phase 6). Members only (AccessGuard); research leads see everything, field
@@ -22,6 +23,30 @@ export class ParticipantsController {
   @Get('participants/:id')
   detail(@CurrentMembership() membership: Membership, @Param('id', uuidParam) id: string): Promise<ParticipantDetail> {
     return this.participants.detail(membership, id.toLowerCase());
+  }
+
+  /**
+   * Every uploaded recording of one interview in a zip, each named for whose
+   * it is and what it answers ("DW-001_2026-11-26_interview-1_Q2_take-1.m4a"),
+   * for listening and transcribing on a computer. Never cached.
+   */
+  @Get('interviews/:id/recordings.zip')
+  @Header('Cache-Control', 'no-store')
+  async recordingsZip(
+    @CurrentMembership() membership: Membership,
+    @Param('id', uuidParam) id: string,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { fileName, files } = await this.participants.interviewRecordings(membership, id.toLowerCase());
+    response.setHeader('Content-Type', 'application/zip');
+    response.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      await writeZip(files, response);
+    } catch {
+      // Headers are already sent: the only way to say "this is broken" is to cut it off.
+      response.destroy();
+    }
   }
 
   /**

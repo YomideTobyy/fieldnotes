@@ -3,7 +3,7 @@ import { SESSION_COOKIE } from '../../../../../../lib/auth-flow';
 import { proxyRecordingAudio } from '../../../../../../lib/recording-audio';
 import { services } from '../../../../../../lib/server';
 
-/** GET /projects/:projectId/recordings/:id/audio - an interview recording, streamed from the API (which checks access). */
+/** GET /projects/:projectId/recordings/:id/audio - an interview recording, streamed from the API (which checks access); ?download=NAME saves it as a file. */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ projectId: string; id: string }> }) {
   const { projectId, id } = await params;
   return proxyRecordingAudio(
@@ -12,5 +12,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     projectId.toLowerCase(),
     id.toLowerCase(),
     request.headers.get('range'),
+    // ?download=NAME: saved as a file under that name (only plain names are used).
+    request.nextUrl.searchParams.get('download'),
   );
 }

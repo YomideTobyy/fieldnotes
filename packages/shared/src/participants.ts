@@ -202,11 +202,17 @@ export const recordingViewSchema = z.object({
   byteSize: z.number().int(),
   /** false until the phone has uploaded the file. */
   uploaded: z.boolean(),
+  /** The name it downloads as, e.g. "DW-001_2026-11-26_interview-1_Q2-followup-1_take-1.m4a". */
+  fileName: z.string(),
 });
 export type RecordingView = z.infer<typeof recordingViewSchema>;
 
 export const interviewViewSchema = z.object({
   id: z.uuid(),
+  /** 1 for the participant's first interview, 2 for the second... */
+  number: z.number().int().positive(),
+  /** The name the zip of all its recordings downloads as. */
+  zipFileName: z.string(),
   guideTitle: z.string(),
   guideFormId: z.uuid(),
   version: z.number().int(),
@@ -242,3 +248,71 @@ export const participantDetailSchema = participantSummarySchema.extend({
   interviews: z.array(interviewViewSchema),
 });
 export type ParticipantDetail = z.infer<typeof participantDetailSchema>;
+
+// ---------------------------------------------------------------------------
+// Download names (so a downloaded file says whose it is and what it answers)
+// ---------------------------------------------------------------------------
+
+const EXTENSIONS: Record<string, string> = {
+  'audio/mp4': 'm4a',
+  'audio/m4a': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/aac': 'aac',
+  'audio/mpeg': 'mp3',
+  'audio/webm': 'webm',
+  'audio/ogg': 'ogg',
+  'audio/wav': 'wav',
+};
+
+/** The usual file extension for a recording's type ("m4a"). */
+export function recordingExtension(mimeType: string): string {
+  return EXTENSIONS[mimeType] ?? 'audio';
+}
+
+/**
+ * A short label for each entry of an interview: "Q2" for the guide's second
+ * question (its place in the guide, even if earlier ones were skipped),
+ * "Q2-followup-1" for the first follow-up to it, "Q2-followup-1-1" for a
+ * follow-up to that follow-up.
+ */
+export function entryLabels(
+  entries: { key: string; questionId: string | null; parentKey: string | null }[],
+  guideQuestionIds: string[],
+): Map<string, string> {
+  const labels = new Map<string, string>();
+  const followUps = new Map<string, number>();
+  entries.forEach((entry, index) => {
+    if (entry.questionId !== null) {
+      const place = guideQuestionIds.indexOf(entry.questionId);
+      labels.set(entry.key, `Q${place >= 0 ? place + 1 : index + 1}`);
+      return;
+    }
+    const parent = entry.parentKey !== null ? (labels.get(entry.parentKey) ?? 'Q') : 'Q';
+    const n = (followUps.get(entry.parentKey ?? '') ?? 0) + 1;
+    followUps.set(entry.parentKey ?? '', n);
+    labels.set(entry.key, parent.includes('-followup-') ? `${parent}-${n}` : `${parent}-followup-${n}`);
+  });
+  return labels;
+}
+
+const day = (iso: string) => iso.slice(0, 10);
+
+/** "DW-001_2026-11-26_interview-1_Q2-followup-1_take-1.m4a" */
+export function recordingFileName(input: {
+  code: string;
+  startedAt: string;
+  interviewNumber: number;
+  entryLabel: string;
+  take: number;
+  mimeType: string;
+}): string {
+  return `${input.code}_${day(input.startedAt)}_interview-${input.interviewNumber}_${input.entryLabel}_take-${input.take}.${recordingExtension(input.mimeType)}`;
+}
+
+/** "DW-001_2026-11-26_interview-1_recordings.zip" */
+export function interviewZipFileName(input: { code: string; startedAt: string; interviewNumber: number }): string {
+  return `${input.code}_${day(input.startedAt)}_interview-${input.interviewNumber}_recordings.zip`;
+}
+
+/** A download name safe to put in a header: letters, digits, ".", "_" and "-" only. */
+export const DOWNLOAD_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;

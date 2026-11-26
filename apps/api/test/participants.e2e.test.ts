@@ -11,6 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { RateLimiter } from '../src/auth/rate-limiter.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { addMember, createAccount, createProject, startApp, type TestAccount } from './helpers.js';
+import { readZip } from './read-zip.js';
 
 // Phase 6: participants (with consent), surveys for a participant, interview
 // guides, recorded interviews and their audio, and that none of it crosses
@@ -269,6 +270,37 @@ describe('participants and interviews (e2e)', () => {
       expect((part.body as Buffer).toString()).toBe('fake-');
       expect(part.headers['content-range']).toBe(`bytes 0-4/${interview.files[0]!.length}`);
       await api().get(`/projects/${projectId}/recordings/${id}/audio`).set(as(lead)).set('Range', 'bytes=999999-').expect(416);
+    });
+
+    it('downloads: each recording is named for whose it is and what it answers; the zip holds them all, in order', async () => {
+      const detail = participantDetailSchema.parse(
+        (await api().get(`/projects/${projectId}/participants/${participant.id}`).set(as(lead)).expect(200)).body,
+      );
+      const shown = detail.interviews[0]!;
+      expect(shown.number).toBe(1);
+      expect(shown.zipFileName).toBe('TO-020_2026-11-24_interview-1_recordings.zip');
+      const names = ['TO-020_2026-11-24_interview-1_Q1_take-1.m4a', 'TO-020_2026-11-24_interview-1_Q1-followup-1_take-1.m4a'];
+      expect(shown.entries.flatMap((e) => e.recordings.map((r) => r.fileName))).toEqual(names);
+
+      const zipPath = `/projects/${projectId}/interviews/${interview.item.id}/recordings.zip`;
+      const res = await api().get(zipPath).set(as(lead)).buffer(true).parse(binary as never).expect(200);
+      expect(res.headers['content-type']).toBe('application/zip');
+      expect(res.headers['content-disposition']).toBe('attachment; filename="TO-020_2026-11-24_interview-1_recordings.zip"');
+      expect(res.headers['cache-control']).toBe('no-store');
+      const files = readZip(res.body as Buffer);
+      expect(files.map((f) => f.name)).toEqual(names);
+      expect(Buffer.compare(files[0]!.data, interview.files[0]!)).toBe(0);
+      expect(Buffer.compare(files[1]!.data, interview.files[1]!)).toBe(0);
+
+      // The interviewer may download it; another field worker and project B may not.
+      await api().get(zipPath).set(as(worker)).expect(200);
+      await api().get(zipPath).set(as(other)).expect(404);
+      await api().get(zipPath).set(as(leadB)).expect(404);
+      await api().get(`/projects/${projectB}/interviews/${interview.item.id}/recordings.zip`).set(as(leadB)).expect(404);
+      // Nothing uploaded yet: nothing to zip.
+      const waiting = interviewItem(participant.id).item;
+      await sendInterviews(worker, [waiting]);
+      await api().get(`/projects/${projectId}/interviews/${waiting.id}/recordings.zip`).set(as(lead)).expect(410);
     });
 
     it("a field worker sees only their own participants and interviews", async () => {

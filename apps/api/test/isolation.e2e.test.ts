@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { FormDefinition } from '@fieldnotes/shared';
 import request from 'supertest';
@@ -39,7 +39,19 @@ describe('project isolation (e2e)', () => {
   let projectA: string;
   let projectB: string;
   // B's things.
-  const b = { formId: '', versionId: '', draftVersion: 2, submissionId: '', exportId: '', analysisId: '', joinCode: '' };
+  const b = {
+    formId: '',
+    versionId: '',
+    draftVersion: 2,
+    submissionId: '',
+    exportId: '',
+    analysisId: '',
+    joinCode: '',
+    // Phase 6: a participant, a recorded interview and its uploaded recording.
+    participantId: '',
+    interviewId: '',
+    recordingId: '',
+  };
   // A's own published form (for the "own URL, other project's version" uploads).
   let formA = '';
 
@@ -102,6 +114,43 @@ describe('project isolation (e2e)', () => {
     ).body.id;
     b.joinCode = (await api().post(`/projects/${projectB}/join-code`).set(as(ownerB)).expect(200)).body.joinCode;
 
+    // B: a participant with a recorded interview, its audio uploaded.
+    await api().patch(`/projects/${projectB}/members/${workerB.id}`).set(as(ownerB)).send({ participantPrefix: 'WB' }).expect(200);
+    const guideForm = await api().post(`/projects/${projectB}/forms`).set(as(ownerB)).send({ title: 'B secret guide', kind: 'INTERVIEW_GUIDE' }).expect(201);
+    await api()
+      .put(`/projects/${projectB}/forms/${guideForm.body.id}/versions/1`)
+      .set(as(ownerB))
+      .send({ schemaJson: { questions: [{ id: 'story', type: 'long_text', label: 'Your story', required: false }] } })
+      .expect(200);
+    const guide = await api().post(`/projects/${projectB}/forms/${guideForm.body.id}/versions/1/publish`).set(as(ownerB)).expect(200);
+    b.participantId = randomUUID();
+    const participant = { id: b.participantId, projectId: projectB, code: 'WB-001', consentDate: '2026-11-20', recordingConsent: true, createdAt: new Date().toISOString() };
+    await api().post('/sync/participants').set(as(workerB)).send({ participants: [participant] }).expect(200);
+    const audio = Buffer.from('B private voice');
+    b.interviewId = randomUUID();
+    b.recordingId = randomUUID();
+    const sentInterview = await api()
+      .post('/sync/interviews')
+      .set(as(workerB))
+      .send({
+        interviews: [
+          {
+            id: b.interviewId,
+            participantId: b.participantId,
+            formVersionId: guide.body.id,
+            startedAt: '2026-11-20T10:00:00.000Z',
+            endedAt: '2026-11-20T10:30:00.000Z',
+            entries: [{ key: 'q1', questionId: 'story', parentKey: null, prompt: null, notes: 'B private note' }],
+            recordings: [
+              { id: b.recordingId, entryKey: 'q1', mimeType: 'audio/mp4', durationMs: 1000, byteSize: audio.length, sha256: createHash('sha256').update(audio).digest('hex') },
+            ],
+          },
+        ],
+      })
+      .expect(200);
+    expect(sentInterview.body.results[0].status).toBe('created');
+    await api().put(`/sync/recordings/${b.recordingId}`).set(as(workerB)).set('Content-Type', 'audio/mp4').send(audio).expect(200);
+
     // A: a form of its own.
     formA = (await publishedForm(ownerA, projectA, 'A survey')).formId;
   });
@@ -138,6 +187,10 @@ describe('project isolation (e2e)', () => {
     ['get', `/forms/${b.formId}/questions/notes/redaction-preview`],
     ['get', '/analyses'],
     ['get', `/analyses/${b.analysisId}`],
+    ['get', '/participants'],
+    ['get', `/participants/${b.participantId}`],
+    ['get', `/recordings/${b.recordingId}/audio`],
+    ['get', `/interviews/${b.interviewId}/recordings.zip`],
   ];
 
   describe("through B's own URL, every route answers 404 to A's people (as if B did not exist)", () => {
@@ -164,10 +217,12 @@ describe('project isolation (e2e)', () => {
     // These pass the guard (A's lead is a member of A), so the service's
     // project filter is what must stop them.
     const byId = (): [string, string, object?][] =>
-      routes().filter(([, path]) => path.includes(b.formId) || path.includes(b.submissionId) || path.includes(b.exportId) || path.includes(b.analysisId));
+      routes().filter(([, path]) =>
+        [b.formId, b.submissionId, b.exportId, b.analysisId, b.participantId, b.recordingId, b.interviewId].some((id) => path.includes(id)),
+      );
 
     it("A's research lead gets 404 for each of B's forms, versions, submissions, exports and analyses", async () => {
-      expect(byId()).toHaveLength(12);
+      expect(byId()).toHaveLength(15);
       const before = await snapshotB();
       for (const [method, path, body] of byId()) {
         const res = await api()[method as 'post'](`/projects/${projectA}${path}`).set(as(ownerA)).send(body ?? {});
