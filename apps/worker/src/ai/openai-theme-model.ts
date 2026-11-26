@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import { zodTextFormat } from 'openai/helpers/zod';
 import {
   buildPrompt,
-  SYSTEM_PROMPT,
+  systemPrompt,
   themeOutputSchema,
   ThemeModelError,
   type ThemeModel,
@@ -32,7 +32,7 @@ export function openAiThemeModel({ model, client }: OpenAiThemeModelOptions): Th
         response = await openai.responses.parse(
           {
             model,
-            instructions: SYSTEM_PROMPT,
+            instructions: systemPrompt(input.kind),
             input: buildPrompt(input),
             // Grouping answers is a moderate reasoning task.
             reasoning: { effort: 'medium' },

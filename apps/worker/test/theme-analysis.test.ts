@@ -68,8 +68,9 @@ describe('theme analysis jobs (real Postgres test database)', () => {
   }
 
   async function newAnalysis(formId: string, questionId = 'problems') {
+    const { projectId } = await db.form.findUniqueOrThrow({ where: { id: formId }, select: { projectId: true } });
     return db.analysis.create({
-      data: { formId, questionId, questionLabel: 'What problems do you face getting water?', requestedById: adminId },
+      data: { projectId, target: `${formId}:${questionId}`, formId, questionId, questionLabel: 'What problems do you face getting water?', requestedById: adminId },
     });
   }
 
@@ -248,7 +249,7 @@ describe('theme analysis jobs (real Postgres test database)', () => {
       ['a'],
     );
     expect(result.themes).toEqual([
-      { title: 'T', description: 'D', answerCount: 1, submissionIds: [answers[0]!.submissionId], quotes: ['a'] },
+      { title: 'T', description: 'D', answerCount: 1, submissionIds: [answers[0]!.submissionId], participantIds: [], quotes: ['a'] },
     ]);
   });
 

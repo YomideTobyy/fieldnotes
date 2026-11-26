@@ -3,7 +3,12 @@ import {
   listAnalysesQuerySchema,
   redactionPreviewQuerySchema,
   requestAnalysisSchema,
+  requestInterviewQuestionAnalysisSchema,
   stableIdSchema,
+  themePreviewQuerySchema,
+  type RequestInterviewQuestionAnalysisInput,
+  type ThemePreview,
+  type ThemePreviewQuery,
   type AnalysisView,
   type ListAnalysesQuery,
   type PublicUser,
@@ -52,6 +57,59 @@ export class AnalysesController {
     @Query(new ZodValidationPipe(redactionPreviewQuerySchema)) query: RedactionPreviewQuery,
   ): Promise<RedactionPreview> {
     return this.analyses.preview(membership.projectId, formId.toLowerCase(), questionId, query.limit);
+  }
+
+  /**
+   * Phase 7: starts an analysis of one interview-guide question across all its
+   * interviews (the interviewers' notes and the transcripts). 202 new, 200 in progress.
+   */
+  @Post('analyses/interview-question')
+  async requestInterviewQuestion(
+    @CurrentMembership() membership: Membership,
+    @Body(new ZodValidationPipe(requestInterviewQuestionAnalysisSchema)) body: RequestInterviewQuestionAnalysisInput,
+    @CurrentUser() user: PublicUser,
+    @Res({ passthrough: true }) res: { status(code: number): unknown },
+  ): Promise<AnalysisView> {
+    const { created, view } = await this.analyses.requestInterviewQuestion(
+      membership.projectId,
+      body.formId.toLowerCase(),
+      body.questionId,
+      user.id,
+    );
+    res.status(created ? 202 : 200);
+    return view;
+  }
+
+  /** Phase 7: starts an analysis of everything in the project, participant by participant. 202 new, 200 in progress. */
+  @Post('analyses/project')
+  async requestProject(
+    @CurrentMembership() membership: Membership,
+    @CurrentUser() user: PublicUser,
+    @Res({ passthrough: true }) res: { status(code: number): unknown },
+  ): Promise<AnalysisView> {
+    const { created, view } = await this.analyses.requestProject(membership.projectId, user.id);
+    res.status(created ? 202 : 200);
+    return view;
+  }
+
+  /** What an interview-question analysis would send, personal details removed. Sends nothing. */
+  @Get('forms/:formId/questions/:questionId/theme-preview')
+  interviewQuestionPreview(
+    @CurrentMembership() membership: Membership,
+    @Param('formId', uuidParam) formId: string,
+    @Param('questionId', questionIdParam) questionId: string,
+    @Query(new ZodValidationPipe(themePreviewQuerySchema)) query: ThemePreviewQuery,
+  ): Promise<ThemePreview> {
+    return this.analyses.interviewQuestionPreview(membership.projectId, formId.toLowerCase(), questionId, query.limit);
+  }
+
+  /** What a whole-project analysis would send, personal details removed. Sends nothing. */
+  @Get('theme-preview')
+  projectPreview(
+    @CurrentMembership() membership: Membership,
+    @Query(new ZodValidationPipe(themePreviewQuerySchema)) query: ThemePreviewQuery,
+  ): Promise<ThemePreview> {
+    return this.analyses.projectPreview(membership.projectId, query.limit);
   }
 
   @Get('analyses')

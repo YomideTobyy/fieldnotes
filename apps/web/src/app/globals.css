@@ -641,3 +641,9 @@ fieldset.kind label {
 .transcript-count {
   margin-left: auto;
 }
+
+/* Phase 7: long material (transcripts) keeps its line breaks. */
+.pre-wrap {
+  white-space: pre-wrap;
+  vertical-align: top;
+}

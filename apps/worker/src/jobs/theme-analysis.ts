@@ -1,13 +1,15 @@
 import {
   loadAnalysisQuestion,
+  loadInterviewQuestion,
   prepareAnalysisInput,
+  prepareInterviewQuestionInput,
+  prepareProjectInput,
   Prisma,
-  type PreparedAnswer,
   type PrismaClient,
 } from '@fieldnotes/db';
-import { themeAnalysisJobSchema, type AnalysisResult } from '@fieldnotes/shared';
+import { themeAnalysisJobSchema, type AnalysisResult, type RedactionCounts } from '@fieldnotes/shared';
 import { UnrecoverableError } from 'bullmq';
-import { ThemeModelError, type RawTheme, type ThemeModel } from '../ai/theme-model.js';
+import { ThemeModelError, type RawTheme, type ThemeKind, type ThemeModel } from '../ai/theme-model.js';
 import { defineJob } from '../job-handler.js';
 
 export interface ThemeAnalysisDeps {
@@ -15,13 +17,32 @@ export interface ThemeAnalysisDeps {
   themeModel: ThemeModel;
 }
 
+/** One numbered item sent to the model, and what it refers back to. */
+export interface SentItem {
+  submissionId: string | null;
+  participantId: string | null;
+  /** The text as sent (personal details removed). */
+  redacted: string;
+}
+
+interface Prepared {
+  kind: ThemeKind;
+  label: string;
+  available: number;
+  items: SentItem[];
+  shortened: number;
+  redactions: RedactionCounts;
+}
+
 /**
  * Runs one AI theme analysis:
- * 1. reads the question's answers from one database snapshot and removes
- *    personal details (only those redacted answers ever leave the server);
+ * 1. reads what is analysed from one database snapshot and removes personal
+ *    details (only that redacted text ever leaves the server): one survey
+ *    question's answers, one interview question across its interviews
+ *    (notes and transcripts), or everything about a project's participants;
  * 2. asks the AI model for themes;
- * 3. checks the reply against what was sent (answer numbers must exist,
- *    quotes must really appear in those answers) and stores the result.
+ * 3. checks the reply against what was sent (item numbers must exist,
+ *    quotes must really appear in those items) and stores the result.
  */
 export function themeAnalysisJob({ db, themeModel }: ThemeAnalysisDeps) {
   async function markFailed(analysisId: string, message: string) {
@@ -31,13 +52,53 @@ export function themeAnalysisJob({ db, themeModel }: ThemeAnalysisDeps) {
     });
   }
 
+  /** What to send, read inside the snapshot transaction. */
+  async function prepare(
+    tx: Prisma.TransactionClient,
+    analysis: { scope: string; projectId: string; formId: string | null; questionId: string | null },
+  ): Promise<Prepared> {
+    if (analysis.scope === 'SURVEY_QUESTION') {
+      const question = await loadAnalysisQuestion(tx, analysis.formId!, analysis.questionId!);
+      if (question.status !== 'ok') {
+        throw new UnrecoverableError(`This question can no longer be analysed (${question.status})`);
+      }
+      const input = await prepareAnalysisInput(tx, analysis.formId!, analysis.questionId!, question.personalQuestionIds);
+      return {
+        kind: 'survey_question',
+        label: question.question.label,
+        available: input.answersAvailable,
+        items: input.answers.map((a) => ({ submissionId: a.submissionId, participantId: null, redacted: a.redacted })),
+        shortened: 0,
+        redactions: input.redactions,
+      };
+    }
+    const input =
+      analysis.scope === 'INTERVIEW_QUESTION'
+        ? await (async () => {
+            const question = await loadInterviewQuestion(tx, analysis.projectId, analysis.formId!, analysis.questionId!);
+            if (question.status !== 'ok') {
+              throw new UnrecoverableError(`This interview question can no longer be analysed (${question.status})`);
+            }
+            return prepareInterviewQuestionInput(tx, analysis.projectId, analysis.formId!, analysis.questionId!, question.label);
+          })()
+        : await prepareProjectInput(tx, analysis.projectId);
+    return {
+      kind: analysis.scope === 'INTERVIEW_QUESTION' ? 'interview_question' : 'project',
+      label: input.label,
+      available: input.documentsAvailable,
+      items: input.documents.map((d) => ({ submissionId: d.submissionId, participantId: d.participantId, redacted: d.redacted })),
+      shortened: input.documents.filter((d) => d.shortened).length,
+      redactions: input.redactions,
+    };
+  }
+
   return defineJob({
     schema: themeAnalysisJobSchema,
 
     async run({ analysisId }, { attempt, maxAttempts, signal, log }) {
       const current = await db.analysis.findUnique({
         where: { id: analysisId },
-        select: { status: true, formId: true, questionId: true },
+        select: { status: true, scope: true, projectId: true, formId: true, questionId: true },
       });
       if (!current) {
         throw new UnrecoverableError(`Analysis ${analysisId} does not exist`);
@@ -58,39 +119,32 @@ export function themeAnalysisJob({ db, themeModel }: ThemeAnalysisDeps) {
           async (tx) => {
             await tx.$executeRaw`SET TRANSACTION READ ONLY`;
             const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
-            const question = await loadAnalysisQuestion(tx, current.formId, current.questionId);
-            if (question.status !== 'ok') {
-              throw new UnrecoverableError(`This question can no longer be analysed (${question.status})`);
-            }
-            const prepared = await prepareAnalysisInput(
-              tx,
-              current.formId,
-              current.questionId,
-              question.personalQuestionIds,
-            );
-            return { snapshotAt: now, input: { ...prepared, questionLabel: question.question.label } };
+            return { snapshotAt: now, input: await prepare(tx, current) };
           },
           { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000, maxWait: 10_000 },
         );
-        if (input.answers.length === 0) {
-          throw new UnrecoverableError('There are no answers to analyse.');
+        if (input.items.length === 0) {
+          throw new UnrecoverableError(
+            current.scope === 'SURVEY_QUESTION' ? 'There are no answers to analyse.' : 'There is nothing to analyse yet (no notes or transcripts).',
+          );
         }
 
         // 2. Only the redacted text is sent, with runs of whitespace (line
-        // breaks...) collapsed so each answer is one numbered line.
-        const sent = input.answers.map((a) => oneLine(a.redacted));
-        const output = await themeModel.analyse({ questionLabel: input.questionLabel, answers: sent }, signal);
+        // breaks...) collapsed so each item is one numbered line.
+        const sent = input.items.map((item) => oneLine(item.redacted));
+        const output = await themeModel.analyse({ kind: input.kind, questionLabel: input.label, answers: sent }, signal);
 
         // 3. Check and store.
-        const result = checkedResult(output, input.answers, sent);
+        const result = checkedResult(output, input.items, sent);
         await db.analysis.update({
           where: { id: analysisId },
           data: {
             status: 'SUCCEEDED',
             finishedAt: new Date(),
             snapshotAt,
-            answersAvailable: input.answersAvailable,
-            answersAnalysed: input.answers.length,
+            answersAvailable: input.available,
+            answersAnalysed: input.items.length,
+            documentsShortened: current.scope === 'SURVEY_QUESTION' ? null : input.shortened,
             redactions: input.redactions,
             model: output.model,
             resultJson: result,
@@ -100,7 +154,7 @@ export function themeAnalysisJob({ db, themeModel }: ThemeAnalysisDeps) {
           },
         });
         log.info(
-          `analysis ${analysisId}: ${result.themes.length} themes from ${input.answers.length} answers ` +
+          `analysis ${analysisId}: ${result.themes.length} themes from ${input.items.length} items ` +
             `(${output.inputTokens} input / ${output.outputTokens} output tokens, ${output.model})`,
         );
         return { themes: result.themes.length };
@@ -136,25 +190,26 @@ export function themeAnalysisJob({ db, themeModel }: ThemeAnalysisDeps) {
 /** Checks the model's reply against what was sent, and keeps only what holds up. */
 export function checkedResult(
   output: { summary: string; themes: RawTheme[] },
-  answers: PreparedAnswer[],
+  items: (SentItem | { submissionId: string })[],
   sent: string[],
 ): AnalysisResult {
+  const unique = (values: (string | null | undefined)[]) => [...new Set(values.filter((v): v is string => typeof v === 'string'))];
   const themes = output.themes
     .map((theme) => {
-      // Answer numbers must exist (1..n); each counted once.
-      const numbers = [...new Set(theme.answers)].filter(
-        (n) => Number.isInteger(n) && n >= 1 && n <= answers.length,
-      );
-      // A quote must really be in one of the theme's answers, so nothing
-      // invented (or un-redacted) is ever shown as a respondent's words.
+      // Item numbers must exist (1..n); each counted once.
+      const numbers = [...new Set(theme.answers)].filter((n) => Number.isInteger(n) && n >= 1 && n <= items.length);
+      // A quote must really be in one of the theme's items, so nothing
+      // invented (or un-redacted) is ever shown as someone's words.
       const quotes = [...new Set(theme.quotes.map((q) => oneLine(q).replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')))]
         .filter((quote) => quote.length > 0 && numbers.some((n) => sent[n - 1]!.includes(quote)))
         .slice(0, 3);
+      const chosen = numbers.map((n) => items[n - 1]!);
       return {
         title: theme.title.trim(),
         description: theme.description.trim(),
         answerCount: numbers.length,
-        submissionIds: numbers.map((n) => answers[n - 1]!.submissionId),
+        submissionIds: unique(chosen.map((i) => i.submissionId)),
+        participantIds: unique(chosen.map((i) => ('participantId' in i ? i.participantId : null))),
         quotes,
       };
     })

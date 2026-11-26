@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import {
   buildPrompt,
-  SYSTEM_PROMPT,
+  systemPrompt,
   themeOutputSchema,
   ThemeModelError,
   type ThemeModel,
@@ -40,7 +40,7 @@ export function claudeThemeModel({ model, client }: ClaudeThemeModelOptions): Th
               effort: 'medium',
               format: betaZodOutputFormat(themeOutputSchema),
             },
-            system: SYSTEM_PROMPT,
+            system: systemPrompt(input.kind),
             messages: [{ role: 'user', content: buildPrompt(input) }],
           },
           { signal },

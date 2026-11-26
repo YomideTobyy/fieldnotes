@@ -67,6 +67,7 @@ model Project {
   members      ProjectMember[]
   forms        Form[]
   participants Participant[]
+  analyses     Analysis[]
 }
 
 // Who belongs to a project, and as what. One row per (project, user).
@@ -319,10 +320,19 @@ enum AnalysisStatus {
 // Database CHECK (analyses migration): a SUCCEEDED analysis has its result.
 model Analysis {
   id               String         @id @default(uuid(7)) @db.Uuid
-  formId           String         @db.Uuid
+  projectId        String         @db.Uuid
+  // Phase 7: what is analysed. SURVEY_QUESTION: one open question of a survey
+  // (formId, questionId). INTERVIEW_QUESTION: one question of an interview
+  // guide, across all its interviews (notes and transcripts). PROJECT:
+  // everything collected about the project's participants.
+  scope            AnalysisScope  @default(SURVEY_QUESTION)
+  // The same as one key: "<formId>:<questionId>", or "project".
+  target           String
+  formId           String?        @db.Uuid
   // A question id of the form (stable across versions).
-  questionId       String
-  // Its label when requested (versions can reword it later).
+  questionId       String?
+  // What was analysed, in words: the question's label when requested
+  // (versions can reword it later), or "Everything in the project".
   questionLabel    String
   requestedById    String         @db.Uuid
   status           AnalysisStatus @default(QUEUED)
@@ -333,6 +343,8 @@ model Analysis {
   attempts         Int            @default(0)
   answersAvailable Int?
   answersAnalysed  Int?
+  // How many of those were shortened to fit what one request can hold (Phase 7).
+  documentsShortened Int?
   // Personal details removed before sending: { email, url, phone, idNumber, name }.
   redactions       Json?
   // The model that answered (a fallback model can step in).
@@ -343,12 +355,20 @@ model Analysis {
   outputTokens     Int?
   error            String?
 
-  form        Form @relation(fields: [formId], references: [id], onDelete: Restrict)
-  requestedBy User @relation(fields: [requestedById], references: [id], onDelete: Restrict)
+  project     Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  form        Form?   @relation(fields: [formId], references: [id], onDelete: Restrict)
+  requestedBy User    @relation(fields: [requestedById], references: [id], onDelete: Restrict)
 
-  // At most one analysis in progress per question.
-  @@unique([formId, questionId], map: "Analysis_one_in_progress_per_question", where: raw("(status = ANY (ARRAY['QUEUED'::\"AnalysisStatus\", 'RUNNING'::\"AnalysisStatus\"]))"))
+  // At most one analysis in progress per target (question, or the whole project).
+  @@unique([projectId, target], map: "Analysis_one_in_progress_per_target", where: raw("(status = ANY (ARRAY['QUEUED'::\"AnalysisStatus\", 'RUNNING'::\"AnalysisStatus\"]))"))
   @@index([formId, createdAt])
+  @@index([projectId, createdAt])
+}
+
+enum AnalysisScope {
+  SURVEY_QUESTION
+  INTERVIEW_QUESTION
+  PROJECT
 }
 
 // Phase 7: the transcript of a recorded interview, one per interview, typed or

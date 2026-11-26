@@ -145,6 +145,34 @@ describe('the projects migration', () => {
     expect(await runSql(url, `SELECT * FROM "Project"`)).toEqual([]);
   });
 
+  it('the analysis scopes migration (Phase 7) keeps existing analyses, giving each its project and target', async () => {
+    const SCOPES = '20261126130000_analysis_scopes';
+    expect(migrations).toContain(SCOPES);
+    const url = await freshDatabase();
+    await apply(url, migrations.filter((name) => name < SCOPES));
+    await runSql(
+      url,
+      `
+      INSERT INTO "User" ("id", "email", "passwordHash", "name") VALUES
+        ('00000000-0000-7000-8000-000000000001', 'lead@example.com', 'h', 'Lead');
+      INSERT INTO "Project" ("id", "name") VALUES ('00000000-0000-7000-8000-0000000000d1', 'Study');
+      INSERT INTO "Form" ("id", "projectId", "title", "createdById") VALUES
+        ('00000000-0000-7000-8000-0000000000f1', '00000000-0000-7000-8000-0000000000d1', 'Survey', '00000000-0000-7000-8000-000000000001');
+      INSERT INTO "Analysis" ("id", "formId", "questionId", "questionLabel", "requestedById") VALUES
+        ('00000000-0000-7000-8000-0000000000a1', '00000000-0000-7000-8000-0000000000f1', 'notes', 'Notes', '00000000-0000-7000-8000-000000000001');
+      `,
+    );
+    await apply(url, [SCOPES]);
+    expect(await runSql(url, `SELECT "projectId", "scope"::text AS scope, "target", "status"::text AS status FROM "Analysis"`)).toEqual([
+      {
+        projectId: '00000000-0000-7000-8000-0000000000d1',
+        scope: 'SURVEY_QUESTION',
+        target: '00000000-0000-7000-8000-0000000000f1:notes',
+        status: 'QUEUED',
+      },
+    ]);
+  });
+
   it('the full migration history matches schema.prisma (no drift)', async () => {
     const url = await freshDatabase();
     await apply(url, migrations);

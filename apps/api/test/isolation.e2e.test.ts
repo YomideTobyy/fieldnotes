@@ -51,6 +51,7 @@ describe('project isolation (e2e)', () => {
     participantId: '',
     interviewId: '',
     recordingId: '',
+    guideFormId: '',
   };
   // A's own published form (for the "own URL, other project's version" uploads).
   let formA = '';
@@ -75,7 +76,7 @@ describe('project isolation (e2e)', () => {
       forms,
       submissions: await prisma.submission.count({ where: { formVersion: { form: { projectId: projectB } } } }),
       exports: await prisma.export.count({ where: { form: { projectId: projectB } } }),
-      analyses: await prisma.analysis.count({ where: { form: { projectId: projectB } } }),
+      analyses: await prisma.analysis.count({ where: { projectId: projectB } }),
       transcripts: await prisma.transcript.findMany({ where: { interview: { participant: { projectId: projectB } } } }),
       members: await prisma.projectMember.findMany({ where: { projectId: projectB }, orderBy: { userId: 'asc' } }),
       project: await prisma.project.findUnique({ where: { id: projectB } }),
@@ -124,6 +125,7 @@ describe('project isolation (e2e)', () => {
       .send({ schemaJson: { questions: [{ id: 'story', type: 'long_text', label: 'Your story', required: false }] } })
       .expect(200);
     const guide = await api().post(`/projects/${projectB}/forms/${guideForm.body.id}/versions/1/publish`).set(as(ownerB)).expect(200);
+    b.guideFormId = guideForm.body.id;
     b.participantId = randomUUID();
     const participant = { id: b.participantId, projectId: projectB, code: 'WB-001', consentDate: '2026-11-20', recordingConsent: true, createdAt: new Date().toISOString() };
     await api().post('/sync/participants').set(as(workerB)).send({ participants: [participant] }).expect(200);
@@ -194,6 +196,11 @@ describe('project isolation (e2e)', () => {
     ['get', `/interviews/${b.interviewId}/recordings.zip`],
     ['put', `/interviews/${b.interviewId}/transcript`, { text: 'Planted transcript', baseUpdatedAt: null }],
     ['get', `/interviews/${b.interviewId}/transcript.txt`],
+    // Phase 7b: themes of an interview question and of the whole project.
+    ['get', `/forms/${b.guideFormId}/questions/story/theme-preview`],
+    ['post', '/analyses/interview-question', { formId: b.guideFormId, questionId: 'story' }],
+    ['get', '/theme-preview'],
+    ['post', '/analyses/project'],
   ];
 
   describe("through B's own URL, every route answers 404 to A's people (as if B did not exist)", () => {
@@ -221,11 +228,13 @@ describe('project isolation (e2e)', () => {
     // project filter is what must stop them.
     const byId = (): [string, string, object?][] =>
       routes().filter(([, path]) =>
-        [b.formId, b.submissionId, b.exportId, b.analysisId, b.participantId, b.recordingId, b.interviewId].some((id) => path.includes(id)),
+        [b.formId, b.submissionId, b.exportId, b.analysisId, b.participantId, b.recordingId, b.interviewId, b.guideFormId].some((id) =>
+          path.includes(id),
+        ),
       );
 
     it("A's research lead gets 404 for each of B's forms, versions, submissions, exports and analyses", async () => {
-      expect(byId()).toHaveLength(17);
+      expect(byId()).toHaveLength(18);
       const before = await snapshotB();
       for (const [method, path, body] of byId()) {
         const res = await api()[method as 'post'](`/projects/${projectA}${path}`).set(as(ownerA)).send(body ?? {});

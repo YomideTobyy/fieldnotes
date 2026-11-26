@@ -5,6 +5,7 @@ import type { PrismaClientOptions } from './generated/prisma/internal/prismaName
 
 export * from './generated/prisma/client.js';
 export * from './analysis-input.js';
+export * from './theme-input.js';
 export * from './exports.js';
 
 /**

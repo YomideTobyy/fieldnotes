@@ -22,3 +22,12 @@ export async function requestAnalysisAction(projectId: string, formId: string, q
   if (result.ok) redirect(`/projects/${projectId}/analyses/${result.analysisId}`);
   return result;
 }
+
+/** Phase 7: an interview question across its interviews (formId, questionId), or the whole project (both null). */
+export async function requestThemeAnalysisAction(projectId: string, formId: string | null, questionId: string | null) {
+  const { accessToken } = await requireUser();
+  const result = await commands.requestThemeAnalysis(services().api, accessToken, projectId, formId, questionId);
+  if (!result.ok && 'sessionEnded' in result) redirect(loginPageUrl('expired'));
+  if (result.ok) redirect(`/projects/${projectId}/analyses/${result.analysisId}`);
+  return result;
+}

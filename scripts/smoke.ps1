@@ -641,6 +641,7 @@ try {
   Step 'Recorded interviews: a guide is published; an interview with a follow-up is sent, then its audio (checked byte for byte)' {
     $guide = Invoke-Api POST "$P/forms" @{ title = 'Smoke interview guide'; kind = 'INTERVIEW_GUIDE' } $admin.accessToken
     $ok = Expect $guide 201; if ($ok -ne $true) { return $ok }
+    $script:guideFormId = $guide.Json.id
     $guideDefinition = @{ questions = @(
       @{ id = 'arrival'; type = 'long_text'; label = 'How did you come here?'; required = $false },
       @{ id = 'work'; type = 'long_text'; label = 'How do you make a living?'; required = $false }
@@ -870,6 +871,38 @@ try {
     if ($fromB.Status -ne 404) { return "lead B downloading it: HTTP $($fromB.Status)" }
     $file = Invoke-Api GET "$path.txt" $null $admin.accessToken
     if ($file.Status -ne 200 -or $file.Text -notmatch 'checked by the field worker') { return "the download: HTTP $($file.Status)" }
+    $true
+  }
+
+  # Phase 7b: themes. Only previews: starting an analysis would be a real, paid AI request.
+  Step 'AI themes: previews of an interview question and of the whole project (transcript and notes, names removed); nothing is sent' {
+    $guideFormId = $script:guideFormId
+    $before = (Invoke-Api GET "$P/analyses?limit=100" $null $admin.accessToken).Json
+    $question = Invoke-Api GET "$P/forms/$guideFormId/questions/arrival/theme-preview" $null $admin.accessToken
+    $ok = Expect $question 200; if ($ok -ne $true) { return "interview question: $ok" }
+    $fr = @($question.Json.samples) | Where-Object { $_.participantCode -eq 'FR-001' }
+    if (-not $fr -or $fr.redacted -notmatch 'checked by the field worker' -or $fr.redacted -notmatch "Interviewer's notes on this question: Relaxed") { return "FR-001 in the preview: $($question.Text)" }
+    $project = Invoke-Api GET "$P/theme-preview" $null $admin.accessToken
+    $ok = Expect $project 200; if ($ok -ne $true) { return "whole project: $ok" }
+    if ($project.Json.documentsAvailable -lt 2) { return "the whole project has only $($project.Json.documentsAvailable) items" }
+    $workerTry = Invoke-Api GET "$P/theme-preview" $null $recorder.accessToken
+    if ($workerTry.Status -ne 403) { return "a field worker previewing: HTTP $($workerTry.Status)" }
+    $fromB = Invoke-Api GET "$P/theme-preview" $null $leadB.accessToken
+    if ($fromB.Status -ne 404) { return "lead B previewing project A: HTTP $($fromB.Status)" }
+    $after = (Invoke-Api GET "$P/analyses?limit=100" $null $admin.accessToken).Json
+    if (@($after).Count -ne @($before).Count) { return 'a preview started an analysis' }
+    $script:stepNote = "interview question: $($question.Json.documentsAvailable) interview(s); whole project: $($project.Json.documentsAvailable) item(s), $($project.Json.characters) characters"
+    $true
+  }
+
+  Step 'Web: the AI themes page lists the interview questions, and a preview shows FR-001 before anything is sent' {
+    if (-not $webCookie) { return 'no signed-in session (the sign-in step failed)' }
+    $page = Invoke-Web GET "/projects/$projectA/themes" -Cookie $webCookie
+    if ($page.Status -ne 200 -or $page.Text -notmatch 'Smoke interview guide' -or $page.Text -notmatch 'How did you come here\?' -or $page.Text -notmatch 'Across everything') { return "the themes page: HTTP $($page.Status)" }
+    $preview = Invoke-Web GET "/projects/$projectA/themes/preview?form=$($script:guideFormId)&question=arrival" -Cookie $webCookie
+    if ($preview.Status -ne 200 -or $preview.Text -notmatch 'FR-001' -or $preview.Text -notmatch 'Run the analysis') { return "the interview question preview: HTTP $($preview.Status)" }
+    $all = Invoke-Web GET "/projects/$projectA/themes/preview" -Cookie $webCookie
+    if ($all.Status -ne 200 -or $all.Text -notmatch 'everything in the project') { return "the whole-project preview: HTTP $($all.Status)" }
     $true
   }
 

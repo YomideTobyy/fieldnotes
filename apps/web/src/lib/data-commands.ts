@@ -47,3 +47,28 @@ export async function requestAnalysis(
   }
   return { ok: true, analysisId: (reply.body as { id: string }).id, created: reply.status === 202 };
 }
+
+/**
+ * Phase 7: starts a theme analysis of one interview-guide question across its
+ * interviews (formId and questionId), or of the whole project (both null).
+ */
+export async function requestThemeAnalysis(
+  api: ApiClient,
+  token: string,
+  projectId: unknown,
+  formId: unknown,
+  questionId: unknown,
+): Promise<CommandResult<{ analysisId: string; created: boolean }>> {
+  if (!projectIdSchema.safeParse(projectId).success) return { ok: false, message: 'Unknown project.', issues: [] };
+  const whole = formId === null && questionId === null;
+  if (!whole && (!formIdSchema.safeParse(formId).success || !stableIdSchema.safeParse(questionId).success)) {
+    return { ok: false, message: 'Unknown interview guide or question.', issues: [] };
+  }
+  const reply = whole
+    ? await api.send('POST', `/projects/${projectId}/analyses/project`, token)
+    : await api.send('POST', `/projects/${projectId}/analyses/interview-question`, token, { formId, questionId });
+  if (reply.status !== 200 && reply.status !== 202) {
+    return failure(reply) as CommandResult<{ analysisId: string; created: boolean }>;
+  }
+  return { ok: true, analysisId: (reply.body as { id: string }).id, created: reply.status === 202 };
+}
