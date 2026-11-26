@@ -209,6 +209,8 @@ try {
   Set-TempEnv 'REDIS_URL' "redis://127.0.0.1:$redisPort"
   Set-TempEnv 'QUEUE_PREFIX' 'smoke'
   Set-TempEnv 'EXPORTS_DIR' (Join-Path $logDir 'exports')
+  # Its own recordings folder: never the dev server's storage/recordings.
+  Set-TempEnv 'RECORDINGS_DIR' (Join-Path $logDir 'recordings')
   # The mobile app's web build calls the API from a browser, so the API must
   # allow its origin (a real phone needs no CORS).
   $mobilePort = Get-FreePort
