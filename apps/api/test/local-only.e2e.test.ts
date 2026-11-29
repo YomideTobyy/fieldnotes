@@ -18,7 +18,7 @@ describe('seed:dev only runs against a local database', () => {
     for (const url of [
       undefined,
       '',
-      'postgresql://u:p@192.168.18.3:5432/db',
+      'postgresql://u:p@192.168.1.20:5432/db',
       'postgresql://u:p@db.example.org/db',
       'postgresql://u:p@localhost.example.org/db',
       'postgresql://u:p@127.0.0.2/db',

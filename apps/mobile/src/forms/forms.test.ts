@@ -6,7 +6,7 @@ import { migrate, SCHEMA_VERSION } from '../db/sql';
 import { getMeta, getVersion, listForms, listProjects, saveProjects, saveVersions, switchServer } from './form-store';
 import { lastFormsSync, syncForms } from './sync-forms';
 
-const SERVER = 'http://192.168.18.3:3001';
+const SERVER = 'http://192.168.1.20:3001';
 const PROJECT = randomUUID();
 
 function version(formId: string, n: number, title = 'Water survey'): SyncFormVersion {

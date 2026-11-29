@@ -46,3 +46,13 @@ apps/mobile/test-results/
 # Native projects made by `expo prebuild` (the app is built by EAS from app.json instead)
 apps/mobile/android/
 apps/mobile/ios/
+
+# Signing keys and service credentials (EAS keeps the Android keystore on its servers; never commit one).
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pem
+credentials.json
+google-services.json
+GoogleService-Info.plist

@@ -5,7 +5,7 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 // Adds to app.json what can only be known when Expo starts, from the
 // repository's .env (the same file the API uses), so the app can pre-fill the
 // server address (see src/config/server-address.ts):
-// - EXPO_PUBLIC_API_URL: the API's address, if set (e.g. http://192.168.18.3:3001);
+// - EXPO_PUBLIC_API_URL: the API's address, if set (e.g. http://192.168.1.20:3001);
 // - API_PORT: the API's port, used with this computer's address otherwise.
 //
 // Only these two are passed on. Everything in `extra` ends up inside the app,

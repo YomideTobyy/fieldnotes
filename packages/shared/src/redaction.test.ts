@@ -7,7 +7,7 @@ const redact = (text: string, names: string[] = []) => createRedactor(names)(tex
 describe('redaction', () => {
   describe('patterns', () => {
     it('removes email addresses and web links', () => {
-      const r = redact('Write to thandi.m+survey@gmail.com or see https://example.org/x?y=1 and www.site.co.za.');
+      const r = redact('Write to thandi.m+survey@example.com or see https://example.org/x?y=1 and www.site.co.za.');
       expect(r.text).toBe('Write to [EMAIL] or see [LINK] and [LINK].');
       expect(r.counts).toMatchObject({ email: 1, url: 2 });
     });

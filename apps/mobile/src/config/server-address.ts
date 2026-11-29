@@ -3,7 +3,7 @@
 // 1. EXPO_PUBLIC_API_URL, if the app was built with one (e.g. a real server).
 // 2. While developing with Expo: the computer running Expo, which is also
 //    where the API runs. Expo already knows its address (it's in the QR
-//    code): hostUri, e.g. "192.168.18.3:8081". The API port replaces Expo's.
+//    code): hostUri, e.g. "192.168.1.20:8081". The API port replaces Expo's.
 // 3. Otherwise empty: the field worker types it.
 
 //

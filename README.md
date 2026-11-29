@@ -100,6 +100,19 @@ Try the mobile app on your phone:
 5. Sign in, or tap **Create an account**. Then tap **Join a project** and type the project's join code, which a research lead turns on and finds on the project's **Team** page in the dashboard. One account can be in several projects; the home screen lists each project's forms under its name.
 6. Open a form, tap **Start interview**, fill it in and tap **Finish interview**. It's sent by itself; with no connection it waits on the phone and goes as soon as there is one (or tap **Send now**).
 
+### Before running on a public server
+
+The steps above are for one computer. FieldNotes has not had a professional security audit, so before people use it over the internet:
+
+- **Secrets:** a fresh `.env` on the server, never copied from a laptop and never committed. A new random `POSTGRES_PASSWORD` and `JWT_SECRET` (the command above). The API refuses a `JWT_SECRET` shorter than 32 characters, so the `change-me` placeholder can't be used by mistake.
+- **Who runs it:** set `PLATFORM_OWNER_EMAIL` to your own email **before the first sign-up**, then sign up with it. Otherwise the first person to sign up becomes the platform owner.
+- **Who can start projects:** `LEAD_SIGNUP=closed` (the default) means only the platform owner can; `open` lets anyone who signs up start their own, separate projects.
+- **HTTPS:** put the API and the dashboard behind a web server that does HTTPS (e.g. Caddy or nginx), and set `TRUST_PROXY` as `.env.example` explains. Without HTTPS, passwords and recordings cross the network unencrypted.
+- **Keep Postgres and Redis private.** `docker-compose.yml` only opens them to the machine itself (`127.0.0.1`); keep it that way, and don't open those ports in the server's firewall.
+- **Back up** the database **and** the `storage/` folder (interview recordings and exports live there, not in the database).
+- **AI themes** send survey answers, notes and transcripts (after removing the personal details it can recognise) to the AI service in `.env`, which charges your account per request. Only set `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` if your participants' consent and your ethics approval allow it.
+- The helper commands `pnpm seed:dev`, `pnpm seed:demo` and `pnpm platform-owner` are for development: they refuse to run against a database that isn't on the same computer.
+
 ### The Android app (installable APK)
 
 Expo Go is for developing. To put FieldNotes on phones as a normal app, build an **APK** (an Android install file) with Expo's build service, **EAS Build**. The build runs on Expo's servers, so you don't need Android Studio. The free plan is enough.
@@ -114,7 +127,7 @@ Expo Go is for developing. To put FieldNotes on phones as a normal app, build an
    If `init` says it can't write to the dynamic config, copy the `projectId` it prints into `apps/mobile/app.json`, under `expo.extra.eas.projectId`.
 3. Build: run `pnpm mobile:apk` (from the repository root). It takes about 10 to 20 minutes and ends with a link and a QR code to download the APK.
 4. On the phone, open the link, download the APK and install it. Android asks you, once, to allow installing apps from that source.
-5. Open FieldNotes and type the server address once, e.g. `192.168.18.3:3000`. The app remembers it. (An installed app can't know your computer's address the way Expo Go does.)
+5. Open FieldNotes and type the server address once, e.g. `192.168.1.20:3000`. The app remembers it. (An installed app can't know your computer's address the way Expo Go does.)
 
 To build the address in instead, set `EXPO_PUBLIC_API_URL` for the build: add an `env` entry to the `preview` profile in `apps/mobile/eas.json`. Your `.env` is never uploaded, because EAS leaves out everything `.gitignore` lists.
 

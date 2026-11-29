@@ -19,7 +19,7 @@ import {
 import { numberAnswer, todayIso } from './answer-text';
 import { batches, uploadQueued, utf8Length, type UploadItem } from './upload';
 
-const SERVER = 'http://192.168.18.3:3000';
+const SERVER = 'http://192.168.1.20:3000';
 const ENO = randomUUID();
 const ADA = randomUUID();
 

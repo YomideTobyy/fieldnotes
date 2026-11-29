@@ -40,7 +40,7 @@ import {
 } from './recorded-interview-store';
 import { uploadParticipants, uploadRecordedInterviews, uploadRecordingFiles } from './upload-fieldwork';
 
-const SERVER = 'http://192.168.18.3:3002';
+const SERVER = 'http://192.168.1.20:3002';
 const TAIWO = randomUUID();
 const SADE = randomUUID();
 const PROJECT = randomUUID();
