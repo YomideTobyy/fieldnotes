@@ -1,3 +1,4 @@
+import { isProduction, webProductionProblems } from '@fieldnotes/shared';
 import { z } from 'zod';
 
 // The web server's settings, read on the server only (none of these ever
@@ -16,6 +17,8 @@ export const webEnvSchema = z.looseObject({
   /** Where the API is, as seen from this server. Default: this machine, API_PORT. */
   API_URL: url(['http:', 'https:'], 'Must be an http:// or https:// URL').optional(),
   API_PORT: z.string().optional(),
+  /** The API's public address, shown on the Team page for the app's "Server address" box (optional). */
+  PUBLIC_API_URL: url(['http:', 'https:'], 'Must be an http:// or https:// URL').optional(),
   /** Sessions are kept in Redis (see session.ts). */
   REDIS_URL: url(['redis:', 'rediss:'], 'Must be a redis:// (or rediss:// for TLS) URL'),
   /** Namespace for the session keys in Redis. Tests use their own. */
@@ -33,6 +36,7 @@ export const webEnvSchema = z.looseObject({
 
 export interface WebEnv {
   apiUrl: string;
+  publicApiUrl: string | null;
   redisUrl: string;
   sessionPrefix: string;
   cookieSecure: boolean;
@@ -44,16 +48,19 @@ let cached: WebEnv | undefined;
 export function webEnv(raw: Record<string, unknown> = process.env): WebEnv {
   if (cached && raw === process.env) return cached;
   const result = webEnvSchema.safeParse(raw);
-  if (!result.success) {
-    const problems = result.error.issues.map(
-      (issue) => `  - ${issue.path.map(String).join('.') || '(environment)'}: ${issue.message}`,
-    );
+  const production = isProduction(raw) ? webProductionProblems(raw) : [];
+  if (!result.success || production.length > 0) {
+    const problems = [
+      ...(result.success ? [] : result.error.issues.map((issue) => ({ path: issue.path.map(String).join('.'), message: issue.message }))),
+      ...production,
+    ].map((p) => `  - ${p.path || '(environment)'}: ${p.message}`);
     throw new Error(['Invalid web configuration (check your .env file):', ...problems].join('\n'));
   }
-  const env = result.data;
+  const env = result.data!;
   const parsed: WebEnv = {
     apiUrl: (env.API_URL ?? `http://127.0.0.1:${env.API_PORT || 3000}`).replace(/\/+$/, ''),
     redisUrl: env.REDIS_URL,
+    publicApiUrl: env.PUBLIC_API_URL ? env.PUBLIC_API_URL.replace(/\/+$/, '') : null,
     sessionPrefix: env.WEB_SESSION_PREFIX,
     cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : process.env.NODE_ENV === 'production',
   };

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { isProduction, workerProductionProblems } from '@fieldnotes/shared';
 import { z } from 'zod';
 
 // The worker's settings, checked once at startup (like the API's env.ts).
@@ -70,10 +71,12 @@ export type WorkerEnv = z.output<typeof workerEnvSchema>;
 
 export function validateWorkerEnv(raw: Record<string, unknown>): WorkerEnv {
   const result = workerEnvSchema.safeParse(raw);
-  if (!result.success) {
-    const problems = result.error.issues.map(
-      (issue) => `  - ${issue.path.map(String).join('.') || '(environment)'}: ${issue.message}`,
-    );
+  const production = isProduction(raw) ? workerProductionProblems(raw) : [];
+  if (!result.success || production.length > 0) {
+    const problems = [
+      ...(result.success ? [] : result.error.issues.map((issue) => ({ path: issue.path.map(String).join('.'), message: issue.message }))),
+      ...production,
+    ].map((p) => `  - ${p.path || '(environment)'}: ${p.message}`);
     throw new Error(
       ['Invalid worker configuration (check your .env file):', ...problems].join('\n'),
     );

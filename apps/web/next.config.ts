@@ -14,6 +14,10 @@ if (existsSync(rootEnv)) {
 
 const config: NextConfig = {
   reactStrictMode: true,
+  // The Docker image (Dockerfile) sets NEXT_OUTPUT_STANDALONE=1: Next.js then
+  // copies only the files the server needs into .next/standalone. Locally and
+  // in tests the normal output is used (next start).
+  ...(process.env.NEXT_OUTPUT_STANDALONE === '1' ? { output: 'standalone' as const } : {}),
   // Don't advertise the framework in every response.
   poweredByHeader: false,
   // A monorepo: modules (e.g. @fieldnotes/shared) resolve from the root.

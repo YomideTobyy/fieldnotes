@@ -1,0 +1,218 @@
+# FieldNotes in production (your VPS). Use it only through the scripts, which
+# always pass the settings file:
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env.production <command>
+#
+# What runs, and who can reach it:
+#   postgres, redis   internal network only: no published ports, no internet
+#   api               127.0.0.1:3101 -> Nginx (fieldnotes-api.taiyeorija.com)
+#   web               127.0.0.1:3102 -> Nginx (fieldnotes.taiyeorija.com)
+#   worker            no ports; may reach the internet (the AI service)
+#   migrate           a one-off job (profile "tools"): scripts/migrate.sh
+#
+# Each app gets only the settings it needs (the dashboard never sees the
+# database password or the AI key). Values come from .env.production, which is
+# never committed; see .env.production.example.
+
+name: fieldnotes
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# The apps' containers: read-only file system, no Linux capabilities, no way
+# to gain privileges. They write only to /tmp (in memory) and their volumes.
+x-hardened: &hardened
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  postgres:
+    image: postgres:16.16-alpine3.23
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fieldnotes}
+      POSTGRES_DB: ${POSTGRES_DB:-fieldnotes}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
+    # Sized for a small server shared with aaPanel.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - max_connections=50
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    logging: *logging
+
+  redis:
+    image: redis:7.4.12-alpine3.22
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.production}
+    # A password even on the internal network (defence in depth). noeviction:
+    # the job queue must never silently lose jobs; appendonly: survive restarts.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes --maxmemory 200mb --maxmemory-policy noeviction"]
+    volumes:
+      - redisdata:/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    logging: *logging
+
+  api:
+    <<: *hardened
+    build:
+      context: .
+      target: api
+    image: fieldnotes-api:${IMAGE_TAG:-current}
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fieldnotes}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fieldnotes}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.production}
+      PLATFORM_OWNER_EMAIL: ${PLATFORM_OWNER_EMAIL:-}
+      LEAD_SIGNUP: ${LEAD_SIGNUP:-closed}
+      TRUST_PROXY: ${TRUST_PROXY:-loopback,uniquelocal}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      NODE_OPTIONS: --max-old-space-size=384
+    volumes:
+      - storage:/data/storage
+    # Only this computer (Nginx) can reach it; the firewall keeps 3101 closed anyway.
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-3101}:3000"
+    networks: [backend, edge]
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    logging: *logging
+
+  worker:
+    <<: *hardened
+    build:
+      context: .
+      target: worker
+    image: fieldnotes-worker:${IMAGE_TAG:-current}
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fieldnotes}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fieldnotes}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      AI_PROVIDER: ${AI_PROVIDER:-openai}
+      AI_MODEL: ${AI_MODEL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      EXPORT_RETENTION_DAYS: ${EXPORT_RETENTION_DAYS:-7}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      NODE_OPTIONS: --max-old-space-size=576
+    volumes:
+      - storage:/data/storage
+    # backend: the database and queue; edge: the internet, for the AI service.
+    networks: [backend, edge]
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+    logging: *logging
+
+  web:
+    <<: *hardened
+    # Next.js keeps a page cache here (in memory; it can be rebuilt any time).
+    tmpfs:
+      - /tmp
+      - /app/apps/web/.next/cache:mode=1777
+    build:
+      context: .
+      target: web
+    image: fieldnotes-web:${IMAGE_TAG:-current}
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      APP_ENV: production
+      # The dashboard's server talks to the API inside Docker; browsers never do.
+      API_URL: http://api:3000
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      # Shown on the Team page: the address field workers type in the app.
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-}
+      NODE_OPTIONS: --max-old-space-size=384
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:-3102}:3001"
+    networks: [backend, edge]
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    logging: *logging
+
+  # One-off: applies the committed database migrations, then exits.
+  # Run it with scripts/migrate.sh (or scripts/deploy.sh, which does).
+  migrate:
+    build:
+      context: .
+      target: migrate
+    image: fieldnotes-migrate:${IMAGE_TAG:-current}
+    profiles: ["tools"]
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fieldnotes}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fieldnotes}
+    networks: [backend]
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    logging: *logging
+
+volumes:
+  pgdata:
+  redisdata:
+  # Interview recordings and export files (back them up with the database).
+  storage:
+
+networks:
+  # No route to the internet: Postgres and Redis live only here.
+  backend:
+    internal: true
+  # The apps' way out (the AI service) and the published ports for Nginx.
+  edge:

@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { apiProductionProblems, isProduction } from '@fieldnotes/shared';
 import { z } from 'zod';
 
 // Every environment variable the API reads, checked once at startup.
@@ -153,10 +154,14 @@ export type Env = z.output<typeof envSchema>;
  */
 export function validateEnv(raw: Record<string, unknown>): Env {
   const result = envSchema.safeParse(raw);
-  if (!result.success) {
-    const problems = result.error.issues.map(
-      (issue) => `  - ${issue.path.map(String).join('.') || '(environment)'}: ${issue.message}`,
-    );
+  // On a real server (APP_ENV=production) also: no placeholders, passwords
+  // set, an owner email, the proxy setting (see production-config.ts).
+  const production = isProduction(raw) ? apiProductionProblems(raw) : [];
+  if (!result.success || production.length > 0) {
+    const problems = [
+      ...(result.success ? [] : result.error.issues.map((issue) => ({ path: issue.path.map(String).join('.'), message: issue.message }))),
+      ...production,
+    ].map((p) => `  - ${p.path || '(environment)'}: ${p.message}`);
     throw new Error(
       ['Invalid environment configuration (check your .env file):', ...problems].join('\n'),
     );

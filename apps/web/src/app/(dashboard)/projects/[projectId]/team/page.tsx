@@ -1,6 +1,7 @@
 import { formatJoinCode, PROJECT_ROLE_LABELS, type ProjectMember } from '@fieldnotes/shared';
 import { ActionButton } from '../../../../../components/action-button';
 import { when } from '../../../../../lib/format';
+import { webEnv } from '../../../../../lib/env';
 import { load, requireLead } from '../../../../../lib/server';
 import { PrefixForm } from './prefix-form';
 import {
@@ -16,6 +17,7 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
   const { user, accessToken, project } = await requireLead(projectId);
   const members = await load<ProjectMember[]>(`/projects/${project.id}/members`, accessToken);
   const leads = members.filter((m) => m.role === 'OWNER').length;
+  const { publicApiUrl } = webEnv();
 
   return (
     <>
@@ -28,6 +30,12 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
             <p className="join-code" data-testid="join-code">
               {formatJoinCode(project.joinCode)}
             </p>
+            {publicApiUrl && (
+              <p data-testid="server-address">
+                {'In the app’s "Server address" box they type: '}
+                <strong className="code">{publicApiUrl}</strong>
+              </p>
+            )}
             <p className="muted">
               Share it with your field team only: anyone with the code can join as a field worker. A new code stops the
               old one from working; people who already joined stay.{' '}

@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import { databaseTarget, PrismaClient, prismaClientOptions } from '@fieldnotes/db';
 import { AI_PROVIDERS, createThemeModel } from './ai/index.js';
 import { loadDotEnv, validateWorkerEnv } from './env.js';
@@ -45,6 +46,16 @@ async function main() {
     log,
   });
   await scheduleRecurringJobs(connection, env.QUEUE_PREFIX);
+
+  // In the Docker image (WORKER_HEARTBEAT_FILE is set there): touch a file
+  // every 15 s, so the container's health check can tell a stuck worker from
+  // a working one (it has no web server to ask).
+  const heartbeatFile = process.env.WORKER_HEARTBEAT_FILE;
+  if (heartbeatFile) {
+    const beat = () => writeFile(heartbeatFile, String(Date.now())).catch((error: unknown) => log.warn(`heartbeat: ${(error as Error).message}`));
+    void beat();
+    setInterval(() => void beat(), 15_000).unref();
+  }
 
   // Graceful shutdown. On Ctrl+C (SIGINT) or a server stopping the process
   // (SIGTERM), stop taking new jobs and let the running ones finish. A second
