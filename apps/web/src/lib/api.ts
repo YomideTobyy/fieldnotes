@@ -15,15 +15,19 @@ export class ApiUnavailableError extends Error {
 
 export interface ApiClient {
   /** POST /auth/login. null for wrong credentials; 'rate_limited' for 429. */
-  login(email: string, password: string): Promise<AuthResponse | null | 'rate_limited'>;
+  /** clientIp: the visitor's address (see client-address.ts), for the API's rate limits. */
+  login(email: string, password: string, clientIp?: string | null): Promise<AuthResponse | null | 'rate_limited'>;
   /** POST /auth/refresh. null if the token is no longer valid (the session ended). */
-  refresh(refreshToken: string): Promise<AuthResponse | null>;
+  refresh(refreshToken: string, clientIp?: string | null): Promise<AuthResponse | null>;
   /** POST /auth/logout. Never fails for a bad token (the API always answers 204). */
   logout(refreshToken: string): Promise<void>;
   /** GET /me. null if the access token is not (or no longer) accepted. */
   me(accessToken: string): Promise<MeResponse | null>;
   /** POST /auth/register: a new account, signed in; or why not. */
-  register(input: { email: string; password: string; name: string }): Promise<AuthResponse | 'email_taken' | 'rate_limited' | 'invalid'>;
+  register(
+    input: { email: string; password: string; name: string },
+    clientIp?: string | null,
+  ): Promise<AuthResponse | 'email_taken' | 'rate_limited' | 'invalid'>;
   /** Any authenticated GET, parsed as JSON. null on 401. */
   get<T>(path: string, accessToken: string): Promise<T | null>;
   /** An authenticated change. Returns the status and body (4xx included); throws on 5xx. */
@@ -60,17 +64,18 @@ export function createApiClient(baseUrl: string, fetchImpl: Fetch = fetch): ApiC
     return response;
   }
 
-  const post = (path: string, body: unknown) => call(path, { method: 'POST', body: JSON.stringify(body) });
+  const post = (path: string, body: unknown, clientIp?: string | null) =>
+    call(path, { method: 'POST', body: JSON.stringify(body), headers: clientIp ? { 'x-forwarded-for': clientIp } : {} });
 
   return {
-    async login(email, password) {
-      const res = await post('/auth/login', { email, password });
+    async login(email, password, clientIp) {
+      const res = await post('/auth/login', { email, password }, clientIp);
       if (res.status === 429) return 'rate_limited';
       if (!res.ok) return null; // 400 (malformed) and 401 look the same to the user
       return authResponseSchema.parse(await res.json());
     },
-    async refresh(refreshToken) {
-      const res = await post('/auth/refresh', { refreshToken });
+    async refresh(refreshToken, clientIp) {
+      const res = await post('/auth/refresh', { refreshToken }, clientIp);
       if (res.status === 401 || res.status === 400) return null;
       if (!res.ok) throw new ApiUnavailableError(`Refreshing the session failed (${res.status}).`);
       return authResponseSchema.parse(await res.json());
@@ -78,8 +83,8 @@ export function createApiClient(baseUrl: string, fetchImpl: Fetch = fetch): ApiC
     async logout(refreshToken) {
       await post('/auth/logout', { refreshToken });
     },
-    async register(input) {
-      const res = await post('/auth/register', input);
+    async register(input, clientIp) {
+      const res = await post('/auth/register', input, clientIp);
       if (res.status === 409) return 'email_taken';
       if (res.status === 429) return 'rate_limited';
       if (!res.ok) return 'invalid';

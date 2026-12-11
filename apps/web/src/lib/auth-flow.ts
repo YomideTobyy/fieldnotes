@@ -73,14 +73,14 @@ export type LoginOutcome = { ok: true; sessionId: string; next: string } | { ok:
  */
 export async function signUp(
   form: { email: unknown; password: unknown; name: unknown },
-  deps: { api: ApiClient; store: SessionStore },
+  deps: { api: ApiClient; store: SessionStore; clientIp?: string | null },
 ): Promise<LoginOutcome> {
   const next = '/';
   const input = registerSchema.safeParse({ email: form.email, password: form.password, name: form.name });
   if (!input.success) return { ok: false, error: 'details', next };
   let auth;
   try {
-    auth = await deps.api.register(input.data);
+    auth = await deps.api.register(input.data, deps.clientIp);
   } catch (error) {
     if (error instanceof ApiUnavailableError) return { ok: false, error: 'unavailable', next };
     throw error;
@@ -92,7 +92,7 @@ export async function signUp(
 
 export async function signIn(
   form: { email: unknown; password: unknown; next: unknown },
-  deps: { api: ApiClient; store: SessionStore },
+  deps: { api: ApiClient; store: SessionStore; clientIp?: string | null },
 ): Promise<LoginOutcome> {
   const next = safeNextPath(form.next);
   const input = loginSchema.safeParse({ email: form.email, password: form.password });
@@ -100,7 +100,7 @@ export async function signIn(
 
   let auth;
   try {
-    auth = await deps.api.login(input.data.email, input.data.password);
+    auth = await deps.api.login(input.data.email, input.data.password, deps.clientIp);
   } catch (error) {
     if (error instanceof ApiUnavailableError) return { ok: false, error: 'unavailable', next };
     throw error;

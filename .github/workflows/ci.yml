@@ -89,10 +89,23 @@ jobs:
       - name: Check the server scripts
         run: |
           bash -n scripts/*.sh
-          shellcheck --severity=warning scripts/*.sh
+          # Each finding becomes an annotation on the run (readable without the log).
+          shellcheck -x --severity=warning --format=gcc scripts/*.sh |
+            sed -E 's/^([^:]+):([0-9]+):([0-9]+): [a-z]+: (.*)$/::error file=\1,line=\2,col=\3::\4/' |
+            tee /dev/stderr | (! grep -q '::error')
 
       - name: Check the compose file accepts the example settings
         run: docker compose -f docker-compose.prod.yml --env-file .env.production.example config --quiet
+
+      # The two snippets, pasted into a server block like aaPanel's (with its
+      # usual regex rules for static files and /.well-known).
+      - name: Check the Nginx settings (nginx -t)
+        run: |
+          for site in api web; do
+            printf 'events {}\nhttp {\n  server {\n    listen 8080;\n    root /tmp/site;\n    location ~ \\.well-known { allow all; }\n    location ~ .*\\.(js|css)?$ { expires 12h; }\n    include /etc/nginx/site.conf;\n  }\n}\n' > "$RUNNER_TEMP/nginx-$site.conf"
+            docker run --rm -v "$RUNNER_TEMP/nginx-$site.conf:/etc/nginx/nginx.conf:ro" \
+              -v "$PWD/deploy/nginx/fieldnotes-$site.conf:/etc/nginx/site.conf:ro" nginx:1.28-alpine nginx -t
+          done
 
       # Random, throwaway values for this run only (never real secrets).
       - name: Make a production settings file for this run
@@ -100,6 +113,7 @@ jobs:
           gen() { openssl rand -base64 48 | tr -d '\n=' | tr '+/' '-_'; }
           {
             echo "POSTGRES_PASSWORD=$(gen)"
+            echo "APP_DB_PASSWORD=$(gen)"
             echo "REDIS_PASSWORD=$(gen)"
             echo "JWT_SECRET=$(gen)"
             echo "PLATFORM_OWNER_EMAIL=ci-owner@fieldnotes.test"
@@ -127,6 +141,16 @@ jobs:
           [ "$states" = "healthy " ] || { compose logs --tail 80; exit 1; }
           curl -fsS http://127.0.0.1:3101/health
           curl -fsS -o /dev/null -w 'dashboard login page: %{http_code}\n' http://127.0.0.1:3102/login
+
+      # Real reads and writes through the apps' own (non-superuser) database
+      # account: the first sign-up with PLATFORM_OWNER_EMAIL becomes the owner.
+      - name: Register the platform owner through the API
+        run: |
+          reply="$(curl -fsS -X POST http://127.0.0.1:3101/auth/register -H 'content-type: application/json' \
+            -d '{"email":"ci-owner@fieldnotes.test","password":"ci-only-password-123","name":"CI Owner"}')"
+          echo "$reply" | grep -q '"isPlatformOwner":true'
+          docker compose -f docker-compose.prod.yml --env-file .env.production exec -T postgres \
+            psql -U fieldnotes -d fieldnotes -At -c "SELECT rolsuper FROM pg_roles WHERE rolname = 'fieldnotes_app'" | grep -qx f
 
       - name: Only 127.0.0.1 is published; Postgres and Redis are not
         run: |

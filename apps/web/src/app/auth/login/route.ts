@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { isSameOrigin, loginPageUrl, SESSION_COOKIE, sessionCookieOptions, signIn } from '../../../lib/auth-flow';
 import { webEnv } from '../../../lib/env';
 import { redirectTo } from '../../../lib/redirect';
+import { clientAddress } from '../../../lib/client-address';
 import { services } from '../../../lib/server';
 
 /**
@@ -16,7 +17,7 @@ export async function POST(request: NextRequest) {
   const form = await request.formData();
   const outcome = await signIn(
     { email: form.get('email'), password: form.get('password'), next: form.get('next') },
-    services(),
+    { ...services(), clientIp: clientAddress(request.headers) },
   );
   // 303: "see other" - the browser follows it with a GET (no form re-post on reload).
   if (!outcome.ok) {

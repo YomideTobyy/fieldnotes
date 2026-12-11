@@ -18,6 +18,7 @@
 # An untested backup isn't a backup: try a restore regularly with
 #   ./scripts/restore.sh --test <folder>
 
+# shellcheck source=scripts/prod-common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/prod-common.sh"
 require_env_file
 cd "$ROOT"
@@ -35,9 +36,12 @@ umask 077
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 
-# One backup at a time (a slow night's run and a deploy must not overlap).
-exec 8>"$BACKUP_DIR/.backup.lock"
-flock -w 600 8 || fail "Another backup has been running for 10 minutes."
+# One backup (or restore) at a time. restore.sh holds the lock itself while it
+# calls this script for its safety backup (BACKUP_LOCK_HELD=1).
+if [[ "${BACKUP_LOCK_HELD:-0}" != 1 ]]; then
+  exec 8>"$BACKUP_DIR/.backup.lock"
+  flock -w 600 8 || fail "Another backup or restore has been running for 10 minutes."
+fi
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 target="$BACKUP_DIR/fieldnotes-$stamp"
@@ -73,8 +77,9 @@ ln -sfn "$target" "$BACKUP_DIR/latest"
 
 note "database $(du -h "$target/database.dump" | cut -f1), storage $(du -h "$target/storage.tar.gz" | cut -f1)"
 
-# Keep the last KEEP_DAYS days.
-find "$BACKUP_DIR" -maxdepth 1 -type d -name 'fieldnotes-*' -mtime +"$((KEEP_DAYS - 1))" -print -exec rm -rf {} + |
+# Keep the last KEEP_DAYS days. Never during a restore (BACKUP_PRUNE=0): the
+# backup being restored may be older than that.
+[[ "${BACKUP_PRUNE:-1}" == 0 ]] || find "$BACKUP_DIR" -maxdepth 1 -type d -name 'fieldnotes-*' -mtime +"$((KEEP_DAYS - 1))" -print -exec rm -rf {} + |
   sed 's/^/    removed old backup: /'
 find "$BACKUP_DIR" -maxdepth 1 -type d -name 'fieldnotes-*.partial' -mmin +120 -exec rm -rf {} + || true
 

@@ -69,15 +69,19 @@ services:
     image: redis:7.4.12-alpine3.22
     restart: unless-stopped
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.production}
+      # redis-cli reads the password from here (never from its command line,
+      # which other users of the server could see in "ps").
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.production}
     # A password even on the internal network (defence in depth). noeviction:
     # the job queue must never silently lose jobs; appendonly: survive restarts.
-    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes --maxmemory 200mb --maxmemory-policy noeviction"]
+    # Starting with "redis-server" lets the image drop to its "redis" user
+    # (Redis replaces its process title at once, hiding the password).
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes", "--maxmemory", "200mb", "--maxmemory-policy", "noeviction"]
     volumes:
       - redisdata:/data
     networks: [backend]
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -99,7 +103,7 @@ services:
       redis: { condition: service_healthy }
     environment:
       APP_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER:-fieldnotes}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fieldnotes}
+      DATABASE_URL: postgresql://fieldnotes_app:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env.production}@postgres:5432/${POSTGRES_DB:-fieldnotes}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.production}
       PLATFORM_OWNER_EMAIL: ${PLATFORM_OWNER_EMAIL:-}
@@ -133,7 +137,7 @@ services:
       redis: { condition: service_healthy }
     environment:
       APP_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER:-fieldnotes}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fieldnotes}
+      DATABASE_URL: postgresql://fieldnotes_app:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env.production}@postgres:5432/${POSTGRES_DB:-fieldnotes}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       AI_PROVIDER: ${AI_PROVIDER:-openai}
       AI_MODEL: ${AI_MODEL:-}
@@ -195,6 +199,7 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
     environment:
+      # The administrator account: migrations change tables.
       DATABASE_URL: postgresql://${POSTGRES_USER:-fieldnotes}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fieldnotes}
     networks: [backend]
     security_opt:

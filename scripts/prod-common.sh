@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034  # settings used by the scripts that load this file
 # Shared by the server scripts (deploy.sh, migrate.sh, backup.sh, restore.sh).
 # Not run on its own.
 
@@ -11,6 +12,8 @@ COMPOSE=(docker compose -f "$ROOT/docker-compose.prod.yml" --env-file "$ENV_FILE
 APP_IMAGES=(api worker web migrate)
 # Docker names the volumes "<project>_<volume>" (see docker-compose.prod.yml).
 STORAGE_VOLUME="fieldnotes-prod_storage"
+# The image tag a deploy builds before it is known to work (see deploy.sh).
+CANDIDATE_TAG="candidate"
 
 say() { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
@@ -80,4 +83,33 @@ wait_healthy() {
     fi
     sleep 3
   done
+}
+
+# The apps' own database account ("fieldnotes_app"): reads and writes data, but
+# is not a superuser, can't change tables and can't run server commands, so a
+# mistake in the apps can't be turned into control of the database server.
+# Created or updated (password, privileges on every table) after each
+# migration; idempotent. The SQL goes in on stdin, so the password never
+# appears on a command line.
+ensure_app_db_user() {
+  local db_user db_name app_password
+  db_user="$(env_value POSTGRES_USER fieldnotes)"
+  db_name="$(env_value POSTGRES_DB fieldnotes)"
+  app_password="$(env_value APP_DB_PASSWORD)"
+  [[ "$app_password" =~ ^[A-Za-z0-9_-]{16,}$ ]] ||
+    fail "APP_DB_PASSWORD must be at least 16 letters, digits, '-' or '_' (see .env.production.example)."
+  [[ "$db_name" =~ ^[A-Za-z0-9_]+$ ]] || fail "POSTGRES_DB may only use letters, digits and '_'."
+  "${COMPOSE[@]}" exec -T postgres psql -q -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" >/dev/null <<SQL
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'fieldnotes_app') THEN
+    CREATE ROLE fieldnotes_app LOGIN;
+  END IF;
+END \$\$;
+ALTER ROLE fieldnotes_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '$app_password';
+GRANT CONNECT ON DATABASE $db_name TO fieldnotes_app;
+GRANT USAGE ON SCHEMA public TO fieldnotes_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO fieldnotes_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO fieldnotes_app;
+REVOKE ALL ON TABLE public._prisma_migrations FROM fieldnotes_app;
+SQL
 }

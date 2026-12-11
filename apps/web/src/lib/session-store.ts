@@ -39,7 +39,8 @@ export interface SessionStore {
    * A valid access token for the session, refreshed first if needed.
    * null if there is no such session or it has ended (the caller logs out).
    */
-  accessToken(sessionId: string): Promise<string | null>;
+  /** clientIp: the visitor's address, passed on if a refresh is needed (rate limits). */
+  accessToken(sessionId: string, clientIp?: string | null): Promise<string | null>;
   /** Ends the session here and at the API. */
   destroy(sessionId: string): Promise<void>;
 }
@@ -88,7 +89,7 @@ export function createSessionStore(redis: Redis, api: ApiClient, prefix: string,
       return sessionId;
     },
 
-    async accessToken(sessionId) {
+    async accessToken(sessionId, clientIp) {
       const key = keyOf(sessionId);
       const lockKey = `${key}:refreshing`;
       const deadline = now() + WAIT_MS;
@@ -105,7 +106,7 @@ export function createSessionStore(redis: Redis, api: ApiClient, prefix: string,
             const current = await load(key);
             if (!current) return null;
             if (fresh(current)) return current.accessToken;
-            const auth = await api.refresh(current.refreshToken);
+            const auth = await api.refresh(current.refreshToken, clientIp);
             if (!auth) {
               // The session ended at the API (logout elsewhere, deactivated,
               // password reset, expired...): end it here too.

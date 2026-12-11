@@ -13,6 +13,7 @@
 # (they are written to only add things, so the previous code keeps working with
 # them). If a migration itself fails, the running apps are not touched at all.
 
+# shellcheck source=scripts/prod-common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/prod-common.sh"
 
 SKIP_BACKUP=0
@@ -49,8 +50,11 @@ for app in "${APP_IMAGES[@]}"; do
 done
 ((have_previous)) && note "tagged as :previous" || note "first deploy: nothing to keep"
 
-say "3/8 Building the images (a few minutes)"
-"${COMPOSE[@]}" --profile tools build
+# The new images are built as :candidate and become :current only once the
+# migrations have worked. A deploy that stops before that leaves :current and
+# :previous exactly as they were.
+say "3/8 Building the new images as :$CANDIDATE_TAG (a few minutes)"
+IMAGE_TAG="$CANDIDATE_TAG" "${COMPOSE[@]}" --profile tools build
 
 say "4/8 Starting the database and Redis"
 "${COMPOSE[@]}" up -d postgres redis
@@ -64,9 +68,14 @@ else
 fi
 
 say "6/8 Applying database migrations"
-"${COMPOSE[@]}" --profile tools run --rm -T migrate || fail "A migration failed. The running apps were NOT changed (they still run the previous version). Read the error above."
+IMAGE_TAG="$CANDIDATE_TAG" "${COMPOSE[@]}" --profile tools run --rm -T migrate ||
+  fail "A migration failed. The running apps were NOT changed (they still run the previous version). Read the error above."
+ensure_app_db_user
 
 say "7/8 Starting the new version"
+for app in "${APP_IMAGES[@]}"; do
+  docker image tag "fieldnotes-$app:$CANDIDATE_TAG" "fieldnotes-$app:current"
+done
 "${COMPOSE[@]}" up -d --remove-orphans api worker web
 
 say "8/8 Waiting for the health checks (up to 3 minutes)"

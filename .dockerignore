@@ -1,11 +1,21 @@
 # What the image build never needs (and must never see): secrets, data,
 # build output from this computer, the phone app's sources, test reports.
 
-# Secrets and local data
-.env
-.env.*
+# Secrets and local data, in any folder (the migrate image keeps the whole
+# build stage, and Next.js reads apps/web/.env* while building)
+**/.env
+**/.env.*
 !.env.example
 !.env.production.example
+**/*.pem
+**/*.key
+**/*.p8
+**/*.p12
+**/*.jks
+**/*.keystore
+**/credentials.json
+**/google-services.json
+**/GoogleService-Info.plist
 storage/
 backups/
 *.dump

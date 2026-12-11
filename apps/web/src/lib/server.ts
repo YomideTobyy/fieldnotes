@@ -1,8 +1,9 @@
 import type { MeResponse, ProjectDetail } from '@fieldnotes/shared';
 import { Redis } from 'ioredis';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import { createApiClient, type ApiClient } from './api';
+import { clientAddress } from './client-address';
 import { SESSION_COOKIE, loginPageUrl } from './auth-flow';
 import { webEnv } from './env';
 import { createSessionStore, type SessionStore } from './session-store';
@@ -53,7 +54,7 @@ export async function requireUser(): Promise<UserSession> {
   const sessionId = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!sessionId) redirect('/login');
 
-  const accessToken = await store.accessToken(sessionId);
+  const accessToken = await store.accessToken(sessionId, clientAddress(await headers()));
   if (!accessToken) redirect(loginPageUrl('expired'));
 
   const user = await api.me(accessToken);

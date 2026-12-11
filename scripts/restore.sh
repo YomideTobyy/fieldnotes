@@ -16,6 +16,7 @@
 #   stops the apps, replaces the database and the storage volume with the
 #   backup, and starts the apps again.
 
+# shellcheck source=scripts/prod-common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/prod-common.sh"
 
 MODE="${1:-}"
@@ -43,6 +44,13 @@ note "checksums OK"
 
 "${COMPOSE[@]}" up -d postgres
 wait_healthy 120 postgres || fail "The database is not healthy."
+
+# No backup (the nightly cron) may run during a restore, and none may delete
+# the folder being restored.
+BACKUP_DIR="$(env_value BACKUP_DIR /www/backup/fieldnotes)"
+mkdir -p "$BACKUP_DIR"
+exec 8>"$BACKUP_DIR/.backup.lock"
+flock -w 600 8 || fail "A backup has been running for 10 minutes; try again later."
 
 if [[ "$MODE" == --test ]]; then
   SCRATCH_DB="fieldnotes_restore_test"
@@ -95,19 +103,25 @@ note "current state is made first). Type: restore production"
 read -r answer
 [[ "$answer" == "restore production" ]] || fail "Not confirmed: nothing changed."
 
+# Open the backup's files now: even if something removed the folder, the open
+# files stay readable until the restore is done.
+exec 6<"$FOLDER/database.dump"
+exec 7<"$FOLDER/storage.tar.gz"
+
 say "Safety backup of the current state"
-"$ROOT/scripts/backup.sh"
+BACKUP_LOCK_HELD=1 BACKUP_PRUNE=0 "$ROOT/scripts/backup.sh"
 
 say "Stopping the apps"
 "${COMPOSE[@]}" stop api worker web
 
 say "Replacing the database"
 psql_in -d postgres -q -c "DROP DATABASE $DB_NAME WITH (FORCE)" -c "CREATE DATABASE $DB_NAME OWNER $DB_USER"
-"${COMPOSE[@]}" exec -T postgres pg_restore -U "$DB_USER" -d "$DB_NAME" --no-owner --exit-on-error <"$FOLDER/database.dump"
+"${COMPOSE[@]}" exec -T postgres pg_restore -U "$DB_USER" -d "$DB_NAME" --no-owner --exit-on-error <&6
+ensure_app_db_user
 
 say "Replacing the storage volume"
 docker run --rm -i --network none -v "$STORAGE_VOLUME":/data "$HELPER_IMAGE" \
-  sh -c 'find /data -mindepth 1 -delete && tar -C /data -xzf -' <"$FOLDER/storage.tar.gz"
+  sh -c 'find /data -mindepth 1 -delete && tar -C /data -xzf -' <&7
 
 say "Starting the apps"
 "${COMPOSE[@]}" up -d api worker web

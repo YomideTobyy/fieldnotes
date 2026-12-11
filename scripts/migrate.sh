@@ -11,6 +11,7 @@
 # against production: they can create new migrations, drop the database, or
 # change tables without a migration. Those are for your own computer only.
 
+# shellcheck source=scripts/prod-common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/prod-common.sh"
 require_env_file
 cd "$ROOT"
@@ -21,4 +22,5 @@ wait_healthy 120 postgres || fail "The database did not become healthy. Check: $
 
 say "Applying migrations (prisma migrate deploy)"
 "${COMPOSE[@]}" --profile tools run --rm -T migrate
-note "Migrations are up to date."
+ensure_app_db_user
+note "Migrations are up to date; the apps' database account has access to every table."
