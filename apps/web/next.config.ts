@@ -20,6 +20,9 @@ const config: NextConfig = {
   ...(process.env.NEXT_OUTPUT_STANDALONE === '1' ? { output: 'standalone' as const } : {}),
   // Don't advertise the framework in every response.
   poweredByHeader: false,
+  // Saving a transcript sends up to 900 KB of text (MAX_TRANSCRIPT_BYTES) to
+  // a server action; the default limit (1 MB) leaves too little room around it.
+  experimental: { serverActions: { bodySizeLimit: '2mb' } },
   // A monorepo: modules (e.g. @fieldnotes/shared) resolve from the root.
   turbopack: { root: repoRoot },
   outputFileTracingRoot: repoRoot,

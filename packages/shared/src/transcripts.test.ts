@@ -44,5 +44,10 @@ NOTE made with a free tool
     expect(saveTranscriptSchema.safeParse({ text: 'Hello', baseUpdatedAt: null }).success).toBe(true);
     expect(saveTranscriptSchema.safeParse({ text: 'Hello' }).success).toBe(false);
     expect(saveTranscriptSchema.safeParse({ text: 'x'.repeat(500_001), baseUpdatedAt: null }).success).toBe(false);
+    // Under the character limit, but over 900 KB with accents (2 bytes each): refused with a clear message.
+    const accented = saveTranscriptSchema.safeParse({ text: 'é'.repeat(460_000), baseUpdatedAt: null });
+    expect(accented.success).toBe(false);
+    expect(accented.error?.issues[0]?.message).toMatch(/too large to save/);
+    expect(saveTranscriptSchema.safeParse({ text: 'é'.repeat(400_000), baseUpdatedAt: null }).success).toBe(true);
   });
 });

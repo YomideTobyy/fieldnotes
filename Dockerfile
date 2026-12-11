@@ -134,4 +134,6 @@ CMD ["node", "apps/web/server.js"]
 FROM build AS migrate
 WORKDIR /repo/packages/db
 USER node
-CMD ["pnpm", "exec", "prisma", "migrate", "deploy"]
+# Prisma's own command, not through pnpm: this container has no internet
+# (it lives on the internal network), and pnpm would try to download itself.
+CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]

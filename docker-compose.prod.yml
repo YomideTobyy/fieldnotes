@@ -1,5 +1,6 @@
-# FieldNotes in production (your VPS). Use it only through the scripts, which
-# always pass the settings file:
+# FieldNotes in production (your VPS). Project name "fieldnotes-prod": never
+# the same as the development stack (docker-compose.yml, "fieldnotes").
+# Use it only through the scripts, which always pass the settings file:
 #
 #   docker compose -f docker-compose.prod.yml --env-file .env.production <command>
 #
@@ -14,7 +15,7 @@
 # database password or the AI key). Values come from .env.production, which is
 # never committed; see .env.production.example.
 
-name: fieldnotes
+name: fieldnotes-prod
 
 x-logging: &logging
   driver: json-file

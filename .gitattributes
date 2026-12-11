@@ -8,3 +8,9 @@
 # Shell scripts must keep LF to run on Linux/macOS; PowerShell scripts use CRLF.
 *.sh text eol=lf
 *.ps1 text eol=crlf
+
+# Files used on the Linux server keep LF too (a "\r" breaks .env values and configs).
+Dockerfile text eol=lf
+docker-compose*.yml text eol=lf
+.env*.example text eol=lf
+deploy/** text eol=lf

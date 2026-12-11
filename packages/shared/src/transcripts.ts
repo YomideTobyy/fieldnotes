@@ -5,10 +5,22 @@ import { z } from 'zod';
 // tool from the downloaded recordings), and corrected over time.
 
 export const MAX_TRANSCRIPT_CHARACTERS = 500_000;
+/**
+ * Also at most this many bytes (UTF-8): a save travels as JSON, and the API
+ * takes at most 1 MB of JSON (Nginx in production as well). Letters with
+ * accents take 2-3 bytes, so 500,000 such characters would not fit.
+ */
+export const MAX_TRANSCRIPT_BYTES = 900_000;
 
 /** PUT /projects/:projectId/interviews/:id/transcript. Empty text removes the transcript. */
 export const saveTranscriptSchema = z.strictObject({
-  text: z.string().max(MAX_TRANSCRIPT_CHARACTERS, `A transcript can have at most ${MAX_TRANSCRIPT_CHARACTERS.toLocaleString('en')} characters`),
+  text: z
+    .string()
+    .max(MAX_TRANSCRIPT_CHARACTERS, `A transcript can have at most ${MAX_TRANSCRIPT_CHARACTERS.toLocaleString('en')} characters`)
+    .refine(
+      (text) => new TextEncoder().encode(text).length <= MAX_TRANSCRIPT_BYTES,
+      'This transcript is too large to save in one piece (over 900 KB, about 150,000 words). Split the interview into parts.',
+    ),
   /**
    * The version the edit started from (its updatedAt), or null for a new
    * transcript. If someone saved in between, the save is refused rather than
