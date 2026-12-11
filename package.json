@@ -38,6 +38,7 @@
     "infra:down": "docker compose down",
     "infra:ps": "docker compose ps",
     "infra:logs": "docker compose logs -f",
-    "mobile:apk": "pnpm --filter @fieldnotes/mobile build:apk"
+    "mobile:apk": "pnpm --filter @fieldnotes/mobile build:apk",
+    "mobile:apk:production": "pnpm --filter @fieldnotes/mobile build:apk:production"
   }
 }

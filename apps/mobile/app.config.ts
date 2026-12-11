@@ -18,10 +18,31 @@ if (existsSync(rootEnv)) {
 
 const apiUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
 
+// A release for real fieldwork (eas.json profiles "production" and
+// "apk-production" set FIELDNOTES_BUILD=production): the server address must be
+// https://, and Android refuses plain-HTTP traffic, so passwords and recordings
+// can only travel encrypted. Development builds keep plain HTTP for the home
+// Wi-Fi (a laptop has no certificate).
+const release = process.env.FIELDNOTES_BUILD === 'production';
+if (release && !apiUrl?.startsWith('https://')) {
+  throw new Error('A production build needs EXPO_PUBLIC_API_URL=https://... (set in eas.json).');
+}
+
+/** app.json's plugins, with plain HTTP switched off for a release. */
+function plugins(list: ExpoConfig['plugins']): ExpoConfig['plugins'] {
+  if (!release) return list;
+  return (list ?? []).map((plugin) =>
+    Array.isArray(plugin) && plugin[0] === 'expo-build-properties'
+      ? ['expo-build-properties', { ...plugin[1], android: { ...plugin[1]?.android, usesCleartextTraffic: false } }]
+      : plugin,
+  );
+}
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: config.name ?? 'FieldNotes',
   slug: config.slug ?? 'fieldnotes',
+  plugins: plugins(config.plugins),
   extra: {
     ...config.extra,
     apiPort: Number(process.env.API_PORT) || 3000,

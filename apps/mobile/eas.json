@@ -13,6 +13,20 @@
     "production": {
       "android": {
         "buildType": "app-bundle"
+      },
+      "env": {
+        "FIELDNOTES_BUILD": "production",
+        "EXPO_PUBLIC_API_URL": "https://fieldnotes-api.taiyeorija.com"
+      }
+    },
+    "apk-production": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "FIELDNOTES_BUILD": "production",
+        "EXPO_PUBLIC_API_URL": "https://fieldnotes-api.taiyeorija.com"
       }
     }
   }

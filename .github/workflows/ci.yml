@@ -76,3 +76,82 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+  # The production setup (Phase 8): a broken Dockerfile, compose file or
+  # server script fails the build here, not on the server.
+  production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Check the server scripts
+        run: |
+          bash -n scripts/*.sh
+          shellcheck --severity=warning scripts/*.sh
+
+      - name: Check the compose file accepts the example settings
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production.example config --quiet
+
+      # Random, throwaway values for this run only (never real secrets).
+      - name: Make a production settings file for this run
+        run: |
+          gen() { openssl rand -base64 48 | tr -d '\n=' | tr '+/' '-_'; }
+          {
+            echo "POSTGRES_PASSWORD=$(gen)"
+            echo "REDIS_PASSWORD=$(gen)"
+            echo "JWT_SECRET=$(gen)"
+            echo "PLATFORM_OWNER_EMAIL=ci-owner@fieldnotes.test"
+            echo "PUBLIC_API_URL=https://fieldnotes-api.fieldnotes.test"
+            echo "BACKUP_DIR=$RUNNER_TEMP/backups"
+          } > .env.production
+          chmod 600 .env.production
+
+      - name: Build the production images (api, worker, web, migrate)
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production --profile tools build
+
+      - name: Apply the migrations (scripts/migrate.sh)
+        run: ./scripts/migrate.sh
+
+      - name: Start the stack and wait for the health checks
+        run: |
+          compose() { docker compose -f docker-compose.prod.yml --env-file .env.production "$@"; }
+          compose up -d api worker web
+          for i in $(seq 1 60); do
+            states="$(for s in api worker web; do docker inspect -f '{{.State.Health.Status}}' "$(compose ps -q "$s")"; done | sort -u | tr '\n' ' ')"
+            echo "health: $states"
+            [ "$states" = "healthy " ] && break
+            sleep 5
+          done
+          [ "$states" = "healthy " ] || { compose logs --tail 80; exit 1; }
+          curl -fsS http://127.0.0.1:3101/health
+          curl -fsS -o /dev/null -w 'dashboard login page: %{http_code}\n' http://127.0.0.1:3102/login
+
+      - name: Only 127.0.0.1 is published; Postgres and Redis are not
+        run: |
+          docker ps --format '{{.Names}} {{.Ports}}'
+          # (An "if", not "! grep": a negated command never stops a bash -e step.)
+          if docker ps --format '{{.Names}} {{.Ports}}' | grep -E '0\.0\.0\.0|:::'; then
+            echo "A port is published on every network interface"; exit 1
+          fi
+          if docker ps --format '{{.Names}} {{.Ports}}' | grep -E '(postgres|redis).*->'; then
+            echo "Postgres or Redis has a published port"; exit 1
+          fi
+
+      - name: Back up and test a restore (scripts/backup.sh, scripts/restore.sh --test)
+        run: |
+          ./scripts/backup.sh
+          ./scripts/restore.sh --test "$RUNNER_TEMP/backups/latest"
+
+      - name: The apps refuse placeholder settings
+        run: |
+          cp .env.production.example .env.placeholder
+          if docker compose -f docker-compose.prod.yml --env-file .env.placeholder run --rm --no-deps api node dist/main.js 2> refused.txt; then
+            echo "The API started with placeholder settings"; exit 1
+          fi
+          grep -E 'JWT_SECRET|PLATFORM_OWNER_EMAIL' refused.txt
+
+      - name: Logs (on failure)
+        if: failure()
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production logs --tail 200

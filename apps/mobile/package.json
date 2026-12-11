@@ -12,7 +12,8 @@
     "serve:web": "node scripts/serve-web.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "build:apk": "npx eas-cli@27.5.0 build --platform android --profile preview"
+    "build:apk": "npx eas-cli@27.5.0 build --platform android --profile preview",
+    "build:apk:production": "npx eas-cli@27.5.0 build --platform android --profile apk-production"
   },
   "dependencies": {
     "@fieldnotes/shared": "workspace:*",
