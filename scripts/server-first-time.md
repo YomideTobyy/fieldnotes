@@ -61,7 +61,7 @@ cp .env.production.example .env.production
 chmod 600 .env.production          # only root can read it
 ```
 
-Make three random values, one for each secret (run the command three times):
+Make four random values, one for each secret (run the command four times):
 
 ```bash
 openssl rand -base64 48 | tr -d '\n=' | tr '+/' '-_'; echo
@@ -70,7 +70,8 @@ openssl rand -base64 48 | tr -d '\n=' | tr '+/' '-_'; echo
 Open the file and fill it in (`nano .env.production`; save with Ctrl+O, Enter;
 leave with Ctrl+X):
 
-- `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`: the three random values.
+- `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`: the
+  four random values (all different).
 - `PLATFORM_OWNER_EMAIL`: **your own email**. The account that signs up with it
   becomes the platform owner (it manages accounts). Anyone else who signs up
   gets nothing special.
@@ -82,7 +83,7 @@ leave with Ctrl+X):
   and ethics approval.
 
 **Never** commit this file, paste it into a chat, or copy it to another server.
-Keep a copy of the three secrets in your password manager: without
+Keep a copy of the four secrets in your password manager: without
 `POSTGRES_PASSWORD` you can't open your own database.
 
 ## 5. The first deploy

@@ -139,4 +139,28 @@ Phase 7 complete: transcripts and themes across interviews
   controls; dashboard chapters seek in one player. Older per-question files
   remain supported. No migration was needed (the file points to the first
   entry). See README "Recorded interview audio" and its tests.
-- No Phase 8 is planned: ask the user.
+Phase 8 complete: production deployment on the user's VPS (Ubuntu 24, aaPanel
+Nginx with Let's Encrypt in front of Docker; fieldnotes.taiyeorija.com and
+fieldnotes-api.taiyeorija.com). README "Deploying to a VPS with aaPanel" and
+"Production deployment (Phase 8)"; beginner guide scripts/server-first-time.md.
+- Dockerfile targets api/worker/web/migrate; docker-compose.prod.yml (project
+  fieldnotes-prod, never the dev "fieldnotes"); Postgres/Redis internal only;
+  api/web on 127.0.0.1:3101/3102; read-only, no capabilities, non-root.
+- APP_ENV=production (set by compose) makes api/worker/web refuse placeholder
+  or missing settings (packages/shared/src/production-config.ts). CORS_ORIGINS
+  stays empty; TRUST_PROXY=loopback,uniquelocal; Nginx replaces X-Forwarded-For.
+- scripts/deploy.sh (backup, migrate, health checks, rollback to :previous),
+  migrate.sh (migrate deploy only), backup.sh, restore.sh (--test scratch copy;
+  --to-production). deploy/nginx/*.conf for aaPanel. The user runs all of it:
+  never connect to the server.
+- Android release: EAS profiles production / apk-production
+  (FIELDNOTES_BUILD=production: https API built in, cleartext off).
+- CI job "production" builds the images and runs the stack, backup and
+  restore test on every push.
+- Transcripts are limited to 900 KB of text (JSON limit 1 MB).
+- After an independent security review: api/worker use the non-superuser
+  database account fieldnotes_app (APP_DB_PASSWORD; granted by migrate.sh);
+  deploys build :candidate and switch to :current after migrations; the
+  dashboard forwards the visitor's IP (lib/client-address.ts) for the API's
+  rate limits; restore holds the backup lock and never prunes.
+- No Phase 9 is planned: ask the user.

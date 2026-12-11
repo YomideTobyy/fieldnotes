@@ -113,6 +113,41 @@ The steps above are for one computer. FieldNotes has not had a professional secu
 - **AI themes** send survey answers, notes and transcripts (after removing the personal details it can recognise) to the AI service in `.env`, which charges your account per request. Only set `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` if your participants' consent and your ethics approval allow it.
 - The helper commands `pnpm seed:dev`, `pnpm seed:demo` and `pnpm platform-owner` are for development: they refuse to run against a database that isn't on the same computer.
 
+### Deploying to a VPS with aaPanel
+
+The production setup, for one server with aaPanel's Nginx (HTTPS) in front of Docker. **Step-by-step guide for the first time, and the first-launch checklist: [scripts/server-first-time.md](scripts/server-first-time.md).**
+
+| File | What it is |
+|---|---|
+| `Dockerfile` | One file, four images: `api`, `worker`, `web`, `migrate` |
+| `docker-compose.prod.yml` | The production stack (project `fieldnotes-prod`) |
+| `.env.production.example` | Every production setting, explained; copy to `.env.production` on the server |
+| `scripts/deploy.sh` | Update: latest main, build, back up, migrate, restart, health checks, automatic rollback |
+| `scripts/migrate.sh` | Only the database migrations (`prisma migrate deploy`) |
+| `scripts/backup.sh` | Database + recordings/exports into `/www/backup/fieldnotes`, 14 days kept |
+| `scripts/restore.sh` | `--test` (scratch copy, safe) or `--to-production` (disaster recovery) |
+| `deploy/nginx/*.conf` | What to paste into each aaPanel site's Nginx config |
+
+In short, on the server (as root):
+
+```bash
+git clone https://github.com/YomideTobyy/fieldnotes.git /opt/fieldnotes && cd /opt/fieldnotes
+cp .env.production.example .env.production && chmod 600 .env.production   # then fill it in
+./scripts/deploy.sh                                                         # first deploy, and every update
+```
+
+Then the two sites in aaPanel (Let's Encrypt, Force HTTPS, the Nginx snippets), the nightly backup cron and a restore test: all in the guide.
+
+**The Android app for the real server:** `pnpm mobile:apk:production` (EAS profile `apk-production`; `production` makes a Play Store bundle). Compared with the development build (`pnpm mobile:apk`):
+
+| | Development (`preview`) | Release (`apk-production`) |
+|---|---|---|
+| Server address in the app | your laptop on the Wi-Fi (typed in) | `https://fieldnotes-api.taiyeorija.com`, built in |
+| Plain `http://` | allowed (a laptop has no certificate) | **refused by Android** (`usesCleartextTraffic: false`) |
+| Build without an `https://` address | builds | refuses to build |
+
+Before every new release, raise `android.versionCode` in `apps/mobile/app.json` (phones only install an update with a higher number).
+
 ### The Android app (installable APK)
 
 Expo Go is for developing. To put FieldNotes on phones as a normal app, build an **APK** (an Android install file) with Expo's build service, **EAS Build**. The build runs on Expo's servers, so you don't need Android Studio. The free plan is enough.
@@ -608,7 +643,7 @@ Choices made where the requirements left room. Each one names the safer option, 
   - The login page shows only known error messages, chosen by a code in the URL, so the URL can't inject text.
 - **Redirects keep the browser on the address it used.** The smoke test found that Next.js's redirect helper built full URLs with the server's own name, `localhost`. A browser that had opened `127.0.0.1` would have been sent to a "different site", where its session cookie doesn't exist, and so straight back to the login page. Route handlers now send relative redirects; the proxy, which needs a full URL, uses the browser's own `Host` header.
 - **Security headers:** no framing by other sites (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), `nosniff`, a same-origin referrer policy, no `X-Powered-By`, and pages marked `noindex`. A full Content-Security-Policy, which needs per-request nonces with Next.js, is left for later.
-- **Known limit: rate limits see the web server's address.** The API counts login attempts per IP, and all dashboard sign-ins now come from the web server. Someone guessing passwords through the dashboard therefore uses up the same allowance as real admins, and can lock an admin out of the dashboard for 15 minutes (the per-email-and-IP limit). In production, put the web server behind a reverse proxy, and let the API trust the client address the web server forwards (`TRUST_PROXY` set to the web server's address). Until then, it's an accepted trade-off for a dashboard with few admins.
+- **Known limit: rate limits see the web server's address.** The API counts login attempts per IP, and all dashboard sign-ins now come from the web server. Someone guessing passwords through the dashboard therefore uses up the same allowance as real admins, and can lock an admin out of the dashboard for 15 minutes (the per-email-and-IP limit). In production, put the web server behind a reverse proxy, and let the API trust the client address the web server forwards (`TRUST_PROXY` set to the web server's address). Until then, it's an accepted trade-off for a dashboard with few admins. **Fixed in Phase 8:** the dashboard now passes the visitor's address on to the API (see "Production deployment (Phase 8)").
 - **Settings** (all optional): `API_URL` (default `http://127.0.0.1:<API_PORT>`), `COOKIE_SECURE`, `WEB_SESSION_PREFIX`. They're read from the same root `.env`, and only on the server: none of them is sent to the browser.
 
 ### Web dashboard: the form builder (Phase 3e)
@@ -877,3 +912,28 @@ Choices made where the requirements left room. Each one names the safer option, 
   - The model gets different instructions for each kind (`apps/worker/src/ai/theme-model.ts`), including keeping quotes in the language spoken (e.g. Pidgin or Yoruba).
 - **The data model:** `Analysis` gained `projectId`, `scope` (SURVEY_QUESTION, INTERVIEW_QUESTION, PROJECT) and `target` (`<formId>:<questionId>` or `project`). One analysis in progress per target (a unique index). Database rules: the scope, form, question and target always agree, and an analysis's form is always one of its project's (a trigger). The migration gives existing analyses their form's project (tested on old data).
 - **Tests:** shared (file reading, fair shares), worker (what is gathered and sent for both new kinds, names removed, unasked questions skipped, shortening, themes linked to participants, database rules; fake AI model), API (`themes.e2e.test.ts`, `participants.e2e.test.ts`: previews send nothing, requests, refusals, research leads only, other projects 404), the isolation test's route list, and **48 mutation checks, all caught**. `pnpm smoke` (49 steps) edits a transcript in a real browser, and checks the theme previews over HTTP and in the dashboard. It never starts an analysis: that would be a real, paid request.
+
+### Production deployment (Phase 8)
+- **Images:** one `Dockerfile` with four targets sharing one build stage (the workspace compiles once). Base image pinned (`node:22.23.5-bookworm-slim`, chosen two weeks after release rather than the version out the day before). The api and worker images get their own production-only dependency trees (`pnpm install --prod --ignore-scripts`: argon2 ships a ready Linux binary, nothing is compiled); the dashboard uses Next.js's standalone output. All run as the `node` user. Sizes: web about 0.4 GB, api and worker about 0.85 GB. The `migrate` image is the full build stage (about 2 GB, it needs Prisma's command-line tool); it runs for seconds and is never a service.
+- **Every dashboard page renders on request** (`dynamic = 'force-dynamic'` in the root layout): pages show the signed-in person's data anyway, and the settings only exist on the server, not during the image build (the first build failed trying to prerender the home page).
+- **One stack, `fieldnotes-prod`:** never the development stack's project name (`fieldnotes`), which would let the production file take over a development database on the same machine. Postgres 16 and Redis 7 (with a password, even inside Docker) sit on an `internal` network: no published ports, no internet. The API and dashboard are published on `127.0.0.1` only (3101, 3102), so they stay unreachable from outside even though Docker's published ports bypass the server's firewall rules. The worker may reach the internet (the AI service). Each app gets only the settings it needs (the dashboard never sees the database password or the AI key), and the API and worker use a database account without administrator rights (see the review below).
+- **Hardened containers:** read-only file systems, `/tmp` in memory, no Linux capabilities, `no-new-privileges`; memory limits sized for a 7.75 GB server shared with aaPanel (about 3.5 GB in all); log rotation (5 × 10 MB per container); `restart: unless-stopped`. Health checks: the API's `/health`, the dashboard's login page, and a heartbeat file the worker touches every 15 s.
+- **Production settings refuse to start when wrong:** `APP_ENV=production` (set by the compose file, not `NODE_ENV`, which `next start` sets locally too) makes the API, worker and dashboard refuse placeholders (`CHANGE_ME`, `you@example.com`, ...), missing or short database and Redis passwords, a missing `PLATFORM_OWNER_EMAIL` or `TRUST_PROXY`, non-https `CORS_ORIGINS` and `PUBLIC_API_URL`, and insecure cookies. Each problem is named; values are never printed. (`packages/shared/src/production-config.ts`, tested in each app.)
+- **`CORS_ORIGINS` stays empty** (not the dashboard's address, as first planned): browsers never call the API (the dashboard's server does, and phones don't use CORS), so allowing an origin would open access nothing uses.
+- **Behind Nginx:** Nginx *replaces* `X-Forwarded-For` with the address it sees (instead of appending to what the client sent), and the API trusts only `loopback,uniquelocal` (Nginx on the host and Docker's private network), so a client can't choose its own address to dodge rate limits. `Host` and `X-Forwarded-Host` are set by Nginx: the dashboard's same-site check compares them with the browser's `Origin`. `location ^~ /` takes priority over aaPanel's default static-file rules (which would otherwise answer requests for the dashboard's scripts from an empty folder).
+- **Body sizes:** JSON is at most 1 MB at the API (Nginx allows 2 MB for headers and encoding). Audio uploads (`/sync/recordings/`, up to 200 MB) get their own Nginx location: 210 MB, streamed straight through (`proxy_request_buffering off`), 10-minute timeouts for slow mobile data. **Transcripts are now limited to 900 KB of text** besides 500,000 characters: a save travels as JSON, and 500,000 accented characters would have exceeded 1 MB with an unclear error. The dashboard's own limit for form submissions is 2 MB.
+- **Migrations:** `scripts/migrate.sh` runs only `prisma migrate deploy` in the one-off `migrate` container (Prisma called directly: pnpm would try to download itself, and that network has no internet). `deploy.sh` runs it after a backup and **before** the new apps start; if it fails, the running apps are untouched.
+- **Deploys and rollback:** `deploy.sh` only fast-forwards to `origin/main` (refuses local changes on the server), tags the running images `:previous`, builds, backs up, migrates, starts, and waits up to 3 minutes for all health checks. If they fail, it re-tags `:previous` as `:current` and starts those again. A rollback restores the code, not the database: migrations are written to only add things, so the previous code keeps working with them.
+- **Backups:** nightly via aaPanel's cron, one folder per run in `/www/backup/fieldnotes` (root-only: `umask 077`, folder mode 700): `pg_dump` in custom format (compressed), the storage volume as `tar.gz`, row counts, and `SHA256SUMS`. Each file is read back right away (`pg_restore --list`, `gzip -t`); a half-written backup never looks complete (written to `.partial`, renamed at the end); runs can't overlap (`flock`); 14 days kept. Redis isn't backed up: it holds only the job queue and dashboard sign-ins. Keep copies off the server too.
+- **Restore tests:** `restore.sh --test` restores into a scratch database and a scratch volume, checks the checksums, compares row counts with those recorded at backup time, and checks that every uploaded recording has its audio file, then deletes the scratch copies. CI runs a backup and a restore test on every push.
+- **CI builds and runs the production stack** (`production` job): ShellCheck for the scripts, the compose file with the example settings, all four images, the stack with random throwaway secrets, migrations, health checks, no published Postgres/Redis or `0.0.0.0` ports, backup and restore test, and the API refusing the unfilled example settings. A broken Dockerfile, compose file or script fails the build, not the server.
+- **The Android release** (`apk-production`, `production`): `FIELDNOTES_BUILD=production` makes `app.config.ts` turn plain-HTTP traffic off and refuse a non-https server address; the API's address is built in. Development builds are unchanged.
+- **Known limits:** one server, one copy of everything (backups on the same disk until you copy them off); the images are rebuilt on the server at each deploy (a few minutes, no registry needed).
+- **Independent security review** (a separate reviewer, read only), all fixed:
+  - *High:* `restore.sh --to-production` could delete the very backup it was restoring (its safety backup pruned folders older than 14 days) after dropping the database. The restore now holds the backup lock throughout, its safety backup never prunes, and it opens the backup's files before touching the database.
+  - *Medium:* a deploy that failed before starting the new apps left the `:current` images pointing at the unchecked build. New images are now built as `:candidate` and become `:current` only after the migrations work.
+  - *Medium:* every dashboard sign-in, sign-up and session refresh reached the API from the dashboard's own address, so ten wrong passwords could lock the owner out of the dashboard for everyone (the Phase 2f known limit). The dashboard now passes on the visitor's address (from Nginx's `X-Forwarded-For`, only if it is an IP); the API trusts it only from Docker's private network.
+  - *Low:* the apps used the Postgres superuser. They now use their own account, `fieldnotes_app` (`APP_DB_PASSWORD`): it reads and writes data but can't change tables or run commands on the database server. `migrate.sh` creates it and grants it every table after each migration (the SQL goes in on stdin, so the password never appears on a command line). Migrations and backups keep the administrator account.
+  - *Low:* the Redis password appeared on a command line every 10 s (the health check); it now comes from `REDISCLI_AUTH`, and Redis runs as its own user again (it had been running as root inside its container).
+  - *Low:* the dashboard now checks its settings when it starts (`instrumentation.ts`), so a wrong production setting fails the health check and the deploy rolls back. `.dockerignore` excludes `.env` files and credentials in every folder.
+  - *To check:* Let's Encrypt renewals. Both Nginx snippets now answer `/.well-known/acme-challenge/` from the site's folder, so renewals work whatever rule aaPanel wrote.
