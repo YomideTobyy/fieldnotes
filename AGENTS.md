@@ -17,6 +17,8 @@ Postgres + Prisma, Redis, Docker Compose.
 - Form versions are immutable once published.
 - Roles are per project: OWNER ("Research lead") and COLLECTOR ("Field worker").
   Accounts have no global role; one platform owner manages accounts.
+- The platform owner can never obtain, see, set or use anyone else's password
+  or reset link, and sees no data of projects they are not in (Phase 9g).
 - Projects are isolated: every project route checks membership AND filters
   every query by projectId (see Phase 5).
 
@@ -174,15 +176,23 @@ Phase 9 complete: lead onboarding, account settings, password recovery
 - Reset links (PasswordResetToken: sha256 of 32 random bytes, single use,
   24 h; token after "#" in /reset-password). Leads: only field workers whose
   EVERY project they lead, never a lead/platform owner/self, checked under the
-  account row lock, when made AND when used. Platform owner: anyone (replaces
-  the Phase 5 limit; always recorded). PasswordResetAudit is append-only (DB
-  trigger); migration 20261215100000.
+  account row lock, when made AND when used. PasswordResetAudit is
+  append-only (DB trigger); migration 20261215100000.
 - Forgot password by email: off unless all five SMTP_ + PUBLIC_WEB_URL are
   set; same answer for unknown emails; the worker makes the token (queue holds
   only a user id); 1 h. Send test email (platform owner). PUBLIC_WEB_URL is
   required in production.
 - scripts/reset-owner-password.sh: the platform owner's password on the
-  server (docker compose exec api). Mutation checks: 79/79.
+  server (docker compose exec api), only the PLATFORM_OWNER_EMAIL account.
 - An independent review of all Phase 9 auth was fixed (README, end of
   "Accounts and password recovery (Phase 9)").
+- Phase 9g (user's decision; README "What the platform owner can and cannot
+  do (Phase 9g)"): removed the platform owner's reset link, set-password and
+  "new account with a password" (POST /users; people sign up themselves).
+  Instead "Send reset email" (POST /users/:id/send-reset-email, only while
+  SMTP is on): the worker emails the normal link to the account's own address
+  (job { userId, requestedById }, method OWNER_EMAIL); recorded, shown to the
+  person. Old OWNER_LINK tokens are refused. The owner's view of reset records
+  has no project names. Migration 20261216090000_owner_reset_email (enum value
+  only). Isolation test covers the owner's own routes. Mutation checks: 89/89.
 - No Phase 10 is planned: ask the user.

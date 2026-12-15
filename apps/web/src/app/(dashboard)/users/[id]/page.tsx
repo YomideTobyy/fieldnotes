@@ -4,21 +4,13 @@ import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { ActionButton } from '../../../../components/action-button';
 import { PasswordResetRecord } from '../../../../components/password-reset-record';
-import { ResetLinkButton } from '../../../../components/reset-link-button';
 import { when } from '../../../../lib/format';
-import { load, requireAdmin } from '../../../../lib/server';
-import { ownerResetLinkAction, setActiveAction } from '../actions';
-import { EditUserForm, ResetPasswordForm } from './user-forms';
+import { load, requireAdmin, services } from '../../../../lib/server';
+import { sendResetEmailAction, setActiveAction } from '../actions';
+import { EditUserForm } from './user-forms';
 
-export default async function UserPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ id: string }>;
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
+export default async function UserPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { created } = await searchParams;
   if (!z.uuid().safeParse(id).success) notFound();
   const { user: me, accessToken } = await requireAdmin();
   // The API lists users; there is no single-user route, so find it in the list.
@@ -26,7 +18,10 @@ export default async function UserPage({
   const user = users.find((u) => u.id === id.toLowerCase());
   if (!user) notFound();
   const isMe = user.id === me.id;
-  const record = await load<PasswordResetAuditEntry[]>(`/users/${user.id}/password-resets`, accessToken);
+  const [record, recovery] = await Promise.all([
+    load<PasswordResetAuditEntry[]>(`/users/${user.id}/password-resets`, accessToken),
+    services().api.recoveryOptions(),
+  ]);
 
   return (
     <>
@@ -34,11 +29,6 @@ export default async function UserPage({
         <Link href="/users">&larr; Users</Link>
       </p>
       <h1>{user.name}</h1>
-      {created === '1' && (
-        <p className="notice info" role="status">
-          User created. Give them their email address and first password.
-        </p>
-      )}
       <dl className="facts card">
         <dt>Email</dt>
         <dd>{user.email}</dd>
@@ -59,12 +49,26 @@ export default async function UserPage({
       ) : (
         <>
           <p className="muted">
-            Best: make a one-time link and send it to them, so they choose their own password. Or set one yourself and
-            tell them. Either way they are signed out everywhere, and it is recorded that you did it (they see it on
-            their Account page).
+            You can't see, set or reset anyone's password, and you never get a reset link. If they have forgotten it,
+            you can have the normal reset email sent to their own address ({user.email}): the link in it goes only to
+            them, works once, for 1 hour. It is recorded that you asked, and they see that on their Account page.
           </p>
-          {user.isActive && <ResetLinkButton who={user.name} run={ownerResetLinkAction.bind(null, user.id)} />}
-          <ResetPasswordForm userId={user.id} />
+          {!recovery.email ? (
+            <p className="muted" data-testid="reset-email-off">
+              Password recovery by email is off on this server, so no reset email can be sent. A research lead can make a
+              field worker a reset link (Team page).
+            </p>
+          ) : user.isActive ? (
+            <ActionButton
+              label="Send reset email"
+              busyLabel="Sending..."
+              secondary
+              confirmText={`Send a password reset email to ${user.name} (${user.email})? It is recorded that you asked, and they will see that.`}
+              run={sendResetEmailAction.bind(null, user.id)}
+            />
+          ) : (
+            <p className="muted">Reactivate the account first.</p>
+          )}
         </>
       )}
       <h3>Password reset record</h3>

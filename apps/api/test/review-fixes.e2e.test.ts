@@ -36,28 +36,28 @@ describe('authorization review fixes (e2e)', () => {
     return owner;
   }
 
-  // Phase 9 changed this rule on purpose (the brief): the platform owner may
-  // reset anyone, but never quietly. Every reset is in the append-only record,
-  // which the person sees on their Account page.
-  it('the platform owner can reset anyone, and the reset is recorded with who did it', async () => {
+  // Phase 9 let the platform owner reset anyone; Phase 9g took that back (the
+  // user's decision): the platform owner never sets, sees or uses anyone
+  // else's password or reset link. The reset record stays append-only.
+  it("the platform owner can't reset a password; the reset record can't be changed or removed", async () => {
     const owner = await platformOwner();
     const leadB = await createAccount(app, 'Lead of B');
-    await createProject(app, leadB, 'Project B');
-    await api().post(`/users/${leadB.id}/reset-password`).set(as(owner)).send({ password: 'a-new-password-1' }).expect(200);
+    const projectB = await createProject(app, leadB, 'Project B');
+    await api().post(`/users/${leadB.id}/reset-password`).set(as(owner)).send({ password: 'a-new-password-1' }).expect(404);
+    await api().post(`/users/${leadB.id}/reset-link`).set(as(owner)).expect(404);
+    await api().post('/auth/login').send({ email: leadB.email, password: 'a-new-password-1' }).expect(401);
 
-    const login = await api().post('/auth/login').send({ email: leadB.email, password: 'a-new-password-1' }).expect(200);
-    const record = await api().get('/me/password-resets').set({ Authorization: 'Bearer ' + login.body.accessToken }).expect(200);
-    expect(record.body).toEqual([
-      expect.objectContaining({ event: 'PASSWORD_CHANGED', method: 'OWNER_SET', actor: expect.objectContaining({ id: owner.id }) }),
-    ]);
-    // The record can't be changed or removed, even directly in the database.
-    await expect(prisma.passwordResetAudit.deleteMany({ where: { targetId: leadB.id } })).rejects.toThrow(/append-only/);
-    await expect(prisma.passwordResetAudit.updateMany({ where: { targetId: leadB.id }, data: { actorId: null } })).rejects.toThrow(/append-only/);
+    // A record (a research lead's link for a field worker), which nobody can alter.
+    const worker = await createAccount(app, 'Worker of B');
+    await addMember(app, projectB, worker.id, 'COLLECTOR');
+    await api().post(`/projects/${projectB}/members/${worker.id}/reset-link`).set(as(leadB)).expect(201);
+    await expect(prisma.passwordResetAudit.deleteMany({ where: { targetId: worker.id } })).rejects.toThrow(/append-only/);
+    await expect(prisma.passwordResetAudit.updateMany({ where: { targetId: worker.id }, data: { actorId: null } })).rejects.toThrow(/append-only/);
     // ...and neither can the accounts it names.
-    await expect(prisma.user.delete({ where: { id: owner.id } })).rejects.toThrow();
+    await expect(prisma.user.delete({ where: { id: leadB.id } })).rejects.toThrow();
   });
 
-  it('a reset re-checks, under the lock, that the actor is still an active platform owner', async () => {
+  it('an account change re-checks, under the lock, that the actor is still an active platform owner', async () => {
     const owner = await platformOwner();
     const target = await createAccount(app, 'Target');
     // Hold the account lock: the request passes the guard (still owner), then waits...
@@ -68,7 +68,7 @@ describe('authorization review fixes (e2e)', () => {
       await released;
     });
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const reset = api().post(`/users/${target.id}/reset-password`).set(as(owner)).send({ password: 'a-new-password-1' }).then((r) => r);
+    const reset = api().patch(`/users/${target.id}`).set(as(owner)).send({ name: 'Renamed while waiting' }).then((r) => r);
     await new Promise((resolve) => setTimeout(resolve, 300));
     // ...while it waits, the actor stops being platform owner.
     await prisma.user.update({ where: { id: owner.id }, data: { isPlatformOwner: false } });

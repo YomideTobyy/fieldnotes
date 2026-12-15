@@ -1,12 +1,9 @@
 'use server';
 
-import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import type { ResetLinkResult } from '../../../components/reset-link-button';
 import { loginPageUrl } from '../../../lib/auth-flow';
-import { dashboardAddress } from '../../../lib/dashboard-address';
 import type { CommandResult } from '../../../lib/form-commands';
-import { makeOwnerResetLink, sendTestEmail } from '../../../lib/reset-commands';
+import { sendResetEmail, sendTestEmail } from '../../../lib/reset-commands';
 import { requireAdmin, services } from '../../../lib/server';
 import * as commands from '../../../lib/user-commands';
 
@@ -26,19 +23,6 @@ function settle<T extends object>(result: CommandResult<T>): CommandResult<T> {
 const asState = (result: CommandResult, okMessage: string): UserFormState =>
   result.ok ? { ok: true, message: okMessage } : 'message' in result ? result : null;
 
-export async function createUserAction(_previous: UserFormState, formData: FormData): Promise<UserFormState> {
-  const { accessToken } = await requireAdmin();
-  const result = settle(
-    await commands.createUser(services().api, accessToken, {
-      email: formData.get('email'),
-      name: formData.get('name'),
-      password: formData.get('password'),
-    }),
-  );
-  if (result.ok) redirect(`/users/${result.user.id}?created=1`);
-  return asState(result, '');
-}
-
 export async function updateUserAction(userId: string, _previous: UserFormState, formData: FormData): Promise<UserFormState> {
   const { accessToken } = await requireAdmin();
   const result = settle(
@@ -49,23 +33,20 @@ export async function updateUserAction(userId: string, _previous: UserFormState,
   return asState(result, 'Saved.');
 }
 
-export async function resetPasswordAction(userId: string, _previous: UserFormState, formData: FormData): Promise<UserFormState> {
-  const { accessToken } = await requireAdmin();
-  const result = settle(await commands.resetPassword(services().api, accessToken, userId, formData.get('password')));
-  return asState(result, 'Password changed. All of this user\'s sessions have ended: they sign in again with the new password.');
-}
-
 export async function setActiveAction(userId: string, active: boolean) {
   const { accessToken } = await requireAdmin();
   return settle(await commands.setActive(services().api, accessToken, userId, active));
 }
 
-/** Phase 9: a one-time password reset link for any account (shown once; recorded). */
-export async function ownerResetLinkAction(userId: string): Promise<ResetLinkResult> {
+/**
+ * Phase 9g: "Send reset email". The normal reset email goes to the account's
+ * own address; the platform owner never sees the link.
+ */
+export async function sendResetEmailAction(userId: string): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
   const { accessToken } = await requireAdmin();
-  const result = await makeOwnerResetLink(services().api, accessToken, userId, dashboardAddress(await headers()));
+  const result = await sendResetEmail(services().api, accessToken, userId);
   if (!result.ok && 'sessionEnded' in result) redirect(loginPageUrl('expired'));
-  return result.ok ? { ok: true, url: result.url, expiresAt: result.expiresAt } : { ok: false, message: 'message' in result ? result.message : '' };
+  return result.ok ? { ok: true, message: result.message } : { ok: false, message: 'message' in result ? result.message : '' };
 }
 
 /** Phase 9: "Send test email" (to the platform owner's own address). */

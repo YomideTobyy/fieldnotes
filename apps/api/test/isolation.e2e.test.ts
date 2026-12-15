@@ -392,9 +392,43 @@ describe('project isolation (e2e)', () => {
     it('the platform owner has no access to project data by being platform owner', async () => {
       const platform = await createAccount(app, 'Platform owner');
       await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
+      const before = await snapshotB();
       for (const [method, path, body] of routes()) {
         const res = await api()[method as 'post'](`/projects/${projectB}${path}`).set(as(platform)).send(body ?? {});
         expect(res.status, `${method.toUpperCase()} ${path}`).toBe(404);
+        expect(JSON.stringify(res.body), `${method} ${path} leaked something`).not.toMatch(/B secret|B private|Project B/);
+      }
+      expect(await snapshotB()).toBe(before);
+    });
+
+    // Phase 9g: nor through the platform owner's own pages (accounts, reset
+    // records, their project list, sync): no forms, participants, submissions,
+    // interviews, transcripts or recordings of a project they are not in, and
+    // not even its name.
+    it("the platform owner's own routes show nothing of a project they are not in", async () => {
+      const platform = await createAccount(app, 'Platform owner (own routes)');
+      await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
+      // A reset record that names project B (a research lead's link for B's field worker).
+      await api().post(`/projects/${projectB}/members/${workerB.id}/reset-link`).set(as(ownerB)).expect(201);
+      const own = await api().get('/me/password-resets').set(as(workerB)).expect(200);
+      expect(JSON.stringify(own.body)).toContain('Project B');
+
+      const reads = [
+        '/users',
+        `/users/${workerB.id}/password-resets`,
+        `/users/${ownerB.id}/password-resets`,
+        '/me',
+        '/me/password-resets',
+        '/projects',
+        '/sync/forms',
+      ];
+      const bIds = () => [projectB, b.formId, b.versionId, b.submissionId, b.participantId, b.interviewId, b.recordingId, b.exportId, b.analysisId, b.guideFormId];
+      for (const path of reads) {
+        const res = await api().get(path).set(as(platform));
+        expect(res.status, path).toBe(200);
+        const text = JSON.stringify(res.body);
+        expect(text, `${path} leaked something`).not.toMatch(/B secret|B private|Project B/);
+        for (const id of bIds()) expect(text, `${path} leaked an id of B`).not.toContain(id);
       }
     });
   });

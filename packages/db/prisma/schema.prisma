@@ -33,7 +33,7 @@ model User {
   passwordHash    String
   name            String
   // The person who runs this server (the first account): may manage all
-  // accounts (deactivate, reset passwords) and create projects even when
+  // accounts (rename, deactivate, send a reset email) and create projects even when
   // LEAD_SIGNUP is closed. Gives no access to any project's data by itself.
   isPlatformOwner Boolean  @default(false)
   // Deactivated users cannot log in, and all their sessions are revoked.
@@ -402,9 +402,10 @@ model Transcript {
 // How a password was reset.
 enum PasswordResetMethod {
   LEAD_LINK // a research lead made a one-time link for a field worker (Team page)
-  OWNER_LINK // the platform owner made a one-time link (Accounts page)
-  OWNER_SET // the platform owner typed a new password (Accounts page)
+  OWNER_LINK // no longer made (Phase 9g); kept for older records
+  OWNER_SET // no longer made (Phase 9g); kept for older records
   EMAIL // "Forgot password?": a link sent by email
+  OWNER_EMAIL // the platform owner had the reset email sent to the account's own address (Phase 9g)
   OWNER_SCRIPT // scripts/reset-owner-password.sh, run on the server
 }
 

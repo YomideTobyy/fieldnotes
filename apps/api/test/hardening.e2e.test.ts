@@ -4,8 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ipBucket } from '../src/auth/client-ip.js';
 import { RateLimiter } from '../src/auth/rate-limiter.service.js';
 import { validateEnv } from '../src/config/env.js';
-import { UsersService } from '../src/users/users.service.js';
-import { startApp } from './helpers.js';
+import { startApp, insertUser } from './helpers.js';
 
 const email = 'limited@example.com';
 const password = 'correct-password-1';
@@ -17,7 +16,7 @@ describe('hardening (e2e)', () => {
 
   beforeAll(async () => {
     app = await startApp();
-    await app.get(UsersService).create({ email, password, name: 'Limited' });
+    await insertUser(app, { email, password, name: 'Limited' });
   });
 
   beforeEach(() => app.get(RateLimiter).clear());

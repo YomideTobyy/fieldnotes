@@ -84,7 +84,11 @@ export type ThemeAnalysisJob = z.infer<typeof themeAnalysisJobSchema>;
  * itself, so no address and no token ever wait in Redis.
  */
 export const PASSWORD_RESET_EMAIL_JOB = 'password-reset-email';
-export const passwordResetEmailJobSchema = z.strictObject({ userId: z.uuid() });
+export const passwordResetEmailJobSchema = z.strictObject({
+  userId: z.uuid(),
+  /** Phase 9g: the platform owner who pressed "Send reset email" (absent: the person asked, "Forgot password?"). */
+  requestedById: z.uuid().optional(),
+});
 export type PasswordResetEmailJob = z.infer<typeof passwordResetEmailJobSchema>;
 
 /** The platform owner's "Send test email": sent to their own address. */

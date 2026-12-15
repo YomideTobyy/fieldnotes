@@ -7,9 +7,11 @@ import { ActionButton } from './action-button';
 export function EmailOffWarning() {
   return (
     <p className="notice error" role="note" data-testid="email-off-warning">
-      <strong>Password recovery by email is off.</strong> Someone who forgets their password needs a research lead (Team
-      page, field workers only) or you (Accounts page) to make them a reset link. To turn it on, set the SMTP_ settings
-      and PUBLIC_WEB_URL on the server (see .env.production.example), then restart.
+      <strong>Password recovery by email is off.</strong> Someone who forgets their password needs a research lead to
+      make them a reset link (Team page), and only field workers whose every project that lead leads can get one.
+      Research leads, and people in projects with different leads, can't recover a forgotten password until email is
+      on. You can't reset anyone's password yourself. To turn it on, set the SMTP_ settings and PUBLIC_WEB_URL on the
+      server (see .env.production.example), then restart.
     </p>
   );
 }

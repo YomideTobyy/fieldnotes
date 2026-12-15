@@ -42,6 +42,15 @@ const CHECKS_PER_IP = 60;
 /** "Forgot password?" requests per address, and emails per account, per window. */
 const FORGOT_PER_IP = 10;
 const FORGOT_PER_EMAIL = 3;
+/** Phase 9g: "Send reset email" by the platform owner, per owner and per account, per window. */
+const OWNER_EMAILS_PER_ACTOR = 20;
+const OWNER_EMAILS_PER_TARGET = 3;
+
+/**
+ * Links the platform owner made before Phase 9g. They no longer work: the
+ * platform owner must have no way to use anyone else's reset link.
+ */
+const RETIRED_METHODS = ['OWNER_LINK'] as const;
 
 const logger = new Logger('PasswordReset');
 
@@ -49,15 +58,20 @@ const logger = new Logger('PasswordReset');
 export const hashResetToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
 const ANOTHER_PROJECT =
-  'This person is also in another project; they must use email recovery or ask the platform owner.';
+  'This person is also in another project; they must use email recovery ("Forgot password?"), or ask the platform owner to send them a reset email.';
 /** A lead's link whose rule no longer holds when it is opened (the person joined another project, the lead stepped down...). */
 const LEAD_LINK_NO_LONGER_VALID =
-  'This link no longer works: the research lead who made it can no longer reset this account. Ask the platform owner, or use email recovery.';
+  'This link no longer works: the research lead who made it can no longer reset this account. Use "Forgot password?" by email, or ask the platform owner to send you a reset email.';
 
 /**
- * Password recovery without email (Phase 9): one-time links made by a
- * research lead (for a field worker) or the platform owner (for anyone),
- * shown once to be passed on by hand, and the record of every reset.
+ * Password recovery (Phase 9): one-time links made by a research lead (for a
+ * field worker), shown once to be passed on by hand; reset links sent by
+ * email (asked for by the person, or by the platform owner for them); and the
+ * record of every reset.
+ *
+ * The platform owner (Phase 9g) never gets a link and never sets a password:
+ * "Send reset email" only has the worker email the normal link to the
+ * account's own address. Neither the link nor the token comes back here.
  *
  * Why a lead's power is limited: an account is shared across projects. If a
  * lead could reset the password of someone who is also in another project,
@@ -177,7 +191,7 @@ export class PasswordResetService {
       where: { userId: targetId, role: 'OWNER', project: { members: { some: { userId: leadId, role: 'OWNER' } } } },
     });
     if (leadsWithMe > 0) {
-      throw new ForbiddenException("A research lead's password can't be reset by another research lead. They can use email recovery or ask the platform owner.");
+      throw new ForbiddenException("A research lead's password can't be reset by another research lead. They can use email recovery, or ask the platform owner to send them a reset email.");
     }
     // Every project of theirs must be one this lead leads (this also covers
     // leading a project this lead isn't in).
@@ -187,19 +201,34 @@ export class PasswordResetService {
     if (elsewhere > 0) throw new ForbiddenException(ANOTHER_PROJECT);
   }
 
-  /** The platform owner makes a link for anyone (recorded, and shown to that person). */
-  async createOwnerLink(actorId: string, targetId: string): Promise<ResetLinkResponse> {
-    this.limitLinks(actorId, targetId);
-    return this.prisma.$transaction(async (tx) => {
+  /**
+   * The platform owner's "Send reset email" (Phase 9g): the worker emails the
+   * normal one-hour reset link to the account's OWN address. The owner gets
+   * back only "sent"; the link is made in the worker and never returned,
+   * stored or logged anywhere the owner can reach. Recorded (who asked, for
+   * whom, when) before anything is queued, and the person sees it.
+   */
+  async sendResetEmailFor(actorId: string, targetId: string): Promise<{ message: string }> {
+    if (!this.emailEnabled) {
+      throw new ConflictException('Password recovery by email is off on this server (no SMTP_ settings), so no reset email can be sent.');
+    }
+    const message = 'Too many reset emails. Try again later.';
+    this.limiter.consume(`owner-email-actor:${actorId}`, OWNER_EMAILS_PER_ACTOR, this.windowMs, message);
+    this.limiter.consume(`owner-email-target:${targetId}`, OWNER_EMAILS_PER_TARGET, this.windowMs, message);
+    await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ACCOUNT_CHANGES_LOCK}))`;
       const actor = await tx.user.findUnique({ where: { id: actorId }, select: { isPlatformOwner: true, isActive: true } });
       if (!actor?.isActive || !actor.isPlatformOwner) throw new ForbiddenException('You are no longer an active platform owner.');
       const target = await tx.user.findUnique({ where: { id: targetId }, select: { isActive: true } });
       if (!target) throw new NotFoundException(`User ${targetId} not found.`);
-      if (targetId === actorId) throw new BadRequestException('To change your own password, use your Account page.');
+      if (targetId === actorId) {
+        throw new BadRequestException('For your own password, use your Account page, or "Forgot password?" on the sign-in page.');
+      }
       if (!target.isActive) throw new ConflictException('This account is deactivated: reactivate it first.');
-      return this.issue(tx, targetId, 'OWNER_LINK', actorId, null);
+      await tx.passwordResetAudit.create({ data: { event: 'LINK_CREATED', method: 'OWNER_EMAIL', actorId, targetId } });
     });
+    await this.queues.addPasswordResetEmail(targetId, actorId);
+    return { message: "Sent. The reset link goes only to that account's own email address; it works once, for 1 hour." };
   }
 
   /** Is this link still good? (For the page that opens it: shows whose password it changes.) */
@@ -207,9 +236,10 @@ export class PasswordResetService {
     this.limiter.consume(`reset-check-ip:${ipBucket(ip)}`, CHECKS_PER_IP, this.windowMs, 'Too many attempts. Try again later.');
     const found = await this.prisma.passwordResetToken.findUnique({
       where: { tokenHash: hashResetToken(token) },
-      select: { usedAt: true, expiresAt: true, user: { select: { email: true, isActive: true } } },
+      select: { usedAt: true, expiresAt: true, method: true, user: { select: { email: true, isActive: true } } },
     });
     if (!found || found.usedAt || found.expiresAt <= new Date() || !found.user.isActive) return { valid: false };
+    if ((RETIRED_METHODS as readonly string[]).includes(found.method)) return { valid: false };
     return { valid: true, email: found.user.email, expiresAt: found.expiresAt.toISOString() };
   }
 
@@ -238,7 +268,7 @@ export class PasswordResetService {
         }
       }
       const claimed = await tx.passwordResetToken.updateMany({
-        where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() }, user: { isActive: true } },
+        where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() }, user: { isActive: true }, method: { notIn: [...RETIRED_METHODS] } },
         data: { usedAt: new Date() },
       });
       if (claimed.count !== 1) {
@@ -260,8 +290,13 @@ export class PasswordResetService {
     });
   }
 
-  /** The reset record of one account, newest first (for that person, and for the platform owner). */
-  async auditFor(targetId: string): Promise<PasswordResetAuditEntry[]> {
+  /**
+   * The reset record of one account, newest first: for that person, and for
+   * the platform owner. The platform owner's view leaves out project names
+   * (a project's name can itself say something about its research, and the
+   * platform owner sees nothing of projects they are not in).
+   */
+  async auditFor(targetId: string, view: 'self' | 'platform-owner' = 'self'): Promise<PasswordResetAuditEntry[]> {
     const rows = await this.prisma.passwordResetAudit.findMany({
       where: { targetId },
       orderBy: { createdAt: 'desc' },
@@ -276,7 +311,8 @@ export class PasswordResetService {
         target: { select: { id: true, name: true, email: true } },
       },
     });
-    const projectIds = [...new Set(rows.map((r) => r.projectId).filter((id): id is string => id !== null))];
+    const projectIds =
+      view === 'self' ? [...new Set(rows.map((r) => r.projectId).filter((id): id is string => id !== null))] : [];
     const projects = projectIds.length
       ? await this.prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true } })
       : [];
@@ -288,7 +324,7 @@ export class PasswordResetService {
       createdAt: row.createdAt.toISOString(),
       actor: row.actor,
       target: row.target,
-      projectName: row.projectId ? (nameOf.get(row.projectId) ?? null) : null,
+      projectName: view === 'self' && row.projectId ? (nameOf.get(row.projectId) ?? null) : null,
     }));
   }
 

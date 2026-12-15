@@ -18,52 +18,58 @@ async function loginMessage(browser: Browser, email: string, password: string) {
   return message;
 }
 
-test('create, change, deactivate and reactivate an account', async ({ page, browser }) => {
+/** Someone makes their own account on the sign-up page, in a fresh browser. */
+async function signUp(browser: Browser, name: string, email: string, password: string) {
+  const context = await browser.newContext({ baseURL: process.env.E2E_BASE_URL });
+  const page = await context.newPage();
+  await page.goto('/signup');
+  await page.getByLabel('Your name').fill(name);
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel(/^Choose a password/).fill(password);
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.getByRole('heading', { name: /^Welcome, / })).toBeVisible();
+  await context.close();
+}
+
+// Phase 9g: the platform owner never makes an account with a password, and
+// can't set, see or reset anyone's password. People sign up themselves.
+test('accounts: people sign up themselves; the platform owner renames, deactivates and reactivates, never touches passwords', async ({ page, browser }) => {
   test.skip(!admin.email || !admin.password, 'Set E2E_ADMIN_EMAIL and E2E_ADMIN_PASSWORD (pnpm smoke does).');
   const stamp = Date.now();
-  const email = `browser-enum-${stamp}@example.com`;
-  await signIn(page);
+  const email = `browser-worker-${stamp}@example.com`;
+  const password = `own-password-${stamp}`;
+  await signUp(browser, `Browser Worker ${stamp}`, email, password);
 
-  // A new account, with a generated first password.
+  await signIn(page);
   await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Accounts' }).click();
   await expect(page.getByTestId('user-row').filter({ hasText: '(you)' })).toHaveCount(1);
-  await page.getByRole('link', { name: 'New account' }).click();
-  await page.getByLabel('Name').fill(`Browser Enumerator ${stamp}`);
-  await page.getByLabel('Email (used to sign in)').fill(email);
-  await page.getByRole('button', { name: 'Generate' }).click();
-  await expect(page.getByLabel('First password')).toHaveValue(/^[^-]{4}(-[^-]{4}){3}$/);
-  const firstPassword = await page.getByLabel('First password').inputValue();
-  await page.getByRole('button', { name: 'Create account' }).click();
-  await expect(page.getByRole('status')).toHaveText('User created. Give them their email address and first password.');
+  await expect(page.getByRole('link', { name: 'New account' })).toHaveCount(0);
+  await page.getByTestId('user-row').filter({ hasText: `Browser Worker ${stamp}` }).getByRole('link').click();
 
-  // The account works (it signs in; it sees no project until it joins one).
-  expect(await loginMessage(browser, email, firstPassword)).toBe('signed in');
-
-  // Rename, and set a new password: the old one stops working.
-  await page.getByLabel('Name').fill(`Renamed Enumerator ${stamp}`);
+  // Rename.
+  await page.getByLabel('Name').fill(`Renamed Worker ${stamp}`);
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Generate' }).click();
-  // Wait for the generated password to be in the box before reading it (read
-  // too early, it was once still empty on a slow machine).
-  await expect(page.getByLabel('New password')).toHaveValue(/^[^-]{4}(-[^-]{4}){3}$/);
-  const newPassword = await page.getByLabel('New password').inputValue();
-  await page.getByRole('button', { name: 'Set new password' }).click();
-  await expect(page.getByText(/^Password changed\./)).toBeVisible();
-  expect(await loginMessage(browser, email, firstPassword)).toBe('Wrong email or password.');
+
+  // No way to set a password or get a link: at most "Send reset email" (to their own address), when email is on.
+  await expect(page.getByText("You can't see, set or reset anyone's password")).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Set new password' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reset link' })).toHaveCount(0);
+  await expect(page.getByLabel('New password')).toHaveCount(0);
+  await expect(page.getByTestId('reset-email-off').or(page.getByRole('button', { name: 'Send reset email' }))).toBeVisible();
 
   // Deactivate: even the right password is refused (with the same message, revealing nothing).
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Deactivate' }).click();
   await expect(page.locator('dl.facts').getByText('Deactivated')).toBeVisible();
-  expect(await loginMessage(browser, email, newPassword)).toBe('Wrong email or password.');
+  expect(await loginMessage(browser, email, password)).toBe('Wrong email or password.');
 
-  // Reactivate: the account works again.
+  // Reactivate: the account works again, still with the password only its owner knows.
   await page.getByRole('button', { name: 'Reactivate' }).click();
   await expect(page.locator('dl.facts').getByText('Active')).toBeVisible();
-  expect(await loginMessage(browser, email, newPassword)).toBe('signed in');
+  expect(await loginMessage(browser, email, password)).toBe('signed in');
   await page.goto('/users');
-  await expect(page.getByTestId('user-row').filter({ hasText: `Renamed Enumerator ${stamp}` })).toContainText('Active');
+  await expect(page.getByTestId('user-row').filter({ hasText: `Renamed Worker ${stamp}` })).toContainText('Active');
 
   // Your own page offers nothing that would lock you out.
   await page.getByTestId('user-row').filter({ hasText: '(you)' }).getByRole('link').click();

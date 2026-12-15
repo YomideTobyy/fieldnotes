@@ -92,25 +92,11 @@ export const loginSchema = z.object({
 });
 export type LoginInput = z.infer<typeof loginSchema>;
 
-/** POST /users (platform owner only): an account made for someone. */
-export const createUserSchema = z.object({
-  email: emailSchema,
-  password: newPasswordSchema,
-  name: nameSchema,
-});
-export type CreateUserInput = z.infer<typeof createUserSchema>;
-
 /** PATCH /users/:id (platform owner only). */
 export const updateUserSchema = z.strictObject({
   name: nameSchema,
 });
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
-
-/** POST /users/:id/reset-password (platform owner only): the user's new password. */
-export const resetPasswordSchema = z.strictObject({
-  password: newPasswordSchema,
-});
-export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 
 /** PATCH /me (Phase 9): your own name. */
 export const updateMeSchema = z.strictObject({
@@ -185,7 +171,7 @@ export type AuthResponse = z.infer<typeof authResponseSchema>;
 // Password recovery (Phase 9)
 // ---------------------------------------------------------------------------
 
-/** A reset link made by a research lead or the platform owner works for 24 hours. */
+/** A reset link made by a research lead works for 24 hours. */
 export const RESET_LINK_HOURS = 24;
 /** A reset link sent by email ("Forgot password?") works for 1 hour. */
 export const EMAIL_RESET_LINK_MINUTES = 60;
@@ -217,11 +203,17 @@ export const resetWithTokenSchema = z.strictObject({
 });
 export type ResetWithTokenInput = z.infer<typeof resetWithTokenSchema>;
 
+/**
+ * How a password was reset. OWNER_LINK and OWNER_SET are no longer possible
+ * (Phase 9g: the platform owner can't make links or set passwords for others);
+ * they stay only so older records still read correctly.
+ */
 export const PASSWORD_RESET_METHOD_LABELS = {
   LEAD_LINK: 'Reset link from a research lead',
-  OWNER_LINK: 'Reset link from the platform owner',
-  OWNER_SET: 'New password set by the platform owner',
+  OWNER_LINK: 'Reset link from the platform owner (no longer possible)',
+  OWNER_SET: 'New password set by the platform owner (no longer possible)',
   EMAIL: 'Reset link sent by email',
+  OWNER_EMAIL: 'Reset link emailed to you at the platform owner\'s request',
   OWNER_SCRIPT: 'Reset on the server (owner recovery script)',
 } as const;
 export type PasswordResetMethod = keyof typeof PASSWORD_RESET_METHOD_LABELS;
@@ -230,12 +222,12 @@ export type PasswordResetMethod = keyof typeof PASSWORD_RESET_METHOD_LABELS;
 export const passwordResetAuditEntrySchema = z.object({
   id: z.uuid(),
   event: z.enum(['LINK_CREATED', 'PASSWORD_CHANGED']),
-  method: z.enum(['LEAD_LINK', 'OWNER_LINK', 'OWNER_SET', 'EMAIL', 'OWNER_SCRIPT']),
+  method: z.enum(['LEAD_LINK', 'OWNER_LINK', 'OWNER_SET', 'EMAIL', 'OWNER_EMAIL', 'OWNER_SCRIPT']),
   createdAt: z.iso.datetime(),
   /** Who did it; null when nobody else acted (the person by email, or the server script). */
   actor: z.object({ id: z.uuid(), name: z.string(), email: z.email() }).nullable(),
   target: z.object({ id: z.uuid(), name: z.string(), email: z.email() }),
-  /** The project through which a research lead acted. */
+  /** The project through which a research lead acted (never shown to the platform owner). */
   projectName: z.string().nullable(),
 });
 export type PasswordResetAuditEntry = z.infer<typeof passwordResetAuditEntrySchema>;
@@ -268,4 +260,4 @@ export const FORGOT_PASSWORD_ANSWER =
 
 /** What the screens say when email recovery is off. */
 export const NO_EMAIL_RECOVERY =
-  'Ask your research lead to reset your password: they can make you a one-time link on the Team page. Research leads: ask the platform owner.';
+  'Ask your research lead to reset your password: they can make you a one-time link on the Team page. Research leads: ask the platform owner to set up email recovery on the server.';

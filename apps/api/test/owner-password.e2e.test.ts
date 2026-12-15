@@ -3,7 +3,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { RateLimiter } from '../src/auth/rate-limiter.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { findPlatformOwner, OwnerPasswordRefused, setOwnerPassword } from '../src/scripts/owner-password.js';
+import { configuredOwnerEmail, findPlatformOwner, OwnerPasswordRefused, setOwnerPassword } from '../src/scripts/owner-password.js';
 import { createAccount, startApp, type TestAccount } from './helpers.js';
 
 // Phase 9e: scripts/reset-owner-password.sh (on the server) runs
@@ -35,12 +35,13 @@ describe('platform owner recovery script (e2e)', () => {
     const owner = await platformOwner();
     const second = await login(owner.email, 'test-password-123').expect(200);
     await prisma.passwordResetToken.create({
-      data: { userId: owner.id, tokenHash: 'a'.repeat(64), method: 'OWNER_LINK', expiresAt: new Date(Date.now() + 3_600_000) },
+      data: { userId: owner.id, tokenHash: 'a'.repeat(64), method: 'EMAIL', expiresAt: new Date(Date.now() + 3_600_000) },
     });
 
-    const found = await findPlatformOwner(prisma, `  ${owner.email.toUpperCase()} `);
+    const configured = configuredOwnerEmail({ PLATFORM_OWNER_EMAIL: ` ${owner.email.toUpperCase()} ` });
+    const found = await findPlatformOwner(prisma, `  ${owner.email.toUpperCase()} `, configured);
     expect(found.id).toBe(owner.id);
-    const ended = await setOwnerPassword(prisma, owner.id, 'a-brand-new-password-1');
+    const ended = await setOwnerPassword(prisma, owner.id, 'a-brand-new-password-1', configured);
     expect(ended).toBeGreaterThanOrEqual(2);
 
     await api().get('/me').set({ Authorization: `Bearer ${owner.token}` }).expect(401);
@@ -52,18 +53,29 @@ describe('platform owner recovery script (e2e)', () => {
     expect(record).toEqual([expect.objectContaining({ event: 'PASSWORD_CHANGED', method: 'OWNER_SCRIPT', actorId: null })]);
   });
 
-  it('only for the platform owner, and only with a usable password', async () => {
-    const someone = await createAccount(app, 'Someone');
-    await expect(findPlatformOwner(prisma, someone.email)).rejects.toThrow(/not the platform owner/);
-    await expect(findPlatformOwner(prisma, 'nobody-here@example.com')).rejects.toThrow(/not the platform owner/);
-    await expect(findPlatformOwner(prisma, 'not an email')).rejects.toBeInstanceOf(OwnerPasswordRefused);
-    // Even when called with another account's id directly.
-    await expect(setOwnerPassword(prisma, someone.id, 'a-brand-new-password-1')).rejects.toThrow(/not the platform owner/);
-    await login(someone.email, 'test-password-123').expect(200);
-
+  it('only for the PLATFORM_OWNER_EMAIL account, and only with a usable password', async () => {
     const owner = await platformOwner();
-    await expect(setOwnerPassword(prisma, owner.id, 'short')).rejects.toBeInstanceOf(OwnerPasswordRefused);
-    await login(owner.email, 'test-password-123').expect(200);
-    expect(await prisma.passwordResetAudit.count({ where: { targetId: { in: [someone.id, owner.id] } } })).toBe(0);
+    const configured = configuredOwnerEmail({ PLATFORM_OWNER_EMAIL: owner.email });
+    const someone = await createAccount(app, 'Someone');
+    // Phase 9g: any other email is refused, even another platform owner's.
+    const otherOwner = await platformOwner();
+    await expect(findPlatformOwner(prisma, someone.email, configured)).rejects.toThrow(/not the address in PLATFORM_OWNER_EMAIL/);
+    await expect(findPlatformOwner(prisma, otherOwner.email, configured)).rejects.toThrow(/not the address in PLATFORM_OWNER_EMAIL/);
+    await expect(findPlatformOwner(prisma, 'not an email', configured)).rejects.toBeInstanceOf(OwnerPasswordRefused);
+    // Not set on the server: refused, whatever is typed.
+    expect(configuredOwnerEmail({})).toBeNull();
+    expect(configuredOwnerEmail({ PLATFORM_OWNER_EMAIL: '  ' })).toBeNull();
+    await expect(findPlatformOwner(prisma, owner.email, null)).rejects.toThrow(/PLATFORM_OWNER_EMAIL is not set/);
+    await expect(setOwnerPassword(prisma, owner.id, 'a-brand-new-password-1', null)).rejects.toThrow(/PLATFORM_OWNER_EMAIL is not set/);
+    // Even when called with another account's id directly.
+    await expect(setOwnerPassword(prisma, someone.id, 'a-brand-new-password-1', configured)).rejects.toThrow(/not the platform owner/);
+    await expect(setOwnerPassword(prisma, otherOwner.id, 'a-brand-new-password-1', configured)).rejects.toThrow(/PLATFORM_OWNER_EMAIL/);
+    // The setting names an address that is not a platform owner's account.
+    await expect(findPlatformOwner(prisma, someone.email, configuredOwnerEmail({ PLATFORM_OWNER_EMAIL: someone.email }))).rejects.toThrow(/not the platform owner/);
+    await expect(findPlatformOwner(prisma, 'nobody-here@example.com', 'nobody-here@example.com')).rejects.toThrow(/no account/);
+
+    await expect(setOwnerPassword(prisma, owner.id, 'short', configured)).rejects.toBeInstanceOf(OwnerPasswordRefused);
+    for (const account of [owner, someone, otherOwner]) await login(account.email, 'test-password-123').expect(200);
+    expect(await prisma.passwordResetAudit.count({ where: { targetId: { in: [someone.id, owner.id, otherOwner.id] } } })).toBe(0);
   });
 });

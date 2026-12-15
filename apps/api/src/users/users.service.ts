@@ -6,14 +6,12 @@ import {
 } from '@nestjs/common';
 import {
   normalizeEmail,
-  type CreateUserInput,
   type PublicUser,
   type UpdateUserInput,
 } from '@fieldnotes/shared';
 import { SessionsService } from '../auth/sessions.service.js';
 import { Prisma } from '@fieldnotes/db';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { PasswordService } from './password.service.js';
 import { publicUserSelect, toPublicUser } from './public-user.js';
 
 export { publicUserSelect, toPublicUser } from './public-user.js';
@@ -26,22 +24,15 @@ export const ACCOUNT_CHANGES_LOCK = 'fieldnotes:account-changes';
 export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly passwords: PasswordService,
     private readonly sessions: SessionsService,
   ) {}
-
-  /** Hashes the password and inserts the user. */
-  async create(input: CreateUserInput): Promise<PublicUser> {
-    const { password, ...rest } = input;
-    return this.insert({ ...rest, passwordHash: await this.passwords.hash(password) });
-  }
 
   /**
    * Inserts a user whose password is already hashed.
    * Pass `db` to run the insert inside an existing transaction.
    */
   async insert(
-    data: Omit<CreateUserInput, 'password'> & { passwordHash: string; isPlatformOwner?: boolean },
+    data: { email: string; name: string; passwordHash: string; isPlatformOwner?: boolean },
     db: Prisma.TransactionClient = this.prisma,
   ): Promise<PublicUser> {
     try {
@@ -128,31 +119,6 @@ export class UsersService {
       await this.sessions.revokeAllForUser(id, 'user_deactivated', tx);
       // Waiting reset links stop working too, also after a later reactivation.
       await tx.passwordResetToken.deleteMany({ where: { userId: id, usedAt: null } });
-      return toPublicUser(user);
-    });
-  }
-
-  /**
-   * Sets a new password chosen by the platform owner, and ends all of the
-   * user's sessions. Any account (Phase 9: the platform owner is the person
-   * of last resort for recovery). It can't be done quietly: every reset is
-   * written to the append-only reset record, which the person sees on their
-   * Account page ("New password set by the platform owner, <name>, <date>").
-   */
-  async resetPassword(actorId: string, id: string, password: string): Promise<PublicUser> {
-    const passwordHash = await this.passwords.hash(password);
-    return this.ownerTransaction(actorId, async (tx) => {
-      await findOrThrow(tx, id);
-      const user = await tx.user.update({
-        where: { id },
-        data: { passwordHash },
-        select: publicUserSelect,
-      });
-      await this.sessions.revokeAllForUser(id, 'password_reset', tx);
-      await tx.passwordResetToken.deleteMany({ where: { userId: id, usedAt: null } });
-      await tx.passwordResetAudit.create({
-        data: { event: 'PASSWORD_CHANGED', method: 'OWNER_SET', actorId, targetId: id },
-      });
       return toPublicUser(user);
     });
   }

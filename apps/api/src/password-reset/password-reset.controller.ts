@@ -34,18 +34,22 @@ export class PasswordResetController {
     return this.resets.createLeadLink(membership, userId.toLowerCase());
   }
 
-  /** The platform owner makes a one-time link for anyone. */
-  @Post('users/:id/reset-link')
+  /**
+   * Phase 9g: the platform owner has the normal reset email sent to the
+   * account's own address. Nothing about the link comes back.
+   */
+  @Post('users/:id/send-reset-email')
   @PlatformOwner()
-  ownerLink(@CurrentUser() actor: PublicUser, @Param('id', uuidParam) id: string): Promise<ResetLinkResponse> {
-    return this.resets.createOwnerLink(actor.id, id.toLowerCase());
+  @HttpCode(HttpStatus.ACCEPTED)
+  sendResetEmail(@CurrentUser() actor: PublicUser, @Param('id', uuidParam) id: string): Promise<{ message: string }> {
+    return this.resets.sendResetEmailFor(actor.id, id.toLowerCase());
   }
 
-  /** The reset record of an account (platform owner). */
+  /** The reset record of an account (platform owner), without project names. */
   @Get('users/:id/password-resets')
   @PlatformOwner()
   accountRecord(@Param('id', uuidParam) id: string): Promise<PasswordResetAuditEntry[]> {
-    return this.resets.auditFor(id.toLowerCase());
+    return this.resets.auditFor(id.toLowerCase(), 'platform-owner');
   }
 
   /** Your own reset record: who reset your password, and when. */

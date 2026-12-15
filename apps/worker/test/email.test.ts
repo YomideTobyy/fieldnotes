@@ -67,6 +67,30 @@ describe('password recovery emails (worker)', () => {
     expect(waiting.map((t) => t.id)).toContain(handedOver.id);
   });
 
+  it("the platform owner's \"Send reset email\" (Phase 9g): the link goes to the account's own address only", async () => {
+    const owner = await db.user.create({
+      data: { email: `owner-${randomUUID().slice(0, 8)}@example.com`, passwordHash: 'x', name: 'Owner', isPlatformOwner: true },
+    });
+    const user = await account();
+    // An email the person asked for themselves is replaced; a lead's handed-over link stays.
+    await passwordResetEmailJob(deps()).run({ userId: user.id }, context);
+    const handedOver = await db.passwordResetToken.create({
+      data: { userId: user.id, tokenHash: createHash('sha256').update(randomUUID()).digest('hex'), method: 'LEAD_LINK', expiresAt: new Date(Date.now() + 3_600_000) },
+    });
+    sent.length = 0;
+    expect(await passwordResetEmailJob(deps()).run({ userId: user.id, requestedById: owner.id }, context)).toEqual({ sent: true });
+
+    // Sent to the account's address, never to the owner's.
+    expect(sent.map((m) => m.to)).toEqual([user.email]);
+    const waiting = await db.passwordResetToken.findMany({ where: { userId: user.id, usedAt: null }, select: { id: true, method: true, createdById: true } });
+    expect(waiting.filter((t) => t.method === 'EMAIL')).toEqual([]);
+    expect(waiting).toContainEqual({ id: handedOver.id, method: 'LEAD_LINK', createdById: null });
+    expect(waiting).toContainEqual(expect.objectContaining({ method: 'OWNER_EMAIL', createdById: owner.id }));
+    // The API records who asked; the worker adds no second record.
+    const record = await db.passwordResetAudit.findMany({ where: { targetId: user.id }, select: { method: true } });
+    expect(record).toEqual([{ method: 'EMAIL' }]);
+  });
+
   it('sends nothing for a deactivated or missing account', async () => {
     const off = await account(false);
     sent.length = 0;

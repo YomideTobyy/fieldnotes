@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ApiClient, ApiReply } from './api';
-import { checkResetLink, makeLeadResetLink, makeOwnerResetLink, requestResetEmail, resetWithLink, sendTestEmail } from './reset-commands';
+import { checkResetLink, makeLeadResetLink, requestResetEmail, resetWithLink, sendResetEmail, sendTestEmail } from './reset-commands';
 
 const resetToken = 'T'.repeat(40) + '-_x';
 
@@ -30,10 +30,18 @@ describe('reset links in the dashboard (Phase 9)', () => {
       expiresAt,
     });
     expect(calls).toEqual([['POST', `/projects/${projectId}/members/${userId}/reset-link`]]);
+  });
 
-    const owner = fakeApi({ status: 201, body: { token: resetToken, expiresAt } });
-    expect(await makeOwnerResetLink(owner.api, 't', userId, 'http://localhost:3001')).toMatchObject({ ok: true });
-    expect(owner.calls).toEqual([['POST', `/users/${userId}/reset-link`]]);
+  it('the platform owner gets no link: "Send reset email" only says it was sent (Phase 9g)', async () => {
+    const userId = randomUUID();
+    const { api, calls } = fakeApi({ status: 202, body: { message: 'Sent.' } });
+    expect(await sendResetEmail(api, 't', userId)).toEqual({ ok: true, message: 'Sent.' });
+    expect(calls).toEqual([['POST', `/users/${userId}/send-reset-email`]]);
+    const off = fakeApi({ status: 409, body: { message: 'Password recovery by email is off on this server.' } });
+    expect(await sendResetEmail(off.api, 't', userId)).toMatchObject({ ok: false, message: /is off/ });
+    const odd = fakeApi({ status: 202, body: {} });
+    expect((await sendResetEmail(odd.api, 't', '../users')).ok).toBe(false);
+    expect(odd.calls).toEqual([]);
   });
 
   it("passes on the API's refusal (the other-project rule), and sends nothing for odd ids", async () => {

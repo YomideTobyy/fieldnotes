@@ -73,8 +73,8 @@ export class JobQueues implements OnModuleDestroy {
   }
 
   /** Phase 9: a "Forgot password?" email. Only the account id goes in the job (the worker makes the link). */
-  addPasswordResetEmail(userId: string): Promise<void> {
-    const data: PasswordResetEmailJob = { userId };
+  addPasswordResetEmail(userId: string, requestedById?: string): Promise<void> {
+    const data: PasswordResetEmailJob = requestedById ? { userId, requestedById } : { userId };
     return this.addWithin(this.email.add(PASSWORD_RESET_EMAIL_JOB, data, EMAIL_JOB_OPTIONS));
   }
 

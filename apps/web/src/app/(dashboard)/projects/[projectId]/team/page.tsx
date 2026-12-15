@@ -141,7 +141,8 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
       <p className="muted">
         Forgotten password? <strong>Reset link</strong> makes a one-time link for a field worker to choose a new
         password; you send it to them yourself. It works only for people whose every project you lead, and never for
-        research leads: they can use email recovery (if this server has it) or ask the platform owner.
+        research leads: they can use email recovery ("Forgot password?") if this server has it. The platform owner
+        can't make links or set passwords; with email on, they can only have the reset email sent to the person.
       </p>
     </>
   );

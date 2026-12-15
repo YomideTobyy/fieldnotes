@@ -20,16 +20,12 @@ export default async function UsersPage() {
 
   return (
     <>
-      <div className="page-head">
-        <h1>Accounts</h1>
-        <Link className="button" href="/users/new">
-          New account
-        </Link>
-      </div>
+      <h1>Accounts</h1>
       <p className="muted">
         Every account on this server. What each one can see is decided per project, by its research leads. Here you can
-        rename an account, set a new password, or deactivate it: a deactivated account can no longer sign in, and its
-        sessions end at once.
+        rename an account or deactivate it: a deactivated account can no longer sign in, and its sessions end at once.
+        People make their own accounts (the dashboard's sign-up page, or the app), so only they ever know their
+        password. You can't set or see anyone's password, and you see nothing of projects you are not in.
       </p>
       {recovery.email && <TestEmailButton email={me.email} run={testEmailAction} />}
       <div className="card">

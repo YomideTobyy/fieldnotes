@@ -10,15 +10,17 @@ import { JobQueues } from '../src/queues/job-queues.js';
 import { addMember, createAccount, createProject, startApp, type TestAccount } from './helpers.js';
 
 // Phase 9c: password recovery without email. One-time links from a research
-// lead (for a field worker whose every project the lead leads) or from the
-// platform owner (anyone), and the append-only record of every reset.
+// lead (for a field worker whose every project the lead leads), and the
+// append-only record of every reset. Phase 9g: the platform owner makes no
+// links; they can only have the reset email sent to the account's own address.
 describe('reset links (e2e)', () => {
   let app: NestExpressApplication;
   let prisma: PrismaService;
   const api = () => request(app.getHttpServer());
   const as = (a: TestAccount) => ({ Authorization: `Bearer ${a.token}` });
   const password = 'test-password-123';
-  const ANOTHER_PROJECT = 'This person is also in another project; they must use email recovery or ask the platform owner.';
+  const ANOTHER_PROJECT =
+    'This person is also in another project; they must use email recovery ("Forgot password?"), or ask the platform owner to send them a reset email.';
 
   beforeAll(async () => {
     app = await startApp();
@@ -260,29 +262,127 @@ describe('reset links (e2e)', () => {
     });
   });
 
-  describe('the platform owner', () => {
-    it('can make a link for anyone (also a research lead elsewhere), recorded and visible', async () => {
-      const platform = await createAccount(app, 'Platform owner');
-      await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
-      const { lead } = await team();
-
-      const token = (await api().post(`/users/${lead.id}/reset-link`).set(as(platform)).expect(201)).body.token as string;
-      await api().post('/auth/reset-password').send({ token, password: 'lead-new-pass-1' }).expect(204);
-      const record = (await api().get(`/users/${lead.id}/password-resets`).set(as(platform)).expect(200)).body;
-      expect(record.map((r: { event: string; method: string }) => `${r.event}/${r.method}`)).toEqual([
-        'PASSWORD_CHANGED/OWNER_LINK',
-        'LINK_CREATED/OWNER_LINK',
-      ]);
-      expect(record[0].actor.id).toBe(platform.id);
+  // Phase 9g: the platform owner can never obtain, see, set or use anyone
+  // else's password or reset link. All they can do is have the normal reset
+  // email sent to the account's own address.
+  describe('the platform owner: only "Send reset email"', () => {
+    const queued: [string, string | undefined][] = [];
+    beforeEach(() => {
+      queued.length = 0;
+      app.get(PasswordResetService).emailEnabled = true;
+      vi.spyOn(app.get(JobQueues), 'addPasswordResetEmail').mockImplementation(async (userId, by) => void queued.push([userId, by]));
+    });
+    afterAll(() => {
+      app.get(PasswordResetService).emailEnabled = false;
+      vi.restoreAllMocks();
     });
 
-    it('only the platform owner', async () => {
+    async function platformOwner() {
+      const platform = await createAccount(app, 'Platform owner');
+      await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
+      return platform;
+    }
+    const sendEmail = (actor: TestAccount, userId: string) => api().post(`/users/${userId}/send-reset-email`).set(as(actor));
+
+    it("queues the normal email to the account's own address; nothing about a link comes back; recorded for the person", async () => {
+      const platform = await platformOwner();
+      const { lead } = await team();
+      const before = await prisma.user.findUniqueOrThrow({ where: { id: lead.id }, select: { passwordHash: true } });
+
+      const res = await sendEmail(platform, lead.id).expect(202);
+      expect(Object.keys(res.body)).toEqual(['message']);
+      expect(JSON.stringify(res.body)).not.toMatch(/token|reset-password#|@/);
+      // Only account ids go to the worker, which makes the link and emails it to the account's address.
+      expect(queued).toEqual([[lead.id, platform.id]]);
+      expect(await prisma.passwordResetToken.count({ where: { userId: lead.id } })).toBe(0);
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: lead.id }, select: { passwordHash: true } })).passwordHash).toBe(before.passwordHash);
+      await api().get('/me').set(as(lead)).expect(200);
+
+      // The person sees who asked, and when.
+      const mine = (await api().get('/me/password-resets').set(as(lead)).expect(200)).body;
+      expect(mine).toEqual([expect.objectContaining({ event: 'LINK_CREATED', method: 'OWNER_EMAIL', actor: expect.objectContaining({ id: platform.id }) })]);
+    });
+
+    it('a password changed with that email is recorded as such', async () => {
+      const platform = await platformOwner();
+      const { worker } = await team();
+      // What the worker does for this job (see the worker's email tests): a one-hour OWNER_EMAIL link.
+      const token = 'o'.repeat(43);
+      await prisma.passwordResetToken.create({
+        data: { userId: worker.id, tokenHash: createHash('sha256').update(token).digest('hex'), method: 'OWNER_EMAIL', createdById: platform.id, expiresAt: new Date(Date.now() + 3_600_000) },
+      });
+      await api().post('/auth/reset-password').send({ token, password: 'worker-new-pass-1' }).expect(204);
+      const mine = (await api().get('/me/password-resets').set({ Authorization: `Bearer ${(await login(worker.email, 'worker-new-pass-1').expect(200)).body.accessToken}` }).expect(200)).body;
+      expect(mine[0]).toEqual(expect.objectContaining({ event: 'PASSWORD_CHANGED', method: 'OWNER_EMAIL' }));
+    });
+
+    it('not while email is off (409: the button is hidden then), nothing recorded or queued', async () => {
+      const platform = await platformOwner();
+      const { worker } = await team();
+      app.get(PasswordResetService).emailEnabled = false;
+      await sendEmail(platform, worker.id).expect(409);
+      expect(queued).toEqual([]);
+      expect(await prisma.passwordResetAudit.count({ where: { targetId: worker.id } })).toBe(0);
+    });
+
+    it('refuses yourself, a deactivated or unknown account; limited per account', async () => {
+      const platform = await platformOwner();
+      const { worker } = await team();
+      await sendEmail(platform, platform.id).expect(400);
+      const gone = await createAccount(app, 'Gone');
+      await prisma.user.update({ where: { id: gone.id }, data: { isActive: false } });
+      await sendEmail(platform, gone.id).expect(409);
+      await sendEmail(platform, '0190c0de-0000-7000-8000-000000000000').expect(404);
+      expect(queued).toEqual([]);
+
+      for (let i = 0; i < 3; i += 1) await sendEmail(platform, worker.id).expect(202);
+      await sendEmail(platform, worker.id).expect(429);
+      expect(queued).toHaveLength(3);
+    });
+
+    it('re-checks, under the account lock, that whoever asks is still an active platform owner', async () => {
+      // (A request that passed the guard while its sender was platform owner, then they stopped being one.)
+      const { lead, worker } = await team();
+      await expect(app.get(PasswordResetService).sendResetEmailFor(lead.id, worker.id)).rejects.toThrow('You are no longer an active platform owner.');
+      const platform = await platformOwner();
+      await prisma.user.update({ where: { id: platform.id }, data: { isActive: false } });
+      await expect(app.get(PasswordResetService).sendResetEmailFor(platform.id, worker.id)).rejects.toThrow('You are no longer an active platform owner.');
+      expect(queued).toEqual([]);
+      expect(await prisma.passwordResetAudit.count({ where: { targetId: worker.id } })).toBe(0);
+    });
+
+    it('only the platform owner, and a deactivated one no longer', async () => {
       const { lead, worker } = await team();
       // Refused by the guard ("only the platform owner"), not just by the service's second check.
-      const link = await api().post(`/users/${worker.id}/reset-link`).set(as(lead)).expect(403);
-      expect(link.body.message).toBe('Only the platform owner can do this.');
+      const refused = await sendEmail(lead, worker.id).expect(403);
+      expect(refused.body.message).toBe('Only the platform owner can do this.');
       const record = await api().get(`/users/${worker.id}/password-resets`).set(as(lead)).expect(403);
       expect(record.body.message).toBe('Only the platform owner can do this.');
+      expect(queued).toEqual([]);
+    });
+
+    it("the platform owner's view of a reset record has no project names", async () => {
+      const platform = await platformOwner();
+      const { lead, worker, projectId } = await team();
+      await leadLink(lead, projectId, worker.id).expect(201);
+      const own = (await api().get('/me/password-resets').set(as(worker)).expect(200)).body;
+      expect(own[0].projectName).toBe('Water study');
+      const res = await api().get(`/users/${worker.id}/password-resets`).set(as(platform)).expect(200);
+      expect(res.body[0]).toEqual(expect.objectContaining({ method: 'LEAD_LINK', projectName: null }));
+      expect(JSON.stringify(res.body)).not.toContain('Water study');
+    });
+
+    it('links the platform owner made before this change no longer work', async () => {
+      const platform = await platformOwner();
+      const { worker } = await team();
+      const token = 'p'.repeat(43);
+      await prisma.passwordResetToken.create({
+        data: { userId: worker.id, tokenHash: createHash('sha256').update(token).digest('hex'), method: 'OWNER_LINK', createdById: platform.id, expiresAt: new Date(Date.now() + 3_600_000) },
+      });
+      expect((await api().post('/auth/reset-password/check').send({ token }).expect(200)).body).toEqual({ valid: false });
+      await api().post('/auth/reset-password').send({ token, password: 'taken-over-pass-1' }).expect(400);
+      await login(worker.email, password).expect(200);
+      await login(worker.email, 'taken-over-pass-1').expect(401);
     });
   });
 

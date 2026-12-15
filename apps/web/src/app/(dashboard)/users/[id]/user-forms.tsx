@@ -1,8 +1,7 @@
 'use client';
 
 import { useActionState } from 'react';
-import { PasswordField } from '../../../../components/password-field';
-import { resetPasswordAction, updateUserAction, type UserFormState } from '../actions';
+import { updateUserAction, type UserFormState } from '../actions';
 
 function Outcome({ state }: { state: UserFormState }) {
   if (!state) return null;
@@ -26,19 +25,6 @@ export function EditUserForm({ userId, name }: { userId: string; name: string })
       {issueOf(state, 'name') && <p className="field-error">{issueOf(state, 'name')}</p>}
       <button className="button" type="submit" disabled={pending}>
         {pending ? 'Saving...' : 'Save'}
-      </button>
-    </form>
-  );
-}
-
-export function ResetPasswordForm({ userId }: { userId: string }) {
-  const [state, action, pending] = useActionState<UserFormState, FormData>(resetPasswordAction.bind(null, userId), null);
-  return (
-    <form action={action} className="card narrow">
-      <Outcome state={state} />
-      <PasswordField id="new-password" label="New password" error={issueOf(state, 'password')} />
-      <button className="button" type="submit" disabled={pending}>
-        {pending ? 'Changing...' : 'Set new password'}
       </button>
     </form>
   );

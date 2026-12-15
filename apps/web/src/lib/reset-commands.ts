@@ -12,9 +12,10 @@ import { z } from 'zod';
 import type { ApiClient, ApiReply } from './api';
 import { failure, type CommandResult } from './form-commands';
 
-// Password recovery without email (Phase 9), as plain functions wrapped by
-// server actions. The API makes the token; the dashboard turns it into a
-// link (its own address + "#token=..."), shown once to the person who asked.
+// Password recovery (Phase 9), as plain functions wrapped by server actions.
+// A research lead's link: the API makes the token; the dashboard turns it
+// into a link (its own address + "#token=..."), shown once to that lead.
+// The platform owner gets no link at all (Phase 9g), only "Send reset email".
 
 const uuid = z.uuid();
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
@@ -41,15 +42,15 @@ export async function makeLeadResetLink(
   return linkFrom(await api.send('POST', `/projects/${projectId}/members/${userId}/reset-link`, token), publicWebUrl);
 }
 
-/** The platform owner: a link for anyone. */
-export async function makeOwnerResetLink(
-  api: ApiClient,
-  token: string,
-  userId: unknown,
-  publicWebUrl: string,
-): Promise<CommandResult<ResetLink>> {
+/**
+ * The platform owner's "Send reset email" (Phase 9g): the normal reset email
+ * goes to the account's own address. Nothing about the link comes back.
+ */
+export async function sendResetEmail(api: ApiClient, token: string, userId: unknown): Promise<CommandResult<{ message: string }>> {
   if (!uuid.safeParse(userId).success) return { ok: false, message: 'Unknown user.', issues: [] };
-  return linkFrom(await api.send('POST', `/users/${userId}/reset-link`, token), publicWebUrl);
+  const reply = await api.send('POST', `/users/${userId}/send-reset-email`, token);
+  if (reply.status !== 202) return failure(reply) as CommandResult<{ message: string }>;
+  return { ok: true, message: String((reply.body as { message?: unknown }).message ?? 'Sent.') };
 }
 
 /** Is this link still good? Anything odd counts as "no". */

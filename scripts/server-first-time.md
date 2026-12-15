@@ -261,20 +261,25 @@ Optionally add the five `SMTP_` lines from `.env.production.example` too
 ./scripts/deploy.sh
 ```
 
-It backs up, applies the two new migrations, and at the end prints
-`Password recovery by email: on` or `OFF`.
+It backs up, applies the new migrations (three, counting Phase 9g's), and at
+the end prints `Password recovery by email: on` or `OFF`.
+
+Phase 9g needs nothing extra: `PLATFORM_OWNER_EMAIL` is already required. A
+reset link you (the platform owner) made before updating stops working.
 
 ## If you forget your own password (platform owner)
 
 Nobody can reset the platform owner's password from the dashboard, so there
-is a script for it on the server:
+is a script for it on the server. It works only for the account whose email
+is `PLATFORM_OWNER_EMAIL` in `.env.production`, and refuses any other email:
 
 ```bash
 cd /opt/fieldnotes
 ./scripts/reset-owner-password.sh
 ```
 
-It asks for your platform owner email, then the new password twice. Nothing
+It asks for your platform owner email (exactly the one in
+`PLATFORM_OWNER_EMAIL`), then the new password twice. Nothing
 appears while you type the password; that's on purpose. It signs you out
 everywhere and writes "Reset on the server (owner recovery script)" in the
 password reset record (your Account page shows it). The api container must
@@ -286,10 +291,14 @@ Everyone else who forgets a password:
   presses **Reset link** next to their name, then sends them the link (it
   works once, for 24 hours). This works only if the lead leads every project
   that person is in.
-- **anyone**, including research leads: you (the platform owner) open
-  **Accounts**, the person, and make a reset link or set a new password.
-- with the `SMTP_` settings filled in: **Forgot password?** on the sign-in page
-  emails them a link (works for 1 hour).
+- with the `SMTP_` settings filled in, **anyone**: **Forgot password?** on the
+  sign-in page emails them a link (works for 1 hour). You (the platform owner)
+  can also press **Send reset email** on their page under **Accounts**: the same
+  email goes to their own address. You never see the link, and they see that
+  you asked.
+- you can't make links or set anyone's password yourself. Without email,
+  research leads (and people in projects with different leads) can't recover a
+  forgotten password, so set up email before you rely on the server.
 
 ## Useful commands
 

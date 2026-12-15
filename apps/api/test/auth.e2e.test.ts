@@ -2,12 +2,12 @@ import { JwtService } from '@nestjs/jwt';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { authResponseSchema, meResponseSchema, publicUserSchema } from '@fieldnotes/shared';
+import { authResponseSchema, meResponseSchema } from '@fieldnotes/shared';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { startApp } from './helpers.js';
 
 // The tests in this file run in order and build on each other:
-// register an admin -> log in -> create an enumerator -> check what each may do.
+// register an admin -> log in -> a second person signs up -> check what each may do.
 
 const admin = {
   email: 'Ada.Admin@Example.com',
@@ -132,17 +132,13 @@ describe('auth (e2e)', () => {
     });
   });
 
-  describe('POST /users', () => {
-    it('lets the platform owner create an account', async () => {
-      const res = await api()
-        .post('/users')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send(enumerator)
-        .expect(201);
-
-      const created = publicUserSchema.strict().parse(res.body);
-      expect(created.isPlatformOwner).toBe(false);
-      expect(created.email).toBe(enumerator.email);
+  // Phase 9g: nobody makes an account with a password for someone else; people sign up themselves.
+  describe('new accounts', () => {
+    it('a second person signs up themselves: not a platform owner', async () => {
+      const res = await api().post('/auth/register').send(enumerator).expect(201);
+      const body = authResponseSchema.parse(res.body);
+      expect(body.user.isPlatformOwner).toBe(false);
+      expect(body.user.email).toBe(enumerator.email);
     });
 
     it('lets the new account log in', async () => {
@@ -156,16 +152,12 @@ describe('auth (e2e)', () => {
       enumeratorToken = body.accessToken;
     });
 
-    it('returns 403 when anyone else tries to create an account there', async () => {
+    it('the platform owner has no route to make an account with a password (404)', async () => {
       await api()
         .post('/users')
-        .set('Authorization', `Bearer ${enumeratorToken}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .send({ email: 'x@example.com', password: 'whatever-pass', name: 'X' })
-        .expect(403);
-    });
-
-    it('returns 401 without a token, before looking at the body', async () => {
-      await api().post('/users').send({ invalid: true }).expect(401);
+        .expect(404);
     });
   });
 

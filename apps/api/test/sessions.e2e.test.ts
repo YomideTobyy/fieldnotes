@@ -4,8 +4,7 @@ import { authResponseSchema, type AuthResponse } from '@fieldnotes/shared';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { UsersService } from '../src/users/users.service.js';
-import { startApp } from './helpers.js';
+import { startApp, insertUser } from './helpers.js';
 
 const email = 'field.worker@example.com';
 const password = 'field-worker-password';
@@ -27,7 +26,7 @@ describe('sessions and refresh tokens (e2e)', () => {
   beforeAll(async () => {
     app = await startApp();
     prisma = app.get(PrismaService);
-    await app.get(UsersService).create({ email, password, name: 'Field Worker' });
+    await insertUser(app, { email, password, name: 'Field Worker' });
   });
 
   afterAll(async () => {

@@ -28,16 +28,20 @@ function mailerOrThrow(deps: EmailDeps): { mailer: Mailer; publicWebUrl: string 
 }
 
 /**
- * "Forgot password?": makes a one-hour, one-time link and emails it. The
- * token is made here, not in the API, so it never waits in Redis; the job
- * carries only the account id. Older unused links of the account stop working.
+ * "Forgot password?", or the platform owner's "Send reset email" (Phase 9g):
+ * makes a one-hour, one-time link and emails it to the account's own address.
+ * The token is made here, not in the API, so it never waits in Redis and the
+ * platform owner never sees it; the job carries only account ids. Older
+ * emailed links of the account stop working.
  */
 export function passwordResetEmailJob(deps: EmailDeps) {
   return defineJob({
     schema: passwordResetEmailJobSchema,
 
-    async run({ userId }, { log }) {
+    async run({ userId, requestedById }, { log }) {
       const { mailer, publicWebUrl } = mailerOrThrow(deps);
+      // Asked for by the platform owner: the API has already recorded who asked.
+      const method = requestedById ? 'OWNER_EMAIL' : 'EMAIL';
       const user = await deps.db.user.findUnique({ where: { id: userId }, select: { email: true, name: true, isActive: true } });
       if (!user?.isActive) {
         log.info(`password reset email: account ${userId} is gone or deactivated, nothing sent`);
@@ -48,16 +52,17 @@ export function passwordResetEmailJob(deps: EmailDeps) {
         // Replaces an older emailed link only: a link a research lead or the
         // platform owner just handed over keeps working, so a stranger who
         // knows the address can't cancel it by asking for emails (Phase 9 review).
-        await tx.passwordResetToken.deleteMany({ where: { userId, usedAt: null, method: 'EMAIL' } });
+        await tx.passwordResetToken.deleteMany({ where: { userId, usedAt: null, method: { in: ['EMAIL', 'OWNER_EMAIL'] } } });
         await tx.passwordResetToken.create({
           data: {
             userId,
             tokenHash: hashResetToken(token),
-            method: 'EMAIL',
+            method,
+            createdById: requestedById ?? null,
             expiresAt: new Date(Date.now() + EMAIL_RESET_LINK_MINUTES * 60_000),
           },
         });
-        await tx.passwordResetAudit.create({ data: { event: 'LINK_CREATED', method: 'EMAIL', targetId: userId } });
+        if (!requestedById) await tx.passwordResetAudit.create({ data: { event: 'LINK_CREATED', method: 'EMAIL', targetId: userId } });
       });
       const message = passwordResetEmail({
         name: user.name,

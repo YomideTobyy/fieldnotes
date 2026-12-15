@@ -7,6 +7,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/configure-app.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { ProjectsService } from '../src/projects/projects.service.js';
+import { PasswordService } from '../src/users/password.service.js';
 import { UsersService } from '../src/users/users.service.js';
 
 /**
@@ -32,13 +33,26 @@ export interface TestAccount {
 
 const password = 'test-password-123';
 
+/**
+ * Puts an account straight into the database (tests only). The API itself
+ * has no route for this: people sign up themselves (Phase 9g removed the
+ * platform owner's "new account with a password").
+ */
+export async function insertUser(
+  app: NestExpressApplication,
+  input: { email: string; password: string; name: string; isPlatformOwner?: boolean },
+) {
+  const { password: plain, ...rest } = input;
+  return app.get(UsersService).insert({ ...rest, passwordHash: await app.get(PasswordService).hash(plain) });
+}
+
 /** Creates an account directly (no project) and signs it in over HTTP. */
 export async function createAccount(
   app: NestExpressApplication,
   name = 'Test account',
   email = `account-${randomUUID().slice(0, 8)}@example.com`,
 ): Promise<TestAccount> {
-  const user = await app.get(UsersService).create({ email, password, name });
+  const user = await insertUser(app, { email, password, name });
   const res = await request(app.getHttpServer()).post('/auth/login').send({ email, password }).expect(200);
   return { id: user.id, email, token: res.body.accessToken as string, projectId: '' };
 }

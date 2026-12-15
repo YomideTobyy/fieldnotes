@@ -326,6 +326,7 @@ try {
     $r = Invoke-Api GET '/auth/recovery-options'
     $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
     $forgot = Invoke-Api POST '/auth/forgot-password' @{ email = 'nobody.here@example.com' }
+    $script:emailOn = ($r.Json.email -eq $true)
     if ($r.Json.email -eq $true) {
       if ($forgot.Status -ne 202) { return "email is on, but forgot-password gave HTTP $($forgot.Status)" }
       $script:stepNote = 'Password recovery by email: ON (SMTP settings are set)'
@@ -380,10 +381,11 @@ try {
     $true
   }
 
-  Step 'Create a field worker account (the platform owner manages accounts)' {
-    $r = Invoke-Api POST '/users' @{ email = $enumEmail; password = $enumPassword; name = 'Smoke Enumerator' } $admin.accessToken
+  Step 'A field worker signs up themselves (nobody else ever chooses their password)' {
+    $r = Invoke-Api POST '/auth/register' @{ email = $enumEmail; password = $enumPassword; name = 'Smoke Enumerator' }
     $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
-    $script:enumId = $r.Json.id
+    if ($r.Json.user.isPlatformOwner) { return 'a second account became platform owner' }
+    $script:enumId = $r.Json.user.id
     $true
   }
   $enumId = $script:enumId
@@ -589,6 +591,35 @@ try {
       }
     }
     $script:stepNote = "$($paths.Count) routes x 2 people, all 404"
+    $true
+  }
+
+  Step "The platform owner: no way to set or reset anyone's password, and their own pages show nothing of project B" {
+    $before = Invoke-Api POST '/auth/login' @{ email = 'smoke.workerb@example.com'; password = 'smoke-worker-b-password-1' }
+    $ok = Expect $before 200; if ($ok -ne $true) { return "B's field worker signing in: $ok" }
+    $id = $workerB.user.id
+    $made = Invoke-Api POST '/users' @{ email = 'planted@example.com'; password = 'planted-password-1'; name = 'Planted' } $admin.accessToken
+    if ($made.Status -ne 404) { return "making an account with a password: HTTP $($made.Status)" }
+    $set = Invoke-Api POST "/users/$id/reset-password" @{ password = 'planted-password-1' } $admin.accessToken
+    if ($set.Status -ne 404) { return "setting a password: HTTP $($set.Status)" }
+    $link = Invoke-Api POST "/users/$id/reset-link" $null $admin.accessToken
+    if ($link.Status -ne 404) { return "making a reset link: HTTP $($link.Status)" }
+    if ($script:emailOn) {
+      # Not sent here (it would email a made-up address); the API tests cover it.
+      $note = 'Send reset email: available (email is on), not sent by the smoke test'
+    } else {
+      $mail = Invoke-Api POST "/users/$id/send-reset-email" $null $admin.accessToken
+      if ($mail.Status -ne 409) { return "Send reset email while email is off: HTTP $($mail.Status)" }
+      $note = 'Send reset email: refused while email is off'
+    }
+    foreach ($path in @('/users', "/users/$id/password-resets", "/users/$($leadB.user.id)/password-resets", '/projects', '/sync/forms')) {
+      $r = Invoke-Api GET $path $null $admin.accessToken
+      $ok = Expect $r 200; if ($ok -ne $true) { return "GET $($path): $ok" }
+      if ($r.Text -match 'B confidential|B secret|Smoke project B' -or $r.Text.Contains($projectB)) { return "GET $path showed something of project B" }
+    }
+    $after = Invoke-Api POST '/auth/login' @{ email = 'smoke.workerb@example.com'; password = 'smoke-worker-b-password-1' }
+    $ok = Expect $after 200; if ($ok -ne $true) { return "B's field worker after: $ok" }
+    $script:stepNote = $note
     $true
   }
 
