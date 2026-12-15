@@ -1,0 +1,85 @@
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import type { ApiClient, ApiReply } from './api';
+import { checkResetLink, makeLeadResetLink, makeOwnerResetLink, resetWithLink } from './reset-commands';
+
+const resetToken = 'T'.repeat(40) + '-_x';
+
+function fakeApi(reply: ApiReply) {
+  const calls: unknown[][] = [];
+  const record = async (...args: unknown[]) => {
+    calls.push(args.filter((a) => a !== undefined));
+    return reply;
+  };
+  const api = {
+    send: (method: string, path: string, _token: string, body?: unknown) => record(method, path, body),
+    publicPost: (path: string, body: unknown, ip: string | null) => record('PUBLIC', path, body, ip),
+  } as unknown as ApiClient;
+  return { api, calls };
+}
+
+describe('reset links in the dashboard (Phase 9)', () => {
+  it('turns the API token into a link on the dashboard, with the token after "#"', async () => {
+    const projectId = randomUUID();
+    const userId = randomUUID();
+    const expiresAt = new Date().toISOString();
+    const { api, calls } = fakeApi({ status: 201, body: { token: resetToken, expiresAt } });
+    expect(await makeLeadResetLink(api, 't', projectId, userId, 'https://fieldnotes.example.org')).toEqual({
+      ok: true,
+      url: `https://fieldnotes.example.org/reset-password#token=${resetToken}`,
+      expiresAt,
+    });
+    expect(calls).toEqual([['POST', `/projects/${projectId}/members/${userId}/reset-link`]]);
+
+    const owner = fakeApi({ status: 201, body: { token: resetToken, expiresAt } });
+    expect(await makeOwnerResetLink(owner.api, 't', userId, 'http://localhost:3001')).toMatchObject({ ok: true });
+    expect(owner.calls).toEqual([['POST', `/users/${userId}/reset-link`]]);
+  });
+
+  it("passes on the API's refusal (the other-project rule), and sends nothing for odd ids", async () => {
+    const refused = fakeApi({
+      status: 403,
+      body: { message: 'This person is also in another project; they must use email recovery or ask the platform owner.' },
+    });
+    expect(await makeLeadResetLink(refused.api, 't', randomUUID(), randomUUID(), 'https://x.example.org')).toMatchObject({
+      ok: false,
+      message: /also in another project/,
+    });
+    const odd = fakeApi({ status: 201, body: {} });
+    expect((await makeLeadResetLink(odd.api, 't', '../users', randomUUID(), 'https://x.example.org')).ok).toBe(false);
+    expect(odd.calls).toEqual([]);
+  });
+
+  it('checks a link, passing on the visitor address; anything odd is "not valid"', async () => {
+    const good = fakeApi({ status: 200, body: { valid: true, email: 'eno@example.com', expiresAt: new Date().toISOString() } });
+    expect(await checkResetLink(good.api, resetToken, '203.0.113.9')).toMatchObject({ valid: true, email: 'eno@example.com' });
+    expect(good.calls).toEqual([['PUBLIC', '/auth/reset-password/check', { token: resetToken }, '203.0.113.9']]);
+
+    const none = fakeApi({ status: 200, body: { valid: true } });
+    expect(await checkResetLink(none.api, 'cut-off', null)).toEqual({ valid: false });
+    expect(none.calls).toEqual([]);
+    expect(await checkResetLink(none.api, resetToken, null)).toEqual({ valid: false }); // malformed answer
+    expect(await checkResetLink(fakeApi({ status: 429, body: {} }).api, resetToken, null)).toBe('rate_limited');
+  });
+
+  it('chooses a new password: rules and repeat checked before sending', async () => {
+    const { api, calls } = fakeApi({ status: 204, body: null });
+    expect(await resetWithLink(api, resetToken, { password: 'short', repeatPassword: 'short' }, null)).toMatchObject({
+      ok: false,
+      issues: [{ path: 'password' }],
+    });
+    expect(await resetWithLink(api, resetToken, { password: 'long-enough-1', repeatPassword: 'long-enough-2' }, null)).toMatchObject({
+      ok: false,
+      issues: [{ path: 'repeatPassword' }],
+    });
+    expect(calls).toEqual([]);
+    expect(await resetWithLink(api, resetToken, { password: 'long-enough-1', repeatPassword: 'long-enough-1' }, '198.51.100.7')).toEqual({ ok: true });
+    expect(calls).toEqual([['PUBLIC', '/auth/reset-password', { token: resetToken, password: 'long-enough-1' }, '198.51.100.7']]);
+
+    const used = fakeApi({ status: 400, body: { message: 'This link has expired or was already used. Ask for a new one.' } });
+    expect(await resetWithLink(used.api, resetToken, { password: 'long-enough-1', repeatPassword: 'long-enough-1' }, null)).toMatchObject({
+      ok: false,
+      message: /expired or was already used/,
+    });
+  });
+});

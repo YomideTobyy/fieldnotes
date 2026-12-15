@@ -1,10 +1,14 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import type { ResetLinkResult } from '../../../components/reset-link-button';
 import { loginPageUrl } from '../../../lib/auth-flow';
+import { dashboardAddress } from '../../../lib/dashboard-address';
 import type { CommandResult } from '../../../lib/form-commands';
 import * as commands from '../../../lib/project-commands';
+import { makeLeadResetLink } from '../../../lib/reset-commands';
 import { requireUser, services } from '../../../lib/server';
 
 // Server actions for projects. Each checks the session itself, the commands
@@ -91,4 +95,12 @@ export async function setPrefixAction(
 export async function removeMemberAction(projectId: string, userId: string) {
   const { accessToken } = await requireUser();
   return settle(await commands.removeMember(services().api, accessToken, projectId, userId));
+}
+
+/** Phase 9: a one-time password reset link for a field worker (shown once). */
+export async function leadResetLinkAction(projectId: string, userId: string): Promise<ResetLinkResult> {
+  const { accessToken } = await requireUser();
+  const result = await makeLeadResetLink(services().api, accessToken, projectId, userId, dashboardAddress(await headers()));
+  if (!result.ok && 'sessionEnded' in result) redirect(loginPageUrl('expired'));
+  return result.ok ? { ok: true, url: result.url, expiresAt: result.expiresAt } : { ok: false, message: 'message' in result ? result.message : '' };
 }

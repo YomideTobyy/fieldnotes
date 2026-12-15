@@ -1,11 +1,13 @@
-import type { PublicUser } from '@fieldnotes/shared';
+import type { PasswordResetAuditEntry, PublicUser } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { ActionButton } from '../../../../components/action-button';
+import { PasswordResetRecord } from '../../../../components/password-reset-record';
+import { ResetLinkButton } from '../../../../components/reset-link-button';
 import { when } from '../../../../lib/format';
 import { load, requireAdmin } from '../../../../lib/server';
-import { setActiveAction } from '../actions';
+import { ownerResetLinkAction, setActiveAction } from '../actions';
 import { EditUserForm, ResetPasswordForm } from './user-forms';
 
 export default async function UserPage({
@@ -24,6 +26,7 @@ export default async function UserPage({
   const user = users.find((u) => u.id === id.toLowerCase());
   if (!user) notFound();
   const isMe = user.id === me.id;
+  const record = await load<PasswordResetAuditEntry[]>(`/users/${user.id}/password-resets`, accessToken);
 
   return (
     <>
@@ -51,7 +54,21 @@ export default async function UserPage({
       <EditUserForm userId={user.id} name={user.name} />
 
       <h2>Password</h2>
-      <ResetPasswordForm userId={user.id} />
+      {isMe ? (
+        <p className="muted">To change your own password, use your <Link href="/account">Account page</Link>.</p>
+      ) : (
+        <>
+          <p className="muted">
+            Best: make a one-time link and send it to them, so they choose their own password. Or set one yourself and
+            tell them. Either way they are signed out everywhere, and it is recorded that you did it (they see it on
+            their Account page).
+          </p>
+          {user.isActive && <ResetLinkButton who={user.name} run={ownerResetLinkAction.bind(null, user.id)} />}
+          <ResetPasswordForm userId={user.id} />
+        </>
+      )}
+      <h3>Password reset record</h3>
+      <PasswordResetRecord entries={record} empty="No password resets for this account." />
 
       <h2>Access</h2>
       {isMe ? (

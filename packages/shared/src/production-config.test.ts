@@ -38,7 +38,7 @@ describe('production settings', () => {
   it('accepts a complete production setup', () => {
     expect(apiProductionProblems(good)).toEqual([]);
     expect(workerProductionProblems({ ...good, OPENAI_API_KEY: '' })).toEqual([]);
-    expect(webProductionProblems({ ...good, API_URL: 'http://api:3000' })).toEqual([]);
+    expect(webProductionProblems({ ...good, API_URL: 'http://api:3000', PUBLIC_WEB_URL: 'https://fieldnotes.example.org' })).toEqual([]);
   });
 
   it('the API refuses placeholders, missing passwords, no owner email, no proxy setting, http origins', () => {
@@ -63,6 +63,11 @@ describe('production settings', () => {
   });
 
   it('the dashboard needs the API address, a Redis password and secure cookies', () => {
-    expect(paths(webProductionProblems({ REDIS_URL: 'redis://redis:6379', COOKIE_SECURE: 'false' }))).toEqual(['API_URL', 'REDIS_URL', 'COOKIE_SECURE']);
+    expect(paths(webProductionProblems({ REDIS_URL: 'redis://redis:6379', COOKIE_SECURE: 'false' }))).toEqual(['API_URL', 'REDIS_URL', 'PUBLIC_WEB_URL', 'COOKIE_SECURE']);
+  });
+
+  it('the dashboard needs its own https:// address for reset links (Phase 9)', () => {
+    const web = { ...good, API_URL: 'http://api:3000' };
+    expect(paths(webProductionProblems({ ...web, PUBLIC_WEB_URL: 'http://fieldnotes.example.org' }))).toEqual(['PUBLIC_WEB_URL']);
   });
 });

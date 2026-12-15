@@ -177,6 +177,8 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       # Shown on the Team page: the address field workers type in the app.
       PUBLIC_API_URL: ${PUBLIC_API_URL:-}
+      # The dashboard's own address: password reset links point here (Phase 9).
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-}
       NODE_OPTIONS: --max-old-space-size=384
     ports:
       - "127.0.0.1:${WEB_HOST_PORT:-3102}:3001"

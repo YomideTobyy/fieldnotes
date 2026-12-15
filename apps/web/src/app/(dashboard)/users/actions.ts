@@ -1,8 +1,12 @@
 'use server';
 
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import type { ResetLinkResult } from '../../../components/reset-link-button';
 import { loginPageUrl } from '../../../lib/auth-flow';
+import { dashboardAddress } from '../../../lib/dashboard-address';
 import type { CommandResult } from '../../../lib/form-commands';
+import { makeOwnerResetLink } from '../../../lib/reset-commands';
 import { requireAdmin, services } from '../../../lib/server';
 import * as commands from '../../../lib/user-commands';
 
@@ -54,4 +58,12 @@ export async function resetPasswordAction(userId: string, _previous: UserFormSta
 export async function setActiveAction(userId: string, active: boolean) {
   const { accessToken } = await requireAdmin();
   return settle(await commands.setActive(services().api, accessToken, userId, active));
+}
+
+/** Phase 9: a one-time password reset link for any account (shown once; recorded). */
+export async function ownerResetLinkAction(userId: string): Promise<ResetLinkResult> {
+  const { accessToken } = await requireAdmin();
+  const result = await makeOwnerResetLink(services().api, accessToken, userId, dashboardAddress(await headers()));
+  if (!result.ok && 'sessionEnded' in result) redirect(loginPageUrl('expired'));
+  return result.ok ? { ok: true, url: result.url, expiresAt: result.expiresAt } : { ok: false, message: 'message' in result ? result.message : '' };
 }

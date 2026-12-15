@@ -1,0 +1,91 @@
+import {
+  newPasswordSchema,
+  resetLinkResponseSchema,
+  resetLinkUrl,
+  resetTokenSchema,
+  resetTokenStatusSchema,
+  type ResetTokenStatus,
+} from '@fieldnotes/shared';
+import { z } from 'zod';
+import type { ApiClient, ApiReply } from './api';
+import { failure, type CommandResult } from './form-commands';
+
+// Password recovery without email (Phase 9), as plain functions wrapped by
+// server actions. The API makes the token; the dashboard turns it into a
+// link (its own address + "#token=..."), shown once to the person who asked.
+
+const uuid = z.uuid();
+const text = (value: unknown) => (typeof value === 'string' ? value : '');
+
+export type ResetLink = { url: string; expiresAt: string };
+
+function linkFrom(reply: ApiReply, publicWebUrl: string): CommandResult<ResetLink> {
+  if (reply.status !== 201) return failure(reply) as CommandResult<ResetLink>;
+  const made = resetLinkResponseSchema.parse(reply.body);
+  return { ok: true, url: resetLinkUrl(publicWebUrl, made.token), expiresAt: made.expiresAt };
+}
+
+/** A research lead: a link for a field worker of their project. */
+export async function makeLeadResetLink(
+  api: ApiClient,
+  token: string,
+  projectId: unknown,
+  userId: unknown,
+  publicWebUrl: string,
+): Promise<CommandResult<ResetLink>> {
+  if (!uuid.safeParse(projectId).success || !uuid.safeParse(userId).success) {
+    return { ok: false, message: 'Unknown person.', issues: [] };
+  }
+  return linkFrom(await api.send('POST', `/projects/${projectId}/members/${userId}/reset-link`, token), publicWebUrl);
+}
+
+/** The platform owner: a link for anyone. */
+export async function makeOwnerResetLink(
+  api: ApiClient,
+  token: string,
+  userId: unknown,
+  publicWebUrl: string,
+): Promise<CommandResult<ResetLink>> {
+  if (!uuid.safeParse(userId).success) return { ok: false, message: 'Unknown user.', issues: [] };
+  return linkFrom(await api.send('POST', `/users/${userId}/reset-link`, token), publicWebUrl);
+}
+
+/** Is this link still good? Anything odd counts as "no". */
+export async function checkResetLink(api: ApiClient, resetToken: unknown, clientIp: string | null): Promise<ResetTokenStatus | 'rate_limited'> {
+  const parsed = resetTokenSchema.safeParse(resetToken);
+  if (!parsed.success) return { valid: false };
+  const reply = await api.publicPost('/auth/reset-password/check', { token: parsed.data }, clientIp);
+  if (reply.status === 429) return 'rate_limited';
+  const status = resetTokenStatusSchema.safeParse(reply.body);
+  return reply.status === 200 && status.success ? status.data : { valid: false };
+}
+
+/** Chooses a new password with a link. */
+export async function resetWithLink(
+  api: ApiClient,
+  resetToken: unknown,
+  input: { password: unknown; repeatPassword: unknown },
+  clientIp: string | null,
+): Promise<CommandResult> {
+  const tokenOk = resetTokenSchema.safeParse(resetToken);
+  if (!tokenOk.success) return { ok: false, message: 'This link is not complete. Copy the whole link and try again.', issues: [] };
+  const password = newPasswordSchema.safeParse(text(input.password));
+  if (!password.success) {
+    return {
+      ok: false,
+      message: 'Please fix the problem marked below.',
+      issues: password.error.issues.map((i) => ({ path: 'password', message: i.message })),
+    };
+  }
+  if (text(input.repeatPassword) !== password.data) {
+    return {
+      ok: false,
+      message: 'Please fix the problem marked below.',
+      issues: [{ path: 'repeatPassword', message: 'The two passwords are not the same.' }],
+    };
+  }
+  const reply = await api.publicPost('/auth/reset-password', { token: tokenOk.data, password: password.data }, clientIp);
+  if (reply.status === 204) return { ok: true };
+  if (reply.status === 429) return { ok: false, message: 'Too many attempts. Please wait a few minutes and try again.', issues: [] };
+  return failure(reply);
+}

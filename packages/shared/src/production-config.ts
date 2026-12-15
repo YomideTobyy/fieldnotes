@@ -88,6 +88,12 @@ export function webProductionProblems(env: Record<string, unknown>): ProductionP
   if (publicApi && !publicApi.startsWith('https://')) {
     problems.push({ path: 'PUBLIC_API_URL', message: 'Must be https:// in production (phones would send passwords unencrypted)' });
   }
+  const publicWeb = text(env.PUBLIC_WEB_URL);
+  if (!publicWeb) {
+    problems.push({ path: 'PUBLIC_WEB_URL', message: "Required in production: the dashboard's https:// address, for password reset links" });
+  } else if (!publicWeb.startsWith('https://')) {
+    problems.push({ path: 'PUBLIC_WEB_URL', message: 'Must be https:// in production (reset links carry a secret)' });
+  }
   if (text(env.COOKIE_SECURE).toLowerCase() === 'false') {
     problems.push({ path: 'COOKIE_SECURE', message: 'Must not be false in production: the session cookie would also travel over plain HTTP' });
   }

@@ -1,10 +1,12 @@
 import { formatJoinCode, PROJECT_ROLE_LABELS, type ProjectMember } from '@fieldnotes/shared';
 import { ActionButton } from '../../../../../components/action-button';
+import { ResetLinkButton } from '../../../../../components/reset-link-button';
 import { when } from '../../../../../lib/format';
 import { webEnv } from '../../../../../lib/env';
 import { load, requireLead } from '../../../../../lib/server';
 import { PrefixForm } from './prefix-form';
 import {
+  leadResetLinkAction,
   removeMemberAction,
   replaceJoinCodeAction,
   setMemberRoleAction,
@@ -119,6 +121,9 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
                           confirmText={`Remove ${m.name} from ${project.name}? They lose access at once (their submissions stay). If joining by code is on, the code is replaced so they can't rejoin with it: share the new one with your team.`}
                           run={removeMemberAction.bind(null, project.id, m.userId)}
                         />
+                        {m.role === 'COLLECTOR' && m.isActive && m.userId !== user.id && (
+                          <ResetLinkButton who={m.name} run={leadResetLinkAction.bind(null, project.id, m.userId)} />
+                        )}
                       </>
                     )}
                   </td>
@@ -132,6 +137,11 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
         Research leads manage forms, people and the join code, and see every submission. Field workers collect
         interviews with the mobile app and see only their own. A participant prefix (e.g. TO) lets someone add
         participants in the app, numbered TO-001, TO-002...: give each person collecting data their own.
+      </p>
+      <p className="muted">
+        Forgotten password? <strong>Reset link</strong> makes a one-time link for a field worker to choose a new
+        password; you send it to them yourself. It works only for people whose every project you lead, and never for
+        research leads: they can use email recovery (if this server has it) or ask the platform owner.
       </p>
     </>
   );

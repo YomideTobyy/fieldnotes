@@ -40,6 +40,7 @@ function fakeApi(delayMs = 50) {
     get: async () => null,
     send: async () => ({ status: 500, body: null }),
     download: async () => new Response(null, { status: 500 }),
+    publicPost: async () => ({ status: 500, body: null }),
     async refresh(token) {
       calls.refresh += 1;
       await new Promise((r) => setTimeout(r, delayMs));

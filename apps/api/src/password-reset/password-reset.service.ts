@@ -1,0 +1,227 @@
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import {
+  RESET_LINK_HOURS,
+  type PasswordResetAuditEntry,
+  type PasswordResetMethod,
+  type ResetLinkResponse,
+  type ResetTokenStatus,
+} from '@fieldnotes/shared';
+import { Prisma } from '@fieldnotes/db';
+import type { Membership } from '../auth/authenticated-request.js';
+import { ipBucket } from '../auth/client-ip.js';
+import { RateLimiter } from '../auth/rate-limiter.service.js';
+import { SessionsService } from '../auth/sessions.service.js';
+import type { Env } from '../config/env.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { PasswordService } from '../users/password.service.js';
+import { ACCOUNT_CHANGES_LOCK } from '../users/users.service.js';
+
+/** How many links one person may make, and how many one account may receive, per rate-limit window. */
+const LINKS_PER_ACTOR = 20;
+const LINKS_PER_TARGET = 5;
+/** Attempts to use or check a link, per address, per window. */
+const USES_PER_IP = 20;
+const CHECKS_PER_IP = 60;
+
+/** A token is 32 random bytes: unguessable, so a fast SHA-256 hash is enough to store it (like refresh tokens). */
+export const hashResetToken = (token: string) => createHash('sha256').update(token).digest('hex');
+
+const ANOTHER_PROJECT =
+  'This person is also in another project; they must use email recovery or ask the platform owner.';
+
+/**
+ * Password recovery without email (Phase 9): one-time links made by a
+ * research lead (for a field worker) or the platform owner (for anyone),
+ * shown once to be passed on by hand, and the record of every reset.
+ *
+ * Why a lead's power is limited: an account is shared across projects. If a
+ * lead could reset the password of someone who is also in another project,
+ * the lead could sign in as them and read that other project. So a lead may
+ * only reset someone whose EVERY project is one the lead leads, and never a
+ * research lead (or the platform owner).
+ */
+@Injectable()
+export class PasswordResetService {
+  private readonly windowMs: number;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly passwords: PasswordService,
+    private readonly sessions: SessionsService,
+    private readonly limiter: RateLimiter,
+    config: ConfigService<Env, true>,
+  ) {
+    this.windowMs = config.get('RATE_LIMIT_WINDOW_MINUTES', { infer: true }) * 60_000;
+  }
+
+  /** A research lead makes a link for a field worker of their project. */
+  async createLeadLink(membership: Membership, targetId: string): Promise<ResetLinkResponse> {
+    this.limitLinks(membership.userId, targetId);
+    return this.prisma.$transaction(async (tx) => {
+      // The same lock as other member changes; re-check the lead inside it.
+      await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${membership.projectId}::uuid FOR UPDATE`;
+      const actor = await tx.projectMember.findUnique({
+        where: { projectId_userId: { projectId: membership.projectId, userId: membership.userId } },
+        select: { role: true },
+      });
+      if (actor?.role !== 'OWNER') throw new ForbiddenException('You are no longer a research lead of this project.');
+
+      const member = await tx.projectMember.findUnique({
+        where: { projectId_userId: { projectId: membership.projectId, userId: targetId } },
+        select: { user: { select: { isActive: true, isPlatformOwner: true } } },
+      });
+      if (!member) throw new NotFoundException('That person is not a member of this project.');
+      if (targetId === membership.userId) {
+        throw new BadRequestException('To change your own password, use your Account page.');
+      }
+      if (!member.user.isActive) {
+        throw new ConflictException('This account is deactivated. Ask the platform owner.');
+      }
+      if (member.user.isPlatformOwner) {
+        throw new ForbiddenException("The platform owner's password can't be reset here. They can use email recovery or the recovery script on the server.");
+      }
+      // A lead can never reset a research lead, in this project or any other.
+      const leads = await tx.projectMember.count({ where: { userId: targetId, role: 'OWNER' } });
+      if (leads > 0) {
+        throw new ForbiddenException("A research lead's password can't be reset by another research lead. They can use email recovery or ask the platform owner.");
+      }
+      // Every project of theirs must be one this lead leads.
+      const elsewhere = await tx.projectMember.count({
+        where: { userId: targetId, project: { members: { none: { userId: membership.userId, role: 'OWNER' } } } },
+      });
+      if (elsewhere > 0) throw new ForbiddenException(ANOTHER_PROJECT);
+
+      return this.issue(tx, targetId, 'LEAD_LINK', membership.userId, membership.projectId);
+    });
+  }
+
+  /** The platform owner makes a link for anyone (recorded, and shown to that person). */
+  async createOwnerLink(actorId: string, targetId: string): Promise<ResetLinkResponse> {
+    this.limitLinks(actorId, targetId);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ACCOUNT_CHANGES_LOCK}))`;
+      const actor = await tx.user.findUnique({ where: { id: actorId }, select: { isPlatformOwner: true, isActive: true } });
+      if (!actor?.isActive || !actor.isPlatformOwner) throw new ForbiddenException('You are no longer an active platform owner.');
+      const target = await tx.user.findUnique({ where: { id: targetId }, select: { isActive: true } });
+      if (!target) throw new NotFoundException(`User ${targetId} not found.`);
+      if (targetId === actorId) throw new BadRequestException('To change your own password, use your Account page.');
+      if (!target.isActive) throw new ConflictException('This account is deactivated: reactivate it first.');
+      return this.issue(tx, targetId, 'OWNER_LINK', actorId, null);
+    });
+  }
+
+  /** Is this link still good? (For the page that opens it: shows whose password it changes.) */
+  async check(token: string, ip: string): Promise<ResetTokenStatus> {
+    this.limiter.consume(`reset-check-ip:${ipBucket(ip)}`, CHECKS_PER_IP, this.windowMs, 'Too many attempts. Try again later.');
+    const found = await this.prisma.passwordResetToken.findUnique({
+      where: { tokenHash: hashResetToken(token) },
+      select: { usedAt: true, expiresAt: true, user: { select: { email: true, isActive: true } } },
+    });
+    if (!found || found.usedAt || found.expiresAt <= new Date() || !found.user.isActive) return { valid: false };
+    return { valid: true, email: found.user.email, expiresAt: found.expiresAt.toISOString() };
+  }
+
+  /**
+   * Chooses a new password with a link. The link works once: claiming it and
+   * changing the password happen in one transaction. Every sign-in of the
+   * account ends, and its other unused links stop working.
+   */
+  async useToken(token: string, password: string, ip: string): Promise<void> {
+    this.limiter.consume(`reset-use-ip:${ipBucket(ip)}`, USES_PER_IP, this.windowMs, 'Too many attempts. Try again later.');
+    const passwordHash = await this.passwords.hash(password);
+    const tokenHash = hashResetToken(token);
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.passwordResetToken.updateMany({
+        where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() }, user: { isActive: true } },
+        data: { usedAt: new Date() },
+      });
+      if (claimed.count !== 1) {
+        throw new BadRequestException('This link has expired or was already used. Ask for a new one.');
+      }
+      const link = await tx.passwordResetToken.findUniqueOrThrow({
+        where: { tokenHash },
+        select: { userId: true, method: true, createdById: true, projectId: true },
+      });
+      await tx.user.update({ where: { id: link.userId }, data: { passwordHash } });
+      await this.sessions.revokeAllForUser(link.userId, 'password_reset', tx);
+      await tx.passwordResetToken.deleteMany({ where: { userId: link.userId, usedAt: null } });
+      await tx.passwordResetAudit.create({
+        data: {
+          event: 'PASSWORD_CHANGED',
+          method: link.method,
+          actorId: link.createdById,
+          targetId: link.userId,
+          projectId: link.projectId,
+        },
+      });
+    });
+  }
+
+  /** The reset record of one account, newest first (for that person, and for the platform owner). */
+  async auditFor(targetId: string): Promise<PasswordResetAuditEntry[]> {
+    const rows = await this.prisma.passwordResetAudit.findMany({
+      where: { targetId },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      select: {
+        id: true,
+        event: true,
+        method: true,
+        createdAt: true,
+        projectId: true,
+        actor: { select: { id: true, name: true, email: true } },
+        target: { select: { id: true, name: true, email: true } },
+      },
+    });
+    const projectIds = [...new Set(rows.map((r) => r.projectId).filter((id): id is string => id !== null))];
+    const projects = projectIds.length
+      ? await this.prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true } })
+      : [];
+    const nameOf = new Map(projects.map((p) => [p.id, p.name]));
+    return rows.map((row) => ({
+      id: row.id,
+      event: row.event,
+      method: row.method,
+      createdAt: row.createdAt.toISOString(),
+      actor: row.actor,
+      target: row.target,
+      projectName: row.projectId ? (nameOf.get(row.projectId) ?? null) : null,
+    }));
+  }
+
+  private limitLinks(actorId: string, targetId: string) {
+    const message = 'Too many reset links. Try again later.';
+    this.limiter.consume(`reset-link-actor:${actorId}`, LINKS_PER_ACTOR, this.windowMs, message);
+    this.limiter.consume(`reset-link-target:${targetId}`, LINKS_PER_TARGET, this.windowMs, message);
+  }
+
+  /**
+   * Makes a new link (older unused ones for the same account stop working)
+   * and records it. Only the hash is stored; the token is returned once.
+   */
+  private async issue(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    method: PasswordResetMethod,
+    actorId: string | null,
+    projectId: string | null,
+    lifetimeMs = RESET_LINK_HOURS * 3_600_000,
+  ): Promise<ResetLinkResponse> {
+    const token = randomBytes(32).toString('base64url');
+    const expiresAt = new Date(Date.now() + lifetimeMs);
+    await tx.passwordResetToken.deleteMany({ where: { userId, usedAt: null } });
+    await tx.passwordResetToken.create({
+      data: { userId, tokenHash: hashResetToken(token), method, createdById: actorId, projectId, expiresAt },
+    });
+    await tx.passwordResetAudit.create({ data: { event: 'LINK_CREATED', method, actorId, targetId: userId, projectId } });
+    return { token, expiresAt: expiresAt.toISOString() };
+  }
+}

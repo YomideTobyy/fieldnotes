@@ -118,6 +118,7 @@ jobs:
             echo "JWT_SECRET=$(gen)"
             echo "PLATFORM_OWNER_EMAIL=ci-owner@fieldnotes.test"
             echo "PUBLIC_API_URL=https://fieldnotes-api.fieldnotes.test"
+            echo "PUBLIC_WEB_URL=https://fieldnotes.fieldnotes.test"
             echo "BACKUP_DIR=$RUNNER_TEMP/backups"
           } > .env.production
           chmod 600 .env.production

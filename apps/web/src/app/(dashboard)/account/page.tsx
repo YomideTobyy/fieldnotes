@@ -1,5 +1,6 @@
-import { PROJECT_ROLE_LABELS, type ProjectSummary } from '@fieldnotes/shared';
+import { PROJECT_ROLE_LABELS, type PasswordResetAuditEntry, type ProjectSummary } from '@fieldnotes/shared';
 import Link from 'next/link';
+import { PasswordResetRecord } from '../../../components/password-reset-record';
 import { load, requireUser } from '../../../lib/server';
 import { LeaveProjectButton, NameForm, PasswordForm, SignOutOthersForm } from './account-forms';
 
@@ -8,7 +9,10 @@ import { LeaveProjectButton, NameForm, PasswordForm, SignOutOthersForm } from '.
 
 export default async function AccountPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { user, accessToken } = await requireUser();
-  const projects = await load<ProjectSummary[]>('/projects', accessToken);
+  const [projects, resets] = await Promise.all([
+    load<ProjectSummary[]>('/projects', accessToken),
+    load<PasswordResetAuditEntry[]>('/me/password-resets', accessToken),
+  ]);
   const left = (await searchParams).left === '1';
 
   return (
@@ -62,6 +66,11 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           A project always keeps at least one research lead: if you are its only one, make someone else research lead
           on its Team page before you leave.
         </p>
+      </section>
+      <section className="card" aria-labelledby="resets-heading">
+        <h3 id="resets-heading">Password resets of your account</h3>
+        <p className="muted">Every reset of your password by someone else is listed here, with who did it. It can't be removed.</p>
+        <PasswordResetRecord entries={resets} empty="Nobody has reset your password." />
       </section>
     </>
   );

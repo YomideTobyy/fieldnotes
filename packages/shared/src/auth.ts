@@ -180,3 +180,73 @@ export const authResponseSchema = z.object({
   user: publicUserSchema,
 });
 export type AuthResponse = z.infer<typeof authResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Password recovery (Phase 9)
+// ---------------------------------------------------------------------------
+
+/** A reset link made by a research lead or the platform owner works for 24 hours. */
+export const RESET_LINK_HOURS = 24;
+/** A reset link sent by email ("Forgot password?") works for 1 hour. */
+export const EMAIL_RESET_LINK_MINUTES = 60;
+
+/** The token part of a reset link: 32 random bytes, base64url (43 characters). */
+export const resetTokenSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{43}$/, 'This link is not complete. Copy the whole link and try again.');
+
+/** Answer of the routes that make a reset link. The link itself is built by the dashboard. */
+export const resetLinkResponseSchema = z.object({
+  token: resetTokenSchema,
+  expiresAt: z.iso.datetime(),
+});
+export type ResetLinkResponse = z.infer<typeof resetLinkResponseSchema>;
+
+/** POST /auth/reset-password/check: is this link still good? */
+export const resetTokenCheckSchema = z.strictObject({ token: resetTokenSchema });
+export const resetTokenStatusSchema = z.discriminatedUnion('valid', [
+  z.object({ valid: z.literal(true), email: z.email(), expiresAt: z.iso.datetime() }),
+  z.object({ valid: z.literal(false) }),
+]);
+export type ResetTokenStatus = z.infer<typeof resetTokenStatusSchema>;
+
+/** POST /auth/reset-password: choose a new password with a link. */
+export const resetWithTokenSchema = z.strictObject({
+  token: resetTokenSchema,
+  password: newPasswordSchema,
+});
+export type ResetWithTokenInput = z.infer<typeof resetWithTokenSchema>;
+
+export const PASSWORD_RESET_METHOD_LABELS = {
+  LEAD_LINK: 'Reset link from a research lead',
+  OWNER_LINK: 'Reset link from the platform owner',
+  OWNER_SET: 'New password set by the platform owner',
+  EMAIL: 'Reset link sent by email',
+  OWNER_SCRIPT: 'Reset on the server (owner recovery script)',
+} as const;
+export type PasswordResetMethod = keyof typeof PASSWORD_RESET_METHOD_LABELS;
+
+/** One line of the reset record: who, whom, when, how. */
+export const passwordResetAuditEntrySchema = z.object({
+  id: z.uuid(),
+  event: z.enum(['LINK_CREATED', 'PASSWORD_CHANGED']),
+  method: z.enum(['LEAD_LINK', 'OWNER_LINK', 'OWNER_SET', 'EMAIL', 'OWNER_SCRIPT']),
+  createdAt: z.iso.datetime(),
+  /** Who did it; null when nobody else acted (the person by email, or the server script). */
+  actor: z.object({ id: z.uuid(), name: z.string(), email: z.email() }).nullable(),
+  target: z.object({ id: z.uuid(), name: z.string(), email: z.email() }),
+  /** The project through which a research lead acted. */
+  projectName: z.string().nullable(),
+});
+export type PasswordResetAuditEntry = z.infer<typeof passwordResetAuditEntrySchema>;
+
+/** The dashboard address of a reset link. The token is after "#", so it never reaches a server log. */
+export function resetLinkUrl(publicWebUrl: string, token: string): string {
+  return `${publicWebUrl.replace(/\/+$/, '')}/reset-password#token=${token}`;
+}
+
+/** The token from the part of a reset link after "#" (null if there is none). */
+export function tokenFromResetHash(hash: string): string | null {
+  const token = new URLSearchParams(hash.replace(/^#/, '')).get('token');
+  return token && resetTokenSchema.safeParse(token).success ? token : null;
+}

@@ -175,6 +175,8 @@ describe('project isolation (e2e)', () => {
     ['delete', `/members/${workerB.id}`],
     // Phase 9: leaving (acts on the caller only, but still only inside projects they belong to).
     ['post', '/leave'],
+    // Phase 9c: a one-time password reset link for a field worker.
+    ['post', `/members/${workerB.id}/reset-link`],
     ['get', '/forms'],
     ['post', '/forms', { title: 'Planted form' }],
     ['get', `/forms/${b.formId}`],

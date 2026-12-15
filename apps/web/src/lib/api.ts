@@ -30,6 +30,12 @@ export interface ApiClient {
   ): Promise<AuthResponse | 'email_taken' | 'rate_limited' | 'invalid'>;
   /** Any authenticated GET, parsed as JSON. null on 401. */
   get<T>(path: string, accessToken: string): Promise<T | null>;
+  /**
+   * A call that needs no sign-in (Phase 9: reset links, forgot password),
+   * passing on the visitor's address for the API's rate limits. Returns the
+   * status and body (4xx included); throws on 5xx.
+   */
+  publicPost(path: string, body: unknown, clientIp: string | null): Promise<ApiReply>;
   /** An authenticated change. Returns the status and body (4xx included); throws on 5xx. */
   send(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, accessToken: string, body?: unknown): Promise<ApiReply>;
   /**
@@ -79,6 +85,10 @@ export function createApiClient(baseUrl: string, fetchImpl: Fetch = fetch): ApiC
       if (res.status === 401 || res.status === 400) return null;
       if (!res.ok) throw new ApiUnavailableError(`Refreshing the session failed (${res.status}).`);
       return authResponseSchema.parse(await res.json());
+    },
+    async publicPost(path, body, clientIp) {
+      const res = await post(path, body, clientIp);
+      return { status: res.status, body: res.status === 204 ? null : await res.json().catch(() => null) };
     },
     async logout(refreshToken) {
       await post('/auth/logout', { refreshToken });

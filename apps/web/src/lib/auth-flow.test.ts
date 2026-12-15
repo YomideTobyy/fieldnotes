@@ -22,6 +22,7 @@ function deps(login: ApiClient['login']) {
     get: async () => null,
     send: async () => ({ status: 500, body: null }),
     download: async () => new Response(null, { status: 500 }),
+    publicPost: async () => ({ status: 500, body: null }),
   };
   const store: SessionStore = {
     create: async (a) => {

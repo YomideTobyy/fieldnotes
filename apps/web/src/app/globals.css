@@ -766,3 +766,17 @@ fieldset.kind label {
 .checklist li {
   margin: 0.4rem 0;
 }
+
+/* Phase 9: a password reset link, shown once next to a member. */
+.reset-link {
+  display: inline-block;
+  vertical-align: top;
+}
+.reset-link .notice {
+  max-width: 34rem;
+  white-space: normal;
+  text-align: left;
+}
+.reset-link input {
+  min-width: 18rem;
+}

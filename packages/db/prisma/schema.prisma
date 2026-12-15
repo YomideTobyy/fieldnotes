@@ -49,6 +49,12 @@ model User {
   participants      Participant[]
   interviews        Interview[]
   transcripts       Transcript[]
+
+  // Phase 9: password reset links and the record of every reset.
+  resetTokens        PasswordResetToken[] @relation("ResetTokensFor")
+  resetTokensMade    PasswordResetToken[] @relation("ResetTokensMade")
+  passwordResetsDone PasswordResetAudit[] @relation("PasswordResetsDone")
+  passwordResets     PasswordResetAudit[] @relation("PasswordResets")
 }
 
 // One research project. Everything (forms and through them versions,
@@ -387,4 +393,63 @@ model Transcript {
   updatedBy User      @relation(fields: [updatedById], references: [id], onDelete: Restrict)
 
   @@index([updatedById])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 9: password recovery
+// ---------------------------------------------------------------------------
+
+// How a password was reset.
+enum PasswordResetMethod {
+  LEAD_LINK // a research lead made a one-time link for a field worker (Team page)
+  OWNER_LINK // the platform owner made a one-time link (Accounts page)
+  OWNER_SET // the platform owner typed a new password (Accounts page)
+  EMAIL // "Forgot password?": a link sent by email
+  OWNER_SCRIPT // scripts/reset-owner-password.sh, run on the server
+}
+
+enum PasswordResetEvent {
+  LINK_CREATED // a link was made (or an email with one was sent)
+  PASSWORD_CHANGED // the password was actually changed
+}
+
+// A one-time link to choose a new password. Only a SHA-256 hash of the
+// token is stored (like refresh tokens): the link itself is shown once, or
+// emailed, and is never kept. It works once, until expiresAt.
+model PasswordResetToken {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  userId      String              @db.Uuid
+  tokenHash   String              @unique
+  method      PasswordResetMethod
+  // Who made the link (null for "Forgot password?" by email).
+  createdById String?             @db.Uuid
+  // The project through which a research lead made it (LEAD_LINK).
+  projectId   String?             @db.Uuid
+  createdAt   DateTime            @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime            @db.Timestamptz(3)
+  usedAt      DateTime?           @db.Timestamptz(3)
+
+  user      User  @relation("ResetTokensFor", fields: [userId], references: [id], onDelete: Cascade)
+  createdBy User? @relation("ResetTokensMade", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+}
+
+// The record of every password reset: who (actor), whom (target), when, how.
+// Append-only (a database trigger refuses updates and deletes), and accounts
+// with records can't be deleted, so nobody can hide a reset afterwards.
+model PasswordResetAudit {
+  id        String              @id @default(uuid(7)) @db.Uuid
+  event     PasswordResetEvent
+  method    PasswordResetMethod
+  // null when nobody else acted: the person themselves (email) or the server (script).
+  actorId   String?             @db.Uuid
+  targetId  String              @db.Uuid
+  projectId String?             @db.Uuid
+  createdAt DateTime            @default(now()) @db.Timestamptz(3)
+
+  actor  User? @relation("PasswordResetsDone", fields: [actorId], references: [id], onDelete: Restrict)
+  target User  @relation("PasswordResets", fields: [targetId], references: [id], onDelete: Restrict)
+
+  @@index([targetId, createdAt])
 }
