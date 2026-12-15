@@ -8,6 +8,7 @@ import {
   type AuthResponse,
   type ProjectSummary,
   type PublicUser,
+  type SignedOutElsewhere,
   type SyncFormsResponse,
   type SyncParticipant,
   type SyncSubmissionsResponseParsed,
@@ -54,6 +55,14 @@ export interface AccountDetails {
 /** Joining a project with its code: the project, or why not. */
 export type JoinProjectResult = ProjectSummary | { refused: 'no_such_code' | 'rate_limited'; message: string };
 
+/**
+ * The answer to a change to your own account (Phase 9): done, or the server's
+ * reason (with the field it is about, when there is one).
+ */
+export type AccountReply<T> =
+  | { ok: true; value: T }
+  | { ok: false; status: number; message: string; issues: { path: string; message: string }[] };
+
 export interface ApiClient {
   readonly serverUrl: string;
   login(email: string, password: string): Promise<LoginResult>;
@@ -81,6 +90,14 @@ export interface ApiClient {
    * 'rejected' (the server can't take this file: mismatch, too large, gone).
    */
   uploadRecording(accessToken: string, id: string, bytes: Uint8Array, mimeType: string): Promise<'uploaded' | 'rejected' | null>;
+  /** PATCH /me (Phase 9): your name. null: the token is not accepted. */
+  renameMe(accessToken: string, name: string): Promise<AccountReply<PublicUser> | null>;
+  /** POST /me/password: your other sign-ins end, this one stays. */
+  changePassword(accessToken: string, currentPassword: string, newPassword: string): Promise<AccountReply<SignedOutElsewhere> | null>;
+  /** POST /me/sign-out-others: every sign-in of yours except this phone's ends. */
+  signOutOthers(accessToken: string): Promise<AccountReply<SignedOutElsewhere> | null>;
+  /** POST /projects/:id/leave. */
+  leaveProject(accessToken: string, projectId: string): Promise<AccountReply<null> | null>;
 }
 
 /**
@@ -132,8 +149,47 @@ export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, tim
     return typeof body?.message === 'string' ? body.message : `The server answered ${res.status}.`;
   }
 
+  /** A change to your own account: done, refused (with the server's reason), or null when the token is not accepted. */
+  async function account<T>(
+    method: 'POST' | 'PATCH',
+    path: string,
+    accessToken: string,
+    body: unknown,
+    parse: (json: unknown) => T,
+  ): Promise<AccountReply<T> | null> {
+    const res = await call(path, {
+      method,
+      headers: { authorization: `Bearer ${accessToken}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (res.status === 401) return null;
+    if (res.ok) return { ok: true, value: parse(res.status === 204 ? null : await res.json()) };
+    const json = (await res.json().catch(() => null)) as { message?: unknown; issues?: unknown } | null;
+    const issues = Array.isArray(json?.issues)
+      ? (json.issues as unknown[]).filter(
+          (i): i is { path: string; message: string } =>
+            typeof (i as { path?: unknown })?.path === 'string' && typeof (i as { message?: unknown })?.message === 'string',
+        )
+      : [];
+    const message =
+      typeof json?.message === 'string' && json.message !== 'Validation failed'
+        ? json.message
+        : (issues[0]?.message ?? `The server answered ${res.status}.`);
+    return { ok: false, status: res.status, message, issues };
+  }
+
+  const signedOut = (json: unknown): SignedOutElsewhere => ({
+    signedOut: Number((json as { signedOut?: unknown } | null)?.signedOut ?? 0),
+  });
+
   return {
     serverUrl,
+    renameMe: (token, name) => account('PATCH', '/me', token, { name }, (json) => publicUserSchema.parse(json)),
+    changePassword: (token, currentPassword, newPassword) =>
+      account('POST', '/me/password', token, { currentPassword, newPassword }, signedOut),
+    signOutOthers: (token) => account('POST', '/me/sign-out-others', token, undefined, signedOut),
+    leaveProject: (token, projectId) =>
+      account('POST', `/projects/${encodeURIComponent(projectId)}/leave`, token, undefined, () => null),
     async login(email, password) {
       const res = await post('/auth/login', { email, password });
       if (res.status === 429) return 'rate_limited';

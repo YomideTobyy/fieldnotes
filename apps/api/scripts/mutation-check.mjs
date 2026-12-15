@@ -16,6 +16,7 @@ const absolute = (file) => resolve(apiDir, file);
 
 const isolation = ['test/isolation.e2e.test.ts'];
 const projects = ['test/projects.e2e.test.ts'];
+const account = ['test/account.e2e.test.ts'];
 
 /** [what is removed, file, text to find (must occur once), replacement, test files] */
 const mutations = [
@@ -51,6 +52,13 @@ const mutations = [
     `    const memberships = await this.prisma.projectMember.findMany({\n      where: {},`, isolation],
   ['projects: acting lead not re-checked under the lock', 'src/projects/projects.service.ts', "if (current?.role !== 'OWNER') {", 'if (false) {', projects],
   ['projects: last research lead can go', 'src/projects/projects.service.ts', '  if (others === 0) {', '  if (false) {', projects],
+  // Phase 9: your own account and leaving a project.
+  ['leave: the last research lead can leave', 'src/projects/projects.service.ts', "      if (me.role === 'OWNER') {", '      if (false) {', account],
+  ['leave route without a project check', 'src/projects/projects.controller.ts', "  @ProjectRoles('OWNER', 'COLLECTOR')\n  async leave(", '  async leave(', isolation],
+  ['password change without the current password', 'src/me/me.service.ts', 'if (!(await this.passwords.verify(row.passwordHash, input.currentPassword))) {', 'if (false) {', account],
+  ['password change keeps the other sign-ins', 'src/me/me.service.ts', "await this.sessions.revokeOthersForUser(user.id, sessionId, 'password_changed', tx)", '0', account],
+  ['password change not rate limited', 'src/me/me.service.ts', "    this.limiter.consume(key, this.failuresPerUser, this.windowMs, 'Too many wrong passwords. Try again later.');", '', account],
+  ['"other devices" sign-out also ends this sign-in', 'src/auth/sessions.service.ts', 'where: { userId, revokedAt: null, id: { not: keepSessionId } },', 'where: { userId, revokedAt: null },', account],
   ['projects: LEAD_SIGNUP not enforced', 'src/projects/projects.service.ts', 'if (!this.canCreateProjects(user)) {', 'if (false) {', projects],
   ['forms routes open to field workers', 'src/forms/forms.controller.ts', "@ProjectRoles('OWNER')\nexport class FormsController", "@ProjectRoles('OWNER', 'COLLECTOR')\nexport class FormsController", isolation],
   ['CSV export open to field workers', 'src/submissions/submissions.controller.ts', "  @ProjectRoles('OWNER')\n  async exportCsv(", '  async exportCsv(', isolation],

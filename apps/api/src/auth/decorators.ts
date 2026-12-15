@@ -35,6 +35,13 @@ export const CurrentUser = createParamDecorator(
     ctx.switchToHttp().getRequest<AuthenticatedRequest>().user,
 );
 
+/** Injects the id of the caller's session (this sign-in), as JwtAuthGuard checked it. */
+export const CurrentSessionId = createParamDecorator((_data: unknown, ctx: ExecutionContext): string => {
+  const sessionId = ctx.switchToHttp().getRequest<AuthenticatedRequest>().sessionId;
+  if (!sessionId) throw new InternalServerErrorException('No session on this request');
+  return sessionId;
+});
+
 /**
  * Injects the caller's membership of the project in the URL, as AccessGuard
  * checked it. Services take the project id from here, never from the request

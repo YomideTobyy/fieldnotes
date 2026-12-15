@@ -61,6 +61,7 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     request.user = user;
+    request.sessionId = ids.success ? ids.data.sid : undefined;
     return true;
   }
 }

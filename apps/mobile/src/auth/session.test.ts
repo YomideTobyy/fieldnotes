@@ -69,6 +69,10 @@ function fakeServer() {
     myParticipants: async () => null,
     sendInterviews: async () => null,
     uploadRecording: async () => null,
+    renameMe: async (_token, name) => ({ ok: true, value: { ...auth(1).user, name } }),
+    changePassword: async () => ({ ok: true, value: { signedOut: 0 } }),
+    signOutOthers: async () => ({ ok: true, value: { signedOut: 0 } }),
+    leaveProject: async () => ({ ok: true, value: null }),
   };
   return {
     api,

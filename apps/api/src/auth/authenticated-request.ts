@@ -13,6 +13,8 @@ export interface AuthenticatedRequest {
   params?: Record<string, string | undefined>;
   /** Set by JwtAuthGuard once the token is verified and the user is loaded. */
   user?: PublicUser;
+  /** Set by JwtAuthGuard: the session (sign-in) the access token belongs to. */
+  sessionId?: string;
   /** Set by AccessGuard on routes marked @ProjectRoles(...). */
   membership?: Membership;
 }

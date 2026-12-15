@@ -173,6 +173,8 @@ describe('project isolation (e2e)', () => {
     ['get', '/members'],
     ['patch', `/members/${ownerB.id}`, { role: 'COLLECTOR' }],
     ['delete', `/members/${workerB.id}`],
+    // Phase 9: leaving (acts on the caller only, but still only inside projects they belong to).
+    ['post', '/leave'],
     ['get', '/forms'],
     ['post', '/forms', { title: 'Planted form' }],
     ['get', `/forms/${b.formId}`],

@@ -18,7 +18,9 @@ export type SessionRevokedReason =
   | 'logout'
   | 'reuse_detected'
   | 'user_deactivated'
-  | 'password_reset';
+  | 'password_reset'
+  | 'password_changed'
+  | 'signed_out_elsewhere';
 
 /**
  * Sessions and refresh tokens.
@@ -128,6 +130,23 @@ export class SessionsService {
       where: { userId, revokedAt: null },
       data: { revokedAt: new Date(), revokedReason: reason },
     });
+  }
+
+  /**
+   * Revokes every active session of a user except one (the sign-in making the
+   * request), e.g. "sign out of all other devices". Returns how many ended.
+   */
+  async revokeOthersForUser(
+    userId: string,
+    keepSessionId: string,
+    reason: SessionRevokedReason,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<number> {
+    const { count } = await db.session.updateMany({
+      where: { userId, revokedAt: null, id: { not: keepSessionId } },
+      data: { revokedAt: new Date(), revokedReason: reason },
+    });
+    return count;
   }
 
   /**

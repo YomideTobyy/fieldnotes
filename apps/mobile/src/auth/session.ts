@@ -1,6 +1,7 @@
-import { joinProjectSchema, registerSchema, type AuthResponse, type ProjectSummary, type PublicUser } from '@fieldnotes/shared';
+import { joinProjectSchema, registerSchema, updateMeSchema, type AuthResponse, type ProjectSummary, type PublicUser } from '@fieldnotes/shared';
 import { z } from 'zod';
 import { normalizeServerUrl, OfflineError, type AccountDetails, type ApiClient } from '../api/client';
+import { runAccountCall, type AccountOutcome } from './account';
 import type { KeyValueStore } from './storage';
 
 // The phone's session: who is signed in, to which server, and their tokens.
@@ -107,6 +108,8 @@ export interface Session {
   signUp(serverAddress: string, details: AccountDetails): Promise<SignInResult>;
   /** Joins a project with its code (as a field worker). Needs a connection. */
   joinProject(code: string): Promise<JoinProjectOutcome>;
+  /** Changes your name on the server, then here (Phase 9). Needs a connection. */
+  rename(name: string): Promise<AccountOutcome<string>>;
   /** The server address used last time, if any (to pre-fill the screens). */
   lastServer(): Promise<string | null>;
   /**
@@ -285,6 +288,23 @@ export function createSession(deps: {
           : { ok: false, title: 'No project has this code', detail: "Check the code with your research lead. Codes can be replaced, so it may have changed." };
       }
       return { ok: true, project: result };
+    },
+
+    async rename(name) {
+      const parsed = updateMeSchema.safeParse({ name });
+      if (!parsed.success) {
+        return { ok: false, title: parsed.error.issues[0]!.message, detail: 'Please type your name.', field: 'name' };
+      }
+      const result = await runAccountCall(
+        () => session.authorized((api, token) => api.renameMe(token, parsed.data.name)),
+        'Changing your name',
+      );
+      if (!result.ok) return result;
+      if (stored) {
+        await save({ ...stored, user: { ...stored.user, name: result.value.name } });
+        setState({ status: 'signed_in', serverUrl: stored.serverUrl, user: stored.user });
+      }
+      return { ok: true, value: result.value.name };
     },
 
     async lastServer() {

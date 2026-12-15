@@ -99,6 +99,14 @@ export class ProjectsController {
     return this.projects.updateMember(membership, userId.toLowerCase(), body);
   }
 
+  /** Leaves the project (Phase 9). The last research lead can't leave. */
+  @Post(':projectId/leave')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ProjectRoles('OWNER', 'COLLECTOR')
+  async leave(@CurrentMembership() membership: Membership): Promise<void> {
+    await this.projects.leave(membership);
+  }
+
   /**
    * Removes someone from the project. The last research lead can't be
    * removed. Says whether the join code was replaced (so they can't rejoin).

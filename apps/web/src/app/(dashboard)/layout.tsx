@@ -18,7 +18,9 @@ export default async function DashboardLayout({ children }: { children: ReactNod
           {user.isPlatformOwner && <a href="/users">Accounts</a>}
         </nav>
         <ProjectSwitcher projects={projects} />
-        <span className="muted">{user.name}</span>
+        <a href="/account" className="muted" title="Your account: name, password, devices, projects">
+          {user.name}
+        </a>
         <form method="post" action="/auth/logout">
           <button className="button secondary" type="submit">
             Sign out

@@ -112,6 +112,33 @@ export const resetPasswordSchema = z.strictObject({
 });
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 
+/** PATCH /me (Phase 9): your own name. */
+export const updateMeSchema = z.strictObject({
+  name: nameSchema,
+});
+export type UpdateMeInput = z.infer<typeof updateMeSchema>;
+
+/**
+ * POST /me/password (Phase 9). The current password proves it is really you
+ * (not someone at a computer you left signed in); the new one follows the
+ * same rules as signing up.
+ */
+export const changePasswordSchema = z
+  .strictObject({
+    currentPassword: z.string().min(1, 'Required').max(PASSWORD_MAX_LENGTH),
+    newPassword: newPasswordSchema,
+  })
+  .refine((input) => input.newPassword !== input.currentPassword, {
+    path: ['newPassword'],
+    message: 'Choose a password different from your current one.',
+  });
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
+/** Answer of POST /me/password and POST /me/sign-out-others: how many other sign-ins were ended. */
+export interface SignedOutElsewhere {
+  signedOut: number;
+}
+
 /** POST /auth/refresh and POST /auth/logout. */
 export const refreshTokenRequestSchema = z.strictObject({
   refreshToken: z.string().min(1, 'Required').max(200),

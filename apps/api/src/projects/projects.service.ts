@@ -207,6 +207,26 @@ export class ProjectsService {
   }
 
   /**
+   * Leaves the project yourself (Phase 9). Anyone may leave, except the last
+   * active research lead: a project always keeps one. What you collected stays
+   * in the project (submissions are never deleted). The join code is kept:
+   * you left by choice, and rejoining is up to the research leads' code.
+   */
+  async leave(membership: Membership): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      // The same lock as other member changes, so two leads can't both leave at once.
+      await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${membership.projectId}::uuid FOR UPDATE`;
+      const me = await findMember(tx, membership.projectId, membership.userId);
+      if (me.role === 'OWNER') {
+        await assertAnotherOwner(tx, membership.projectId, membership.userId);
+      }
+      await tx.projectMember.delete({
+        where: { projectId_userId: { projectId: membership.projectId, userId: membership.userId } },
+      });
+    });
+  }
+
+  /**
    * Joins the project whose join code this is, as a COLLECTOR. Someone who
    * already belongs keeps their role. Every attempt, right or wrong, counts
    * against the caller's IP and account, so codes can't be found by guessing.

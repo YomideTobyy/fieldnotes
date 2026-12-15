@@ -241,6 +241,11 @@ export default function Home() {
             <Text style={styles.secondaryButtonText}>Join a project</Text>
           </Pressable>
         </Link>
+        <Link href="/account" asChild>
+          <Pressable style={styles.secondaryButton} accessibilityRole="link" accessibilityLabel="Your account" testID="account-link">
+            <Text style={styles.secondaryButtonText}>Your account (name, password, devices)</Text>
+          </Pressable>
+        </Link>
         <Pressable
           style={styles.secondaryButton}
           onPress={() => void update()}
