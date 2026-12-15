@@ -15,46 +15,10 @@ import { newPasswordSchema, normalizeEmail } from '@fieldnotes/shared';
 import { z } from 'zod';
 import { PasswordService } from '../users/password.service.js';
 import { isLocalDatabase } from './local-only.js';
+import { askHidden } from './terminal-input.js';
 
 /** Easy to type: no 0/O, 1/l/I. */
 const ALPHABET = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-/** Reads a line from the terminal without showing what is typed. */
-function askHidden(question: string): Promise<string> {
-  return new Promise((resolvePromise, reject) => {
-    const input = process.stdin;
-    if (!input.isTTY) {
-      reject(new Error('--choose-password needs a terminal to type in.'));
-      return;
-    }
-    process.stdout.write(question);
-    input.setRawMode(true);
-    input.resume();
-    input.setEncoding('utf8');
-    let typed = '';
-    const onData = (chunk: string) => {
-      for (const char of chunk) {
-        if (char === '\r' || char === '\n') {
-          input.setRawMode(false);
-          input.pause();
-          input.off('data', onData);
-          process.stdout.write('\n');
-          resolvePromise(typed);
-          return;
-        }
-        if (char === '\u0003') {
-          // Ctrl+C
-          input.setRawMode(false);
-          process.stdout.write('\n');
-          process.exit(130);
-        }
-        if (char === '\u007f' || char === '\b') typed = typed.slice(0, -1);
-        else typed += char;
-      }
-    };
-    input.on('data', onData);
-  });
-}
 
 function readablePassword(): string {
   const chars = Array.from({ length: 16 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');

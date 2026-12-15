@@ -78,6 +78,14 @@ leave with Ctrl+X):
 - `LEAD_SIGNUP`: keep `closed` (only you can start projects) unless you want
   strangers to run their own studies on your server.
 - `PUBLIC_API_URL`: keep `https://fieldnotes-api.taiyeorija.com`.
+- `PUBLIC_WEB_URL`: keep `https://fieldnotes.taiyeorija.com` (password reset
+  links point there).
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`: leave
+  all five empty for now. Then "Forgot password?" by email is **off**, and
+  people ask their research lead for a reset link instead. To turn email on
+  later, fill in all five with your mail provider's details (half of them is
+  refused), run `./scripts/deploy.sh`, and press **Send test email** on the
+  dashboard's Accounts page.
 - `OPENAI_API_KEY`: empty for now (AI themes off), or your key. Every analysis
   is a paid request and sends participants' words to OpenAI: only with consent
   and ethics approval.
@@ -213,6 +221,9 @@ Do these in this order, the first time:
        app, join the project with the code, download the forms, fill in a
        survey, record a short interview, and check it appears on the dashboard.
 9. [ ] Backups: cron task added, one backup made, restore test passed (step 8).
+10. [ ] **Password recovery**: `deploy.sh` printed whether email is on. If you
+       set the `SMTP_` settings, press **Send test email** (Accounts page) and
+       check your inbox (and spam folder).
 
 ---
 
@@ -226,6 +237,33 @@ It fetches the newest `main`, builds, backs up, migrates, restarts and checks.
 If the new version isn't healthy, it starts the previous version again by
 itself and tells you.
 
+## If you forget your own password (platform owner)
+
+Nobody can reset the platform owner's password from the dashboard, so there
+is a script for it on the server:
+
+```bash
+cd /opt/fieldnotes
+./scripts/reset-owner-password.sh
+```
+
+It asks for your platform owner email, then the new password twice. Nothing
+appears while you type the password; that's on purpose. It signs you out
+everywhere and writes "Reset on the server (owner recovery script)" in the
+password reset record (your Account page shows it). The api container must
+be running.
+
+Everyone else who forgets a password:
+
+- a **field worker**: their research lead opens the project's **Team** page and
+  presses **Reset link** next to their name, then sends them the link (it
+  works once, for 24 hours). This works only if the lead leads every project
+  that person is in.
+- **anyone**, including research leads: you (the platform owner) open
+  **Accounts**, the person, and make a reset link or set a new password.
+- with the `SMTP_` settings filled in: **Forgot password?** on the sign-in page
+  emails them a link (works for 1 hour).
+
 ## Useful commands
 
 ```bash
@@ -237,6 +275,7 @@ $C logs -f web              # follow the dashboard's log (Ctrl+C to stop)
 $C restart worker           # restart one app
 ./scripts/migrate.sh        # only apply migrations (deploy.sh does it for you)
 ./scripts/backup.sh         # a backup now
+./scripts/reset-owner-password.sh   # forgot the platform owner's password
 ```
 
 Never run `prisma migrate dev`, `prisma migrate reset` or `prisma db push` on
