@@ -5,6 +5,8 @@
 //
 // Messages name the setting and the problem, never its value.
 
+import { emailConfig } from './email.js';
+
 export interface ProductionProblem {
   path: string;
   message: string;
@@ -51,6 +53,36 @@ function checkAiKeys(problems: ProductionProblem[], env: Record<string, unknown>
 }
 
 /** What is wrong with the API's settings for production (empty when nothing). */
+/**
+ * Email for password recovery (Phase 9): off is fine, half set is not. When
+ * it is on, links must be https:// and the password must be real.
+ */
+function checkEmail(problems: ProductionProblem[], env: Record<string, unknown>) {
+  const config = emailConfig(env);
+  if (config.status === 'invalid') {
+    problems.push(...config.problems);
+    return;
+  }
+  if (config.status === 'off') return;
+  if (!config.settings.publicWebUrl.startsWith('https://')) {
+    problems.push({ path: 'PUBLIC_WEB_URL', message: 'Must be https:// in production (reset links carry a secret)' });
+  }
+  // The sender may be written 'Name <address>': only the address is checked.
+  const sender = config.settings.from.match(/<([^<>]+)>/)?.[1] ?? config.settings.from;
+  const values = { SMTP_PASSWORD: config.settings.password, SMTP_USER: config.settings.user, SMTP_HOST: config.settings.host, SMTP_FROM: sender };
+  for (const [name, value] of Object.entries(values)) {
+    if (looksLikePlaceholder(value)) problems.push({ path: name, message: 'Still a placeholder: set the real value, or remove all SMTP_ settings' });
+  }
+}
+
+/** One line for the startup log: is password recovery by email on? */
+export function emailStatusLine(env: Record<string, unknown>): string {
+  const config = emailConfig(env);
+  return config.status === 'on'
+    ? `Password recovery by email: on (SMTP ${config.settings.host}:${config.settings.port}, links to ${config.settings.publicWebUrl})`
+    : 'Password recovery by email: OFF (no SMTP_ settings). Research leads and the platform owner can still make reset links.';
+}
+
 export function apiProductionProblems(env: Record<string, unknown>): ProductionProblem[] {
   const problems: ProductionProblem[] = [];
   const secret = text(env.JWT_SECRET);
@@ -67,6 +99,7 @@ export function apiProductionProblems(env: Record<string, unknown>): ProductionP
   for (const origin of text(env.CORS_ORIGINS).split(',').map((o) => o.trim()).filter(Boolean)) {
     if (!origin.startsWith('https://')) problems.push({ path: 'CORS_ORIGINS', message: 'Only https:// origins in production' });
   }
+  checkEmail(problems, env);
   return problems;
 }
 
@@ -76,6 +109,7 @@ export function workerProductionProblems(env: Record<string, unknown>): Producti
   checkConnection(problems, env, 'DATABASE_URL', 'the database');
   checkConnection(problems, env, 'REDIS_URL', 'Redis');
   checkAiKeys(problems, env);
+  checkEmail(problems, env);
   return problems;
 }
 

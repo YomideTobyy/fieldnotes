@@ -83,6 +83,13 @@ if wait_healthy 180 api worker web; then
   "${COMPOSE[@]}" ps
   note ""
   note "API health: $(curl -fsS "http://127.0.0.1:$(env_value API_HOST_PORT 3101)/health" || echo 'no answer')"
+  # Phase 9: say whether "Forgot password?" can send email.
+  recovery="$(curl -fsS "http://127.0.0.1:$(env_value API_HOST_PORT 3101)/auth/recovery-options" 2>/dev/null || true)"
+  if [[ "$recovery" == *'"email":true'* ]]; then
+    note "Password recovery by email: on. Check it once with \"Send test email\" on the Accounts page."
+  else
+    note "Password recovery by email: OFF (no SMTP_ settings). Reset links from research leads and the platform owner still work."
+  fi
   note "Deployed $after. Done."
   exit 0
 fi

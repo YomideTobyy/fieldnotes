@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { emailStatusLine } from '@fieldnotes/shared';
 import { networkInterfaces } from 'node:os';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
@@ -30,6 +31,7 @@ async function bootstrap() {
 
   await app.listen(port, host);
   console.log(`API listening on http://localhost:${port}`);
+  console.log(emailStatusLine(process.env));
   if (host === '::' || host === '0.0.0.0') {
     for (const address of networkAddresses()) {
       console.log(`  from phones on the same network: http://${address}:${port}`);

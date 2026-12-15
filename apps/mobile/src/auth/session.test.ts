@@ -73,6 +73,8 @@ function fakeServer() {
     changePassword: async () => ({ ok: true, value: { signedOut: 0 } }),
     signOutOthers: async () => ({ ok: true, value: { signedOut: 0 } }),
     leaveProject: async () => ({ ok: true, value: null }),
+    recoveryOptions: async () => ({ email: false }),
+    forgotPassword: async () => 'off',
   };
   return {
     api,

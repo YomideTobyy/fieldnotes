@@ -4,11 +4,18 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  emailConfig,
+  FORGOT_PASSWORD_ANSWER,
+  NO_EMAIL_RECOVERY,
+  normalizeEmail,
   RESET_LINK_HOURS,
+  type PublicUser,
+  type RecoveryOptions,
   type PasswordResetAuditEntry,
   type PasswordResetMethod,
   type ResetLinkResponse,
@@ -21,6 +28,7 @@ import { RateLimiter } from '../auth/rate-limiter.service.js';
 import { SessionsService } from '../auth/sessions.service.js';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { JobQueues } from '../queues/job-queues.js';
 import { PasswordService } from '../users/password.service.js';
 import { ACCOUNT_CHANGES_LOCK } from '../users/users.service.js';
 
@@ -30,6 +38,11 @@ const LINKS_PER_TARGET = 5;
 /** Attempts to use or check a link, per address, per window. */
 const USES_PER_IP = 20;
 const CHECKS_PER_IP = 60;
+/** "Forgot password?" requests per address, and emails per account, per window. */
+const FORGOT_PER_IP = 10;
+const FORGOT_PER_EMAIL = 3;
+
+const logger = new Logger('PasswordReset');
 
 /** A token is 32 random bytes: unguessable, so a fast SHA-256 hash is enough to store it (like refresh tokens). */
 export const hashResetToken = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -51,15 +64,62 @@ const ANOTHER_PROJECT =
 @Injectable()
 export class PasswordResetService {
   private readonly windowMs: number;
+  /** Phase 9d: is "Forgot password?" by email on (all SMTP_ settings set)? Public so tests can switch it. */
+  emailEnabled: boolean;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordService,
     private readonly sessions: SessionsService,
     private readonly limiter: RateLimiter,
+    private readonly queues: JobQueues,
     config: ConfigService<Env, true>,
   ) {
     this.windowMs = config.get('RATE_LIMIT_WINDOW_MINUTES', { infer: true }) * 60_000;
+    // validateEnv has already refused half a setup; here it is on or off.
+    this.emailEnabled = emailConfig(process.env).status === 'on';
+  }
+
+  recoveryOptions(): RecoveryOptions {
+    return { email: this.emailEnabled };
+  }
+
+  /**
+   * "Forgot password?" by email. The answer is the same, and comes as fast,
+   * whether or not the account exists: looking it up and queueing the email
+   * happen after the answer is decided, without waiting for them. So nobody
+   * can use this to find out who has an account.
+   */
+  forgotPassword(email: string, ip: string): { message: string } {
+    if (!this.emailEnabled) throw new NotFoundException(`Password recovery by email is off on this server. ${NO_EMAIL_RECOVERY}`);
+    // Too many from one address: refused openly (this says nothing about any account).
+    this.limiter.consume(`forgot-ip:${ipBucket(ip)}`, FORGOT_PER_IP, this.windowMs, 'Too many requests. Try again later.');
+    // Too many for one email: silently send nothing more (the answer stays the same).
+    let send = true;
+    try {
+      this.limiter.consume(`forgot-email:${normalizeEmail(email)}`, FORGOT_PER_EMAIL, this.windowMs, '');
+    } catch {
+      send = false;
+    }
+    if (send) {
+      void this.queueResetEmail(normalizeEmail(email)).catch((error: unknown) =>
+        logger.warn(`Could not queue a password reset email: ${(error as Error).message}`),
+      );
+    }
+    return { message: FORGOT_PASSWORD_ANSWER };
+  }
+
+  /** The platform owner's "Send test email", to their own address. */
+  async sendTestEmail(actor: PublicUser): Promise<{ sentTo: string }> {
+    if (!this.emailEnabled) throw new ConflictException('Email is not set up on this server (no SMTP_ settings).');
+    this.limiter.consume(`test-email:${actor.id}`, 5, this.windowMs, 'Too many test emails. Try again later.');
+    await this.queues.addTestEmail(actor.id);
+    return { sentTo: actor.email };
+  }
+
+  private async queueResetEmail(email: string): Promise<void> {
+    const user = await this.prisma.user.findUnique({ where: { email }, select: { id: true, isActive: true } });
+    if (user?.isActive) await this.queues.addPasswordResetEmail(user.id);
   }
 
   /** A research lead makes a link for a field worker of their project. */

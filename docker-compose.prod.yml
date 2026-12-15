@@ -112,6 +112,13 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
       REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      # Password recovery by email (Phase 9): all five SMTP_ settings, or none.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-}
       NODE_OPTIONS: --max-old-space-size=384
     volumes:
       - storage:/data/storage
@@ -145,10 +152,17 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       EXPORT_RETENTION_DAYS: ${EXPORT_RETENTION_DAYS:-7}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      # Password recovery by email (Phase 9): all five SMTP_ settings, or none.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-}
       NODE_OPTIONS: --max-old-space-size=576
     volumes:
       - storage:/data/storage
-    # backend: the database and queue; edge: the internet, for the AI service.
+    # backend: the database and queue; edge: the internet, for the AI service and email.
     networks: [backend, edge]
     deploy:
       resources:

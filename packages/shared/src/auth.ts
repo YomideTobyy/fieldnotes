@@ -250,3 +250,22 @@ export function tokenFromResetHash(hash: string): string | null {
   const token = new URLSearchParams(hash.replace(/^#/, '')).get('token');
   return token && resetTokenSchema.safeParse(token).success ? token : null;
 }
+
+/** GET /auth/recovery-options: what "Forgot password?" can offer on this server. */
+export const recoveryOptionsSchema = z.object({
+  /** true: a reset link can be sent by email. false: ask a research lead (or the platform owner). */
+  email: z.boolean(),
+});
+export type RecoveryOptions = z.infer<typeof recoveryOptionsSchema>;
+
+/** POST /auth/forgot-password. */
+export const forgotPasswordSchema = z.strictObject({ email: emailSchema });
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+
+/** The one answer to "Forgot password?", whether or not the account exists (so nobody can find out). */
+export const FORGOT_PASSWORD_ANSWER =
+  'If an account with this email exists, we have sent it a link to choose a new password. The link works for 1 hour. Check your spam folder too.';
+
+/** What the screens say when email recovery is off. */
+export const NO_EMAIL_RECOVERY =
+  'Ask your research lead to reset your password: they can make you a one-time link on the Team page. Research leads: ask the platform owner.';

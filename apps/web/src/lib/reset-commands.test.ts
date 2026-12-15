@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ApiClient, ApiReply } from './api';
-import { checkResetLink, makeLeadResetLink, makeOwnerResetLink, resetWithLink } from './reset-commands';
+import { checkResetLink, makeLeadResetLink, makeOwnerResetLink, requestResetEmail, resetWithLink, sendTestEmail } from './reset-commands';
 
 const resetToken = 'T'.repeat(40) + '-_x';
 
@@ -81,5 +81,27 @@ describe('reset links in the dashboard (Phase 9)', () => {
       ok: false,
       message: /expired or was already used/,
     });
+  });
+
+  it('forgot password: the same message whatever the account; only odd input, limits and "off" are reported', async () => {
+    const { api, calls } = fakeApi({ status: 202, body: { message: 'whatever the API says' } });
+    const sent = await requestResetEmail(api, ' Eno@Example.com ', '203.0.113.9');
+    expect(sent).toMatchObject({ ok: true, message: expect.stringMatching(/^If an account with this email exists/) });
+    expect(calls).toEqual([['PUBLIC', '/auth/forgot-password', { email: 'eno@example.com' }, '203.0.113.9']]);
+
+    const none = fakeApi({ status: 202, body: {} });
+    expect(await requestResetEmail(none.api, 'not an email', null)).toMatchObject({ ok: false, issues: [{ path: 'email' }] });
+    expect(none.calls).toEqual([]);
+    expect(await requestResetEmail(fakeApi({ status: 429, body: {} }).api, 'a@example.com', null)).toMatchObject({ ok: false, message: /Too many/ });
+    expect(await requestResetEmail(fakeApi({ status: 404, body: { message: 'Password recovery by email is off on this server.' } }).api, 'a@example.com', null)).toMatchObject({
+      ok: false,
+      message: /off on this server/,
+    });
+  });
+
+  it('test email: says where it went', async () => {
+    const { api, calls } = fakeApi({ status: 202, body: { sentTo: 'owner@example.org' } });
+    expect(await sendTestEmail(api, 't')).toEqual({ ok: true, sentTo: 'owner@example.org' });
+    expect(calls).toEqual([['POST', '/users/test-email']]);
   });
 });

@@ -2,12 +2,14 @@ import {
   authResponseSchema,
   projectSummarySchema,
   publicUserSchema,
+  recoveryOptionsSchema,
   syncFormsResponseSchema,
   syncParticipantsResponseSchema,
   syncSubmissionsResponseSchema,
   type AuthResponse,
   type ProjectSummary,
   type PublicUser,
+  type RecoveryOptions,
   type SignedOutElsewhere,
   type SyncFormsResponse,
   type SyncParticipant,
@@ -98,6 +100,10 @@ export interface ApiClient {
   signOutOthers(accessToken: string): Promise<AccountReply<SignedOutElsewhere> | null>;
   /** POST /projects/:id/leave. */
   leaveProject(accessToken: string, projectId: string): Promise<AccountReply<null> | null>;
+  /** GET /auth/recovery-options (Phase 9): can this server email reset links? */
+  recoveryOptions(): Promise<RecoveryOptions>;
+  /** POST /auth/forgot-password: 'sent' is the answer whether or not the account exists. */
+  forgotPassword(email: string): Promise<'sent' | 'off' | 'rate_limited'>;
 }
 
 /**
@@ -190,6 +196,18 @@ export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, tim
     signOutOthers: (token) => account('POST', '/me/sign-out-others', token, undefined, signedOut),
     leaveProject: (token, projectId) =>
       account('POST', `/projects/${encodeURIComponent(projectId)}/leave`, token, undefined, () => null),
+    async recoveryOptions() {
+      const res = await call('/auth/recovery-options', {});
+      if (!res.ok) throw new ServerError(await messageOf(res), res.status);
+      return recoveryOptionsSchema.parse(await res.json());
+    },
+    async forgotPassword(email) {
+      const res = await post('/auth/forgot-password', { email });
+      if (res.status === 202) return 'sent';
+      if (res.status === 404) return 'off';
+      if (res.status === 429) return 'rate_limited';
+      throw new ServerError(await messageOf(res), res.status);
+    },
     async login(email, password) {
       const res = await post('/auth/login', { email, password });
       if (res.status === 429) return 'rate_limited';

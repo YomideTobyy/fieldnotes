@@ -3,9 +3,14 @@ import { ConfigService } from '@nestjs/config';
 import {
   CSV_EXPORT_JOB,
   DEFAULT_JOB_OPTIONS,
+  EMAIL_JOB_OPTIONS,
+  PASSWORD_RESET_EMAIL_JOB,
   QUEUES,
+  TEST_EMAIL_JOB,
   THEME_ANALYSIS_JOB,
   type CsvExportJob,
+  type PasswordResetEmailJob,
+  type TestEmailJob,
   type ThemeAnalysisJob,
 } from '@fieldnotes/shared';
 import { Queue } from 'bullmq';
@@ -25,6 +30,7 @@ export class JobQueues implements OnModuleDestroy {
   private readonly redis: Redis;
   private readonly exports: Queue;
   private readonly analysis: Queue;
+  private readonly email: Queue;
   private lastError = '';
 
   constructor(config: ConfigService<Env, true>) {
@@ -45,9 +51,11 @@ export class JobQueues implements OnModuleDestroy {
     const prefix = config.get('QUEUE_PREFIX', { infer: true });
     this.exports = new Queue(QUEUES.exports, { connection: this.redis, prefix });
     this.analysis = new Queue(QUEUES.analysis, { connection: this.redis, prefix });
+    this.email = new Queue(QUEUES.email, { connection: this.redis, prefix });
     // Already reported by the client above.
     this.exports.on('error', () => undefined);
     this.analysis.on('error', () => undefined);
+    this.email.on('error', () => undefined);
   }
 
   /** Queues the CSV job for an export (job id = export id, so it is queued once). */
@@ -62,6 +70,18 @@ export class JobQueues implements OnModuleDestroy {
     return this.addWithin(
       this.analysis.add(THEME_ANALYSIS_JOB, data, { ...DEFAULT_JOB_OPTIONS, jobId: analysisId }),
     );
+  }
+
+  /** Phase 9: a "Forgot password?" email. Only the account id goes in the job (the worker makes the link). */
+  addPasswordResetEmail(userId: string): Promise<void> {
+    const data: PasswordResetEmailJob = { userId };
+    return this.addWithin(this.email.add(PASSWORD_RESET_EMAIL_JOB, data, EMAIL_JOB_OPTIONS));
+  }
+
+  /** Phase 9: the platform owner's test email, to their own address. */
+  addTestEmail(userId: string): Promise<void> {
+    const data: TestEmailJob = { userId };
+    return this.addWithin(this.email.add(TEST_EMAIL_JOB, data, EMAIL_JOB_OPTIONS));
   }
 
   /**
@@ -86,7 +106,7 @@ export class JobQueues implements OnModuleDestroy {
   async onModuleDestroy() {
     // Let the queues finish cleanly if Redis answers; either way, end the client.
     await Promise.race([
-      Promise.all([this.exports.close(), this.analysis.close()]).catch(() => undefined),
+      Promise.all([this.exports.close(), this.analysis.close(), this.email.close()]).catch(() => undefined),
       sleep(2_000),
     ]);
     this.redis.disconnect();

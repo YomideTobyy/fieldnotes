@@ -88,6 +88,12 @@ export default function SignIn() {
             {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>Sign in</Text>}
           </Pressable>
 
+          <Link href="/forgot-password" asChild>
+            <Pressable accessibilityRole="link" accessibilityLabel="Forgot password?">
+              <Text style={styles.link}>Forgot password?</Text>
+            </Pressable>
+          </Link>
+
           <Text style={[styles.muted, { marginTop: 16 }]}>New here? Create an account, then join your project with the code from your research lead.</Text>
           <Link href="/sign-up" asChild>
             <Pressable style={styles.secondaryButton} accessibilityRole="link" accessibilityLabel="Create an account">

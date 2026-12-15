@@ -1,4 +1,11 @@
-import { authResponseSchema, meResponseSchema, type AuthResponse, type MeResponse } from '@fieldnotes/shared';
+import {
+  authResponseSchema,
+  meResponseSchema,
+  recoveryOptionsSchema,
+  type AuthResponse,
+  type MeResponse,
+  type RecoveryOptions,
+} from '@fieldnotes/shared';
 
 // Talking to the FieldNotes API from the web server. The browser never calls
 // the API: it only talks to this server, which adds the access token here.
@@ -36,6 +43,8 @@ export interface ApiClient {
    * status and body (4xx included); throws on 5xx.
    */
   publicPost(path: string, body: unknown, clientIp: string | null): Promise<ApiReply>;
+  /** What "Forgot password?" can offer on this server (Phase 9). */
+  recoveryOptions(): Promise<RecoveryOptions>;
   /** An authenticated change. Returns the status and body (4xx included); throws on 5xx. */
   send(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, accessToken: string, body?: unknown): Promise<ApiReply>;
   /**
@@ -89,6 +98,11 @@ export function createApiClient(baseUrl: string, fetchImpl: Fetch = fetch): ApiC
     async publicPost(path, body, clientIp) {
       const res = await post(path, body, clientIp);
       return { status: res.status, body: res.status === 204 ? null : await res.json().catch(() => null) };
+    },
+    async recoveryOptions() {
+      const res = await call('/auth/recovery-options', {});
+      if (!res.ok) throw new ApiUnavailableError(`GET /auth/recovery-options answered ${res.status}.`);
+      return recoveryOptionsSchema.parse(await res.json());
     },
     async logout(refreshToken) {
       await post('/auth/logout', { refreshToken });

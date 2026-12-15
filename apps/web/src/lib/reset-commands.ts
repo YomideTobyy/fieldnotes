@@ -1,4 +1,6 @@
 import {
+  FORGOT_PASSWORD_ANSWER,
+  forgotPasswordSchema,
   newPasswordSchema,
   resetLinkResponseSchema,
   resetLinkUrl,
@@ -88,4 +90,26 @@ export async function resetWithLink(
   if (reply.status === 204) return { ok: true };
   if (reply.status === 429) return { ok: false, message: 'Too many attempts. Please wait a few minutes and try again.', issues: [] };
   return failure(reply);
+}
+
+/**
+ * "Forgot password?" by email. The answer never says whether the account
+ * exists; only a missing feature or too many requests are reported.
+ */
+export async function requestResetEmail(api: ApiClient, email: unknown, clientIp: string | null): Promise<CommandResult<{ message: string }>> {
+  const parsed = forgotPasswordSchema.safeParse({ email: text(email) });
+  if (!parsed.success) {
+    return { ok: false, message: 'Please fix the problem marked below.', issues: [{ path: 'email', message: 'Type your email address.' }] };
+  }
+  const reply = await api.publicPost('/auth/forgot-password', parsed.data, clientIp);
+  if (reply.status === 202) return { ok: true, message: FORGOT_PASSWORD_ANSWER };
+  if (reply.status === 429) return { ok: false, message: 'Too many requests from here. Please wait a few minutes and try again.', issues: [] };
+  return failure(reply) as CommandResult<{ message: string }>;
+}
+
+/** The platform owner's test email (to their own address). */
+export async function sendTestEmail(api: ApiClient, token: string): Promise<CommandResult<{ sentTo: string }>> {
+  const reply = await api.send('POST', '/users/test-email', token);
+  if (reply.status !== 202) return failure(reply) as CommandResult<{ sentTo: string }>;
+  return { ok: true, sentTo: String((reply.body as { sentTo?: unknown }).sentTo ?? '') };
 }

@@ -6,7 +6,7 @@ import type { ResetLinkResult } from '../../../components/reset-link-button';
 import { loginPageUrl } from '../../../lib/auth-flow';
 import { dashboardAddress } from '../../../lib/dashboard-address';
 import type { CommandResult } from '../../../lib/form-commands';
-import { makeOwnerResetLink } from '../../../lib/reset-commands';
+import { makeOwnerResetLink, sendTestEmail } from '../../../lib/reset-commands';
 import { requireAdmin, services } from '../../../lib/server';
 import * as commands from '../../../lib/user-commands';
 
@@ -66,4 +66,13 @@ export async function ownerResetLinkAction(userId: string): Promise<ResetLinkRes
   const result = await makeOwnerResetLink(services().api, accessToken, userId, dashboardAddress(await headers()));
   if (!result.ok && 'sessionEnded' in result) redirect(loginPageUrl('expired'));
   return result.ok ? { ok: true, url: result.url, expiresAt: result.expiresAt } : { ok: false, message: 'message' in result ? result.message : '' };
+}
+
+/** Phase 9: "Send test email" (to the platform owner's own address). */
+export async function testEmailAction(): Promise<{ ok: true } | { ok: false; message: string }> {
+  const { accessToken } = await requireAdmin();
+  const result = await sendTestEmail(services().api, accessToken);
+  if (!result.ok && 'sessionEnded' in result) redirect(loginPageUrl('expired'));
+  if (result.ok) return { ok: true };
+  return { ok: false, message: 'message' in result ? result.message : '' };
 }

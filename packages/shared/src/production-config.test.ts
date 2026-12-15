@@ -4,6 +4,7 @@ import {
   isProduction,
   looksLikePlaceholder,
   webProductionProblems,
+  emailStatusLine,
   workerProductionProblems,
 } from './production-config.js';
 
@@ -69,5 +70,24 @@ describe('production settings', () => {
   it('the dashboard needs its own https:// address for reset links (Phase 9)', () => {
     const web = { ...good, API_URL: 'http://api:3000' };
     expect(paths(webProductionProblems({ ...web, PUBLIC_WEB_URL: 'http://fieldnotes.example.org' }))).toEqual(['PUBLIC_WEB_URL']);
+  });
+
+  it('email recovery (Phase 9): off is fine, half set or placeholders are refused, links must be https', () => {
+    const smtp = {
+      SMTP_HOST: 'smtp.mail.example.net',
+      SMTP_PORT: '587',
+      SMTP_USER: 'fieldnotes',
+      SMTP_PASSWORD: 'q8Zt3vK1mP0xYw7RcB5n',
+      SMTP_FROM: 'FieldNotes <no-reply@mail.example.net>',
+      PUBLIC_WEB_URL: 'https://fieldnotes.mail.example.net',
+    };
+    expect(apiProductionProblems({ ...good, ...smtp })).toEqual([]);
+    expect(workerProductionProblems({ ...good, ...smtp })).toEqual([]);
+    expect(paths(apiProductionProblems({ ...good, SMTP_HOST: 'smtp.mail.example.net' }))).toEqual(['SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM', 'PUBLIC_WEB_URL']);
+    expect(paths(workerProductionProblems({ ...good, ...smtp, SMTP_PASSWORD: 'change-me' }))).toEqual(['SMTP_PASSWORD']);
+    expect(paths(apiProductionProblems({ ...good, ...smtp, PUBLIC_WEB_URL: 'http://fieldnotes.mail.example.net' }))).toEqual(['PUBLIC_WEB_URL']);
+    expect(emailStatusLine({})).toMatch(/OFF/);
+    expect(emailStatusLine(smtp)).toMatch(/: on/);
+    expect(emailStatusLine(smtp)).not.toContain(smtp.SMTP_PASSWORD);
   });
 });

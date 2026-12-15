@@ -1,6 +1,8 @@
 import { writeFile } from 'node:fs/promises';
 import { databaseTarget, PrismaClient, prismaClientOptions } from '@fieldnotes/db';
 import { AI_PROVIDERS, createThemeModel } from './ai/index.js';
+import { emailStatusLine, isProduction } from '@fieldnotes/shared';
+import { smtpMailer } from './email/mailer.js';
 import { loadDotEnv, validateWorkerEnv } from './env.js';
 import { buildHandlers } from './jobs/index.js';
 import { consoleLogger as log } from './logger.js';
@@ -32,6 +34,9 @@ async function main() {
     log.warn(`${keyVariable} is not set: AI theme analyses will fail until it is (see .env.example)`);
   }
 
+  log.info(emailStatusLine(process.env));
+  const mailer = env.email ? smtpMailer(env.email, isProduction(process.env)) : null;
+
   const connection = { url: env.REDIS_URL };
   const running = await startWorkers({
     connection,
@@ -42,6 +47,8 @@ async function main() {
       exportsDir: env.EXPORTS_DIR,
       retentionDays: env.EXPORT_RETENTION_DAYS,
       themeModel,
+      mailer,
+      publicWebUrl: env.email?.publicWebUrl ?? null,
     }),
     log,
   });

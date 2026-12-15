@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { isProduction, workerProductionProblems } from '@fieldnotes/shared';
+import { emailConfig, isProduction, workerProductionProblems, type EmailSettings } from '@fieldnotes/shared';
 import { z } from 'zod';
 
 // The worker's settings, checked once at startup (like the API's env.ts).
@@ -67,21 +67,28 @@ export const workerEnvSchema = z.looseObject({
       .default(2),
   ),
 });
-export type WorkerEnv = z.output<typeof workerEnvSchema>;
+export type WorkerEnv = z.output<typeof workerEnvSchema> & {
+  /** Email for password recovery (Phase 9); null when no SMTP_ settings are set. */
+  email: EmailSettings | null;
+};
 
 export function validateWorkerEnv(raw: Record<string, unknown>): WorkerEnv {
   const result = workerEnvSchema.safeParse(raw);
   const production = isProduction(raw) ? workerProductionProblems(raw) : [];
-  if (!result.success || production.length > 0) {
+  // Half an email setup is refused everywhere, not only in production.
+  const email = emailConfig(raw);
+  const emailProblems = email.status === 'invalid' && !isProduction(raw) ? email.problems : [];
+  if (!result.success || production.length > 0 || emailProblems.length > 0) {
     const problems = [
       ...(result.success ? [] : result.error.issues.map((issue) => ({ path: issue.path.map(String).join('.'), message: issue.message }))),
       ...production,
+      ...emailProblems,
     ].map((p) => `  - ${p.path || '(environment)'}: ${p.message}`);
     throw new Error(
       ['Invalid worker configuration (check your .env file):', ...problems].join('\n'),
     );
   }
-  return result.data;
+  return { ...result.data, email: email.status === 'on' ? email.settings : null };
 }
 
 /**

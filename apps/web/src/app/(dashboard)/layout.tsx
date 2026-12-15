@@ -1,14 +1,19 @@
 import type { ProjectSummary } from '@fieldnotes/shared';
 import type { ReactNode } from 'react';
 import { ProjectSwitcher } from '../../components/project-switcher';
-import { load, requireUser } from '../../lib/server';
+import { EmailOffWarning } from '../../components/email-status';
+import { load, requireUser, services } from '../../lib/server';
 
 // The frame around every dashboard page: brand, the project switcher, who is
 // signed in. (Each page checks the session and its project itself as well.)
 
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
   const { user, accessToken } = await requireUser();
-  const projects = await load<ProjectSummary[]>('/projects', accessToken);
+  const [projects, recovery] = await Promise.all([
+    load<ProjectSummary[]>('/projects', accessToken),
+    // Phase 9: only the platform owner is told when email recovery is off.
+    user.isPlatformOwner ? services().api.recoveryOptions() : Promise.resolve({ email: true }),
+  ]);
   return (
     <>
       <header className="topbar">
@@ -27,7 +32,10 @@ export default async function DashboardLayout({ children }: { children: ReactNod
           </button>
         </form>
       </header>
-      <main className="content">{children}</main>
+      <main className="content">
+        {!recovery.email && <EmailOffWarning />}
+        {children}
+      </main>
     </>
   );
 }

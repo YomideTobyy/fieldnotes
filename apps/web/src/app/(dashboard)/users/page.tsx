@@ -1,14 +1,16 @@
 import type { PublicUser } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { TestEmailButton } from '../../../components/email-status';
 import { when } from '../../../lib/format';
-import { load, requireAdmin } from '../../../lib/server';
+import { load, requireAdmin, services } from '../../../lib/server';
+import { testEmailAction } from './actions';
 
 /** Every account on this server: for the platform owner only. */
 export default async function UsersPage() {
   const { user: me, accessToken } = await requireAdmin();
   if (!me.isPlatformOwner) notFound();
-  const users = await load<PublicUser[]>('/users', accessToken);
+  const [users, recovery] = await Promise.all([load<PublicUser[]>('/users', accessToken), services().api.recoveryOptions()]);
   const sorted = [...users].sort(
     (a, b) =>
       Number(b.isActive) - Number(a.isActive) ||
@@ -29,6 +31,7 @@ export default async function UsersPage() {
         rename an account, set a new password, or deactivate it: a deactivated account can no longer sign in, and its
         sessions end at once.
       </p>
+      {recovery.email && <TestEmailButton email={me.email} run={testEmailAction} />}
       <div className="card">
         <table>
           <thead>

@@ -35,6 +35,9 @@ export default async function LoginPage({
           </button>
         </form>
         <p className="muted">
+          <a href="/forgot-password">Forgot password?</a>
+        </p>
+        <p className="muted">
           New here? <a href="/signup">Create an account</a>
         </p>
       </div>

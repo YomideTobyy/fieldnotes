@@ -2,14 +2,18 @@ import type { PrismaClient } from '@fieldnotes/db';
 import {
   CSV_EXPORT_JOB,
   EXPIRE_EXPORTS_JOB,
+  PASSWORD_RESET_EMAIL_JOB,
   PING_JOB,
   QUEUES,
+  TEST_EMAIL_JOB,
   THEME_ANALYSIS_JOB,
   type QueueName,
 } from '@fieldnotes/shared';
 import type { ThemeModel } from '../ai/theme-model.js';
+import type { Mailer } from '../email/mailer.js';
 import type { QueueHandlers } from '../job-handler.js';
 import { csvExportJob } from './csv-export.js';
+import { passwordResetEmailJob, testEmailJob } from './email.js';
 import { expireExportsJob } from './expire-exports.js';
 import { pingJob } from './ping.js';
 import { themeAnalysisJob } from './theme-analysis.js';
@@ -21,10 +25,14 @@ export interface JobDeps {
   retentionDays: number;
   /** The AI step of theme analysis. */
   themeModel: ThemeModel;
+  /** Email for password recovery (Phase 9); null/absent when not configured. */
+  mailer?: Mailer | null;
+  publicWebUrl?: string | null;
 }
 
 /** Every queue the worker listens to, and the jobs it knows on each. */
 export function buildHandlers(deps: JobDeps): Record<QueueName, QueueHandlers> {
+  const email = { db: deps.db, mailer: deps.mailer ?? null, publicWebUrl: deps.publicWebUrl ?? null };
   return {
     [QUEUES.system]: {
       [PING_JOB]: pingJob,
@@ -35,6 +43,10 @@ export function buildHandlers(deps: JobDeps): Record<QueueName, QueueHandlers> {
     },
     [QUEUES.analysis]: {
       [THEME_ANALYSIS_JOB]: themeAnalysisJob(deps),
+    },
+    [QUEUES.email]: {
+      [PASSWORD_RESET_EMAIL_JOB]: passwordResetEmailJob(email),
+      [TEST_EMAIL_JOB]: testEmailJob(email),
     },
   };
 }

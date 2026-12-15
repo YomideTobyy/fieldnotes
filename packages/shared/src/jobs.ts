@@ -12,6 +12,8 @@ export const QUEUES = {
   exports: 'exports',
   /** AI theme analysis. */
   analysis: 'analysis',
+  /** Password recovery emails (Phase 9). */
+  email: 'email',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -73,3 +75,27 @@ export const themeAnalysisJobSchema = z.strictObject({
   analysisId: z.uuid(),
 });
 export type ThemeAnalysisJob = z.infer<typeof themeAnalysisJobSchema>;
+
+// --- email (Phase 9) -----------------------------------------------------------
+
+/**
+ * Emails for password recovery. The job data is only an account id: the
+ * worker reads the address from the database, and makes the reset token
+ * itself, so no address and no token ever wait in Redis.
+ */
+export const PASSWORD_RESET_EMAIL_JOB = 'password-reset-email';
+export const passwordResetEmailJobSchema = z.strictObject({ userId: z.uuid() });
+export type PasswordResetEmailJob = z.infer<typeof passwordResetEmailJobSchema>;
+
+/** The platform owner's "Send test email": sent to their own address. */
+export const TEST_EMAIL_JOB = 'test-email';
+export const testEmailJobSchema = z.strictObject({ userId: z.uuid() });
+export type TestEmailJob = z.infer<typeof testEmailJobSchema>;
+
+/** Email jobs: retried twice; finished ones are not kept. */
+export const EMAIL_JOB_OPTIONS = {
+  attempts: 3,
+  backoff: { type: 'exponential', delay: 10_000 },
+  removeOnComplete: true,
+  removeOnFail: { age: 24 * 60 * 60 },
+} as const;

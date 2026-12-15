@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { resetLinkResponseSchema } from '@fieldnotes/shared';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RateLimiter } from '../src/auth/rate-limiter.service.js';
+import { PasswordResetService } from '../src/password-reset/password-reset.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { JobQueues } from '../src/queues/job-queues.js';
 import { addMember, createAccount, createProject, startApp, type TestAccount } from './helpers.js';
 
 // Phase 9c: password recovery without email. One-time links from a research
@@ -228,6 +230,73 @@ describe('reset links (e2e)', () => {
         status = (await api().post('/auth/reset-password').send({ token: 'y'.repeat(43), password: 'whatever-pass-1' })).status;
       }
       expect(status).toBe(429);
+    });
+  });
+
+  describe('forgot password by email (Phase 9d)', () => {
+    const queued: string[] = [];
+    beforeEach(() => {
+      queued.length = 0;
+      app.get(PasswordResetService).emailEnabled = true;
+      vi.spyOn(app.get(JobQueues), 'addPasswordResetEmail').mockImplementation(async (userId) => void queued.push(userId));
+      vi.spyOn(app.get(JobQueues), 'addTestEmail').mockImplementation(async (userId) => void queued.push(`test:${userId}`));
+    });
+    afterAll(() => {
+      app.get(PasswordResetService).emailEnabled = false;
+      vi.restoreAllMocks();
+    });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+    it('off unless configured: says to ask the research lead', async () => {
+      app.get(PasswordResetService).emailEnabled = false;
+      expect((await api().get('/auth/recovery-options').expect(200)).body).toEqual({ email: false });
+      const off = await api().post('/auth/forgot-password').send({ email: 'someone@example.com' }).expect(404);
+      expect(off.body.message).toMatch(/Ask your research lead/);
+      app.get(PasswordResetService).emailEnabled = true;
+      expect((await api().get('/auth/recovery-options').expect(200)).body).toEqual({ email: true });
+    });
+
+    it('the same answer whether or not the account exists; only real, active accounts get an email', async () => {
+      const someone = await createAccount(app, 'Someone');
+      const off = await createAccount(app, 'Deactivated');
+      await prisma.user.update({ where: { id: off.id }, data: { isActive: false } });
+
+      const known = await api().post('/auth/forgot-password').send({ email: someone.email.toUpperCase() }).expect(202);
+      const unknown = await api().post('/auth/forgot-password').send({ email: 'nobody-here@example.com' }).expect(202);
+      const deactivated = await api().post('/auth/forgot-password').send({ email: off.email }).expect(202);
+      expect(unknown.body).toEqual(known.body);
+      expect(deactivated.body).toEqual(known.body);
+      await settle();
+      expect(queued).toEqual([someone.id]);
+    });
+
+    it('limits per email (silently: same answer, nothing sent) and per address (429)', async () => {
+      const someone = await createAccount(app, 'Someone');
+      for (let i = 0; i < 5; i += 1) await api().post('/auth/forgot-password').send({ email: someone.email }).expect(202);
+      await settle();
+      expect(queued).toEqual([someone.id, someone.id, someone.id]);
+
+      let status = 0;
+      for (let i = 0; i < 12 && status !== 429; i += 1) {
+        status = (await api().post('/auth/forgot-password').send({ email: `x${i}@example.com` })).status;
+      }
+      expect(status).toBe(429);
+    });
+
+    it('checks the request (an email address, nothing else)', async () => {
+      await api().post('/auth/forgot-password').send({ email: 'not-an-email' }).expect(400);
+      await api().post('/auth/forgot-password').send({ email: 'a@example.com', password: 'x' }).expect(400);
+    });
+
+    it('the platform owner can send a test email to themselves; nobody else can', async () => {
+      const platform = await createAccount(app, 'Platform owner');
+      await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
+      expect((await api().post('/users/test-email').set(as(platform)).expect(202)).body).toEqual({ sentTo: platform.email });
+      expect(queued).toEqual([`test:${platform.id}`]);
+      const lead = await createAccount(app, 'Lead');
+      await api().post('/users/test-email').set(as(lead)).expect(403);
+      app.get(PasswordResetService).emailEnabled = false;
+      await api().post('/users/test-email').set(as(platform)).expect(409);
     });
   });
 });

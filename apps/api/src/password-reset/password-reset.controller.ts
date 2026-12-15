@@ -1,6 +1,9 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Ip, Param, Post } from '@nestjs/common';
 import {
+  forgotPasswordSchema,
   resetTokenCheckSchema,
+  type ForgotPasswordInput,
+  type RecoveryOptions,
   resetWithTokenSchema,
   type PasswordResetAuditEntry,
   type PublicUser,
@@ -49,6 +52,32 @@ export class PasswordResetController {
   @Get('me/password-resets')
   myRecord(@CurrentUser() user: PublicUser): Promise<PasswordResetAuditEntry[]> {
     return this.resets.auditFor(user.id);
+  }
+
+  /** What "Forgot password?" can offer here: email, or "ask your research lead". */
+  @Public()
+  @Get('auth/recovery-options')
+  recoveryOptions(): RecoveryOptions {
+    return this.resets.recoveryOptions();
+  }
+
+  /** "Forgot password?" by email. Always the same answer (202), whether or not the account exists. */
+  @Public()
+  @Post('auth/forgot-password')
+  @HttpCode(HttpStatus.ACCEPTED)
+  forgotPassword(
+    @Ip() ip: string | undefined,
+    @Body(new ZodValidationPipe(forgotPasswordSchema)) body: ForgotPasswordInput,
+  ): { message: string } {
+    return this.resets.forgotPassword(body.email, ip ?? 'unknown');
+  }
+
+  /** The platform owner sends a test email to themselves (checks the SMTP settings). */
+  @Post('users/test-email')
+  @PlatformOwner()
+  @HttpCode(HttpStatus.ACCEPTED)
+  testEmail(@CurrentUser() actor: PublicUser): Promise<{ sentTo: string }> {
+    return this.resets.sendTestEmail(actor);
   }
 
   /** Is this link still good? (No sign-in: the link is the credential.) */
