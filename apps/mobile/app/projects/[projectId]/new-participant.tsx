@@ -8,6 +8,7 @@ import { useDb, useForms } from '../../../src/forms/forms-context';
 import { todayIso } from '../../../src/interviews/answer-text';
 import { useInterviews } from '../../../src/interviews/interviews-context';
 import { addParticipant, nextParticipantCode } from '../../../src/participants/participant-store';
+import { missingPrefixHelp } from '../../../src/participants/prefix-help';
 import { Check, Field, ProblemBox } from '../../../src/ui/field';
 import { usePalette, useStyles } from '../../../src/ui/theme';
 
@@ -86,7 +87,9 @@ export default function NewParticipant() {
           New participant
         </Text>
         {!project?.participantPrefix ? (
-          <Text style={styles.text}>You need a participant prefix in this project first. Ask your research lead.</Text>
+          <Text style={styles.text} testID="no-prefix">
+            {project ? missingPrefixHelp(project.name, project.role) : 'This project is not on the phone any more.'}
+          </Text>
         ) : (
           <>
             <Text style={styles.muted}>{project.name}</Text>

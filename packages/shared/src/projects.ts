@@ -126,3 +126,29 @@ export const meResponseSchema = z.object({
   canCreateProjects: z.boolean(),
 });
 export type MeResponse = z.infer<typeof meResponseSchema>;
+
+/**
+ * A participant prefix suggested from a project's name (Phase 9): the first
+ * letter or digit of each word, up to three ("Livelihoods of migrants" -> LOM),
+ * or "RL" (research lead) when the name has none. A number is added if the
+ * prefix is already taken in the project (LOM2, LOM3...). Always valid for
+ * participantPrefixSchema (1-6 letters or digits).
+ */
+export function suggestParticipantPrefix(projectName: string, taken: Iterable<string> = []): string {
+  const used = new Set([...taken].map((p) => p.toUpperCase()));
+  const initials = projectName
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((word) => word[0]!.toUpperCase())
+    .join('')
+    .slice(0, 3);
+  const base = initials || 'RL';
+  if (!used.has(base)) return base;
+  for (let n = 2; n < 1000; n += 1) {
+    const candidate = `${base}${n}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  throw new Error('No free participant prefix');
+}

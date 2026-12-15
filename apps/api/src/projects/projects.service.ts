@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   JOIN_CODE_ALPHABET,
   JOIN_CODE_LENGTH,
+  suggestParticipantPrefix,
   type CreateProjectInput,
   type ProjectDetail,
   type ProjectMember,
@@ -70,7 +71,9 @@ export class ProjectsService {
       data: {
         name: input.name,
         description: input.description || null,
-        members: { create: { userId: user.id, role: 'OWNER' } },
+        // The creator gets a participant prefix at once (Phase 9), so they can add
+        // participants without a trip to the Team page; editable there.
+        members: { create: { userId: user.id, role: 'OWNER', participantPrefix: suggestParticipantPrefix(input.name) } },
       },
     });
     return toDetail(project, 'OWNER', 1);

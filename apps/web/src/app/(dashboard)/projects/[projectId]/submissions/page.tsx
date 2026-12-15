@@ -1,8 +1,9 @@
-import type { FormSummary, SubmissionPage } from '@fieldnotes/shared';
+import type { FormSummary, SubmissionPage, ProjectMember } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { z } from 'zod';
 import { FormTabs } from '../../../../../components/form-tabs';
 import { when } from '../../../../../lib/format';
+import { CollectInAppNote } from '../../../../../components/collect-in-app-note';
 import { load, requireProject } from '../../../../../lib/server';
 
 const PAGE_SIZE = 25;
@@ -20,7 +21,7 @@ export default async function SubmissionsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { projectId } = await params;
-  const { accessToken, project } = await requireProject(projectId);
+  const { user, accessToken, project } = await requireProject(projectId);
   const base = `/projects/${project.id}`;
   const lead = project.role === 'OWNER';
   const search = await searchParams;
@@ -30,11 +31,13 @@ export default async function SubmissionsPage({
   const query = new URLSearchParams({ limit: String(PAGE_SIZE) });
   if (formId) query.set('formId', formId);
   if (cursor) query.set('cursor', cursor);
-  const [page, forms] = await Promise.all([
+  const [page, forms, members] = await Promise.all([
     load<SubmissionPage>(`${base}/submissions?${query}`, accessToken),
-    // The form list (for the filter) is for research leads only.
+    // The form list (for the filter) and the team are for research leads only.
     lead ? load<FormSummary[]>(`${base}/forms`, accessToken) : Promise.resolve([] as FormSummary[]),
+    lead ? load<ProjectMember[]>(`${base}/members`, accessToken) : Promise.resolve([] as ProjectMember[]),
   ]);
+  const myPrefix = members.find((m) => m.userId === user.id)?.participantPrefix ?? null;
   const form = forms.find((f) => f.id === formId);
   const pageLink = (next: string | null) => {
     const q = new URLSearchParams();
@@ -52,6 +55,7 @@ export default async function SubmissionsPage({
       )}
       <h1>{form ? `Submissions: ${form.title}` : lead ? 'Submissions' : 'My submissions'}</h1>
       {form && <FormTabs base={base} formId={form.id} current="submissions" />}
+      {lead && !form && <CollectInAppNote base={base} myPrefix={myPrefix} />}
       {!lead && (
         <p className="muted">
           You are a field worker in this project: you see the interviews you sent. Collect new ones with the FieldNotes

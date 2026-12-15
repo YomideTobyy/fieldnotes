@@ -6,6 +6,7 @@ import { useSessionState } from '../../../src/auth/session-context';
 import { useDb, useForms } from '../../../src/forms/forms-context';
 import { useInterviews } from '../../../src/interviews/interviews-context';
 import { listParticipants, PARTICIPANT_STATUS_TEXT, type Participant } from '../../../src/participants/participant-store';
+import { missingPrefixHelp } from '../../../src/participants/prefix-help';
 import { useStyles } from '../../../src/ui/theme';
 
 /** A project's participants on this phone (the ones this field worker added), and adding one. */
@@ -53,11 +54,7 @@ export default function ProjectParticipants() {
           </Link>
         ) : (
           <View style={styles.note} testID="no-prefix">
-            <Text style={styles.noteText}>
-              You don't have a participant prefix in this project yet (like "TO", so your participants are TO-001,
-              TO-002...). Ask your research lead to set one on the Team page, then tap "Update forms" on the home
-              screen.
-            </Text>
+            <Text style={styles.noteText}>{missingPrefixHelp(project.name, project.role)}</Text>
           </View>
         )}
 

@@ -173,6 +173,41 @@ describe('the projects migration', () => {
     ]);
   });
 
+  it('the lead prefix migration (Phase 9) gives each research lead without a prefix a free one, and changes nothing else', async () => {
+    const PREFIXES = '20261215090000_lead_participant_prefixes';
+    expect(migrations).toContain(PREFIXES);
+    const url = await freshDatabase();
+    await apply(url, migrations.filter((name) => name < PREFIXES));
+    await runSql(
+      url,
+      `
+      INSERT INTO "User" ("id", "email", "passwordHash", "name") VALUES
+        ('00000000-0000-7000-8000-000000000001', 'a@example.com', 'h', 'A'),
+        ('00000000-0000-7000-8000-000000000002', 'b@example.com', 'h', 'B'),
+        ('00000000-0000-7000-8000-000000000003', 'c@example.com', 'h', 'C'),
+        ('00000000-0000-7000-8000-000000000004', 'd@example.com', 'h', 'D');
+      INSERT INTO "Project" ("id", "name") VALUES
+        ('00000000-0000-7000-8000-0000000000d1', 'Water study'),
+        ('00000000-0000-7000-8000-0000000000d2', '!!!');
+      INSERT INTO "ProjectMember" ("projectId", "userId", "role", "participantPrefix", "createdAt") VALUES
+        -- A field worker already uses WS: the first lead gets WS2, the second WS3.
+        ('00000000-0000-7000-8000-0000000000d1', '00000000-0000-7000-8000-000000000003', 'COLLECTOR', 'WS', '2026-01-01'),
+        ('00000000-0000-7000-8000-0000000000d1', '00000000-0000-7000-8000-000000000001', 'OWNER', NULL, '2026-01-02'),
+        ('00000000-0000-7000-8000-0000000000d1', '00000000-0000-7000-8000-000000000002', 'OWNER', NULL, '2026-01-03'),
+        -- A field worker without a prefix keeps none; a lead who has one keeps it.
+        ('00000000-0000-7000-8000-0000000000d1', '00000000-0000-7000-8000-000000000004', 'COLLECTOR', NULL, '2026-01-04'),
+        ('00000000-0000-7000-8000-0000000000d2', '00000000-0000-7000-8000-000000000001', 'OWNER', NULL, '2026-01-05'),
+        ('00000000-0000-7000-8000-0000000000d2', '00000000-0000-7000-8000-000000000002', 'OWNER', 'TO', '2026-01-06');
+      `,
+    );
+    await apply(url, [PREFIXES]);
+    const rows = await runSql<{ projectId: string; userId: string; participantPrefix: string | null }>(
+      url,
+      `SELECT "projectId", "userId", "participantPrefix" FROM "ProjectMember" ORDER BY "projectId", "createdAt"`,
+    );
+    expect(rows.map((r) => r.participantPrefix)).toEqual(['WS', 'WS2', 'WS3', null, 'RL', 'TO']);
+  });
+
   it('the full migration history matches schema.prisma (no drift)', async () => {
     const url = await freshDatabase();
     await apply(url, migrations);

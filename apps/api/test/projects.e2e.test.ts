@@ -44,6 +44,16 @@ describe('projects (e2e)', () => {
       expect(projectSummarySchema.array().parse(mine.body)).toEqual([expect.objectContaining({ id: project.id, role: 'OWNER' })]);
     });
 
+    it('the creator gets a participant prefix from the project name (Phase 9), editable on the Team page', async () => {
+      const lead = await createAccount(app, 'Lead');
+      const project = (await api().post('/projects').set(as(lead)).send({ name: 'Livelihoods of migrants' }).expect(201)).body;
+      const members = (await api().get(`/projects/${project.id}/members`).set(as(lead)).expect(200)).body;
+      expect(members).toEqual([expect.objectContaining({ userId: lead.id, role: 'OWNER', participantPrefix: 'LOM' })]);
+      await api().patch(`/projects/${project.id}/members/${lead.id}`).set(as(lead)).send({ participantPrefix: 'to' }).expect(200);
+      const after = (await api().get(`/projects/${project.id}/members`).set(as(lead)).expect(200)).body;
+      expect(after[0].participantPrefix).toBe('TO');
+    });
+
     it('with LEAD_SIGNUP=closed only the platform owner may; /me says who can', async () => {
       app.get(ProjectsService).leadSignup = 'closed';
       const someone = await createAccount(app, 'Someone');
