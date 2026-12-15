@@ -30,7 +30,6 @@ GitHub Actions CI, and `pnpm smoke` (end-to-end check). Decisions are recorded
 in README.md under "Decisions".
 Phase 3 complete: apps/worker (BullMQ jobs: exports and AI theme analysis
 of submissions) and apps/web (the admin web dashboard).
-
 - 3a done: worker skeleton (plain TypeScript + BullMQ, job contracts in
   packages/shared/src/jobs.ts, Zod-checked job data, retries, graceful
   shutdown, `ping` job, `pnpm worker:dev` / `pnpm worker:ping`).
@@ -63,8 +62,8 @@ of submissions) and apps/web (the admin web dashboard).
   rename, change role, reset password, deactivate/reactivate; your own page
   offers nothing the API would refuse). Browser test checks each step from
   a second browser (what the login page says to that user).
-  Phase 4: apps/mobile (Expo SDK 58), the enumerators' offline app using
-  GET /sync/forms and POST /sync/submissions.
+Phase 4: apps/mobile (Expo SDK 58), the enumerators' offline app using
+GET /sync/forms and POST /sync/submissions.
 - 4a done: sign-in with an offline-first session (secure store; offline
   never signs out; single-flight refresh), server address on the sign-in
   screen, web build tested in Edge by `pnpm smoke`.
@@ -81,8 +80,8 @@ of submissions) and apps/web (the admin web dashboard).
   results, split on 413, offline-safe), several accounts per phone, forms
   kept per server, 30-day cleanup of sent ones, installable Android APK via
   EAS Build (`pnpm mobile:apk`, cleartext HTTP allowed for LAN, backup off).
-  Phase 4 complete (the join-code sign-up of 4c was replaced in Phase 5).
-  Phase 5 complete: many independent research projects on one server.
+Phase 4 complete (the join-code sign-up of 4c was replaced in Phase 5).
+Phase 5 complete: many independent research projects on one server.
 - Roles are per project: ProjectMember OWNER ("Research lead") / COLLECTOR
   ("Field worker"). Accounts have no global role; isPlatformOwner (first
   account, or PLATFORM_OWNER_EMAIL) manages accounts only, never project
@@ -101,10 +100,10 @@ of submissions) and apps/web (the admin web dashboard).
   account, then "Join a project"; forms listed by project.
 - An independent review's findings were fixed (see README "Research
   projects (Phase 5)").
-  Removed in Phase 5: the global Role enum, JoinCode table, POST /auth/join.
-  Rules above that say ADMIN/ENUMERATOR now mean OWNER/COLLECTOR per project.
-  Phase 6 complete: participants, consent, surveys and recorded interviews
-  (README "Participants, consent and recorded interviews (Phase 6)").
+Removed in Phase 5: the global Role enum, JoinCode table, POST /auth/join.
+Rules above that say ADMIN/ENUMERATOR now mean OWNER/COLLECTOR per project.
+Phase 6 complete: participants, consent, surveys and recorded interviews
+(README "Participants, consent and recorded interviews (Phase 6)").
 - Participants: code PREFIX-NNN, prefix per field worker per project (set by
   the research lead on Team), consent date required, recordingConsent
   separate; append-only. No names stored.
@@ -120,11 +119,11 @@ of submissions) and apps/web (the admin web dashboard).
 - Migration 20261124210000_participants_interviews (adds only).
 - Transcription deferred (user's decision).
 - After Phase 6: pnpm seed:demo (demo project, DW prefix); recordings download
-  named DW-001\_<date>\_interview-N_Q2-followup-1_take-1.m4a (shared rules,
+  named DW-001_<date>_interview-N_Q2-followup-1_take-1.m4a (shared rules,
   API zip per interview); app takes have UUID v7 ids (take order); app
   playback pause/skip.
-  Phase 7 complete: transcripts and themes across interviews
-  (README "Transcripts and themes across interviews (Phase 7)").
+Phase 7 complete: transcripts and themes across interviews
+(README "Transcripts and themes across interviews (Phase 7)").
 - Transcript: one per interview (user's choice), editable by research leads
   and the interviewer, beside the interview on the dashboard; uploads
   .txt/.srt/.vtt; saves carry baseUpdatedAt (409 if someone saved since).
@@ -140,4 +139,50 @@ of submissions) and apps/web (the admin web dashboard).
   controls; dashboard chapters seek in one player. Older per-question files
   remain supported. No migration was needed (the file points to the first
   entry). See README "Recorded interview audio" and its tests.
-- No Phase 8 is planned: ask the user.
+Phase 8 complete: production deployment on the user's VPS (Ubuntu 24, aaPanel
+Nginx with Let's Encrypt in front of Docker; fieldnotes.taiyeorija.com and
+fieldnotes-api.taiyeorija.com). README "Deploying to a VPS with aaPanel" and
+"Production deployment (Phase 8)"; beginner guide scripts/server-first-time.md.
+- Dockerfile targets api/worker/web/migrate; docker-compose.prod.yml (project
+  fieldnotes-prod, never the dev "fieldnotes"); Postgres/Redis internal only;
+  api/web on 127.0.0.1:3101/3102; read-only, no capabilities, non-root.
+- APP_ENV=production (set by compose) makes api/worker/web refuse placeholder
+  or missing settings (packages/shared/src/production-config.ts). CORS_ORIGINS
+  stays empty; TRUST_PROXY=loopback,uniquelocal; Nginx replaces X-Forwarded-For.
+- scripts/deploy.sh (backup, migrate, health checks, rollback to :previous),
+  migrate.sh (migrate deploy only), backup.sh, restore.sh (--test scratch copy;
+  --to-production). deploy/nginx/*.conf for aaPanel. The user runs all of it:
+  never connect to the server.
+- Android release: EAS profiles production / apk-production
+  (FIELDNOTES_BUILD=production: https API built in, cleartext off).
+- CI job "production" builds the images and runs the stack, backup and
+  restore test on every push.
+- Transcripts are limited to 900 KB of text (JSON limit 1 MB).
+- After an independent security review: api/worker use the non-superuser
+  database account fieldnotes_app (APP_DB_PASSWORD; granted by migrate.sh);
+  deploys build :candidate and switch to :current after migrations; the
+  dashboard forwards the visitor's IP (lib/client-address.ts) for the API's
+  rate limits; restore holds the backup lock and never prunes.
+Phase 9 complete: lead onboarding, account settings, password recovery
+(README "Accounts and password recovery (Phase 9)").
+- A project's creator gets a participant prefix (suggestParticipantPrefix);
+  migration 20261215090000 filled existing leads. Participants/Submissions
+  pages say data comes from the app; the app's no-prefix text says who fixes it.
+- /account (web) and the app's "Your account": rename, change password
+  (current one required; ends other sessions), sign out other devices, leave a
+  project (last lead can't). No device list (sessions don't record devices).
+- Reset links (PasswordResetToken: sha256 of 32 random bytes, single use,
+  24 h; token after "#" in /reset-password). Leads: only field workers whose
+  EVERY project they lead, never a lead/platform owner/self, checked under the
+  account row lock, when made AND when used. Platform owner: anyone (replaces
+  the Phase 5 limit; always recorded). PasswordResetAudit is append-only (DB
+  trigger); migration 20261215100000.
+- Forgot password by email: off unless all five SMTP_ + PUBLIC_WEB_URL are
+  set; same answer for unknown emails; the worker makes the token (queue holds
+  only a user id); 1 h. Send test email (platform owner). PUBLIC_WEB_URL is
+  required in production.
+- scripts/reset-owner-password.sh: the platform owner's password on the
+  server (docker compose exec api). Mutation checks: 79/79.
+- An independent review of all Phase 9 auth was fixed (README, end of
+  "Accounts and password recovery (Phase 9)").
+- No Phase 10 is planned: ask the user.

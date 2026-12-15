@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -49,6 +50,9 @@ export const hashResetToken = (token: string) => createHash('sha256').update(tok
 
 const ANOTHER_PROJECT =
   'This person is also in another project; they must use email recovery or ask the platform owner.';
+/** A lead's link whose rule no longer holds when it is opened (the person joined another project, the lead stepped down...). */
+const LEAD_LINK_NO_LONGER_VALID =
+  'This link no longer works: the research lead who made it can no longer reset this account. Ask the platform owner, or use email recovery.';
 
 /**
  * Password recovery without email (Phase 9): one-time links made by a
@@ -126,41 +130,61 @@ export class PasswordResetService {
   async createLeadLink(membership: Membership, targetId: string): Promise<ResetLinkResponse> {
     this.limitLinks(membership.userId, targetId);
     return this.prisma.$transaction(async (tx) => {
-      // The same lock as other member changes; re-check the lead inside it.
+      // The same lock as other member changes in this project.
       await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${membership.projectId}::uuid FOR UPDATE`;
-      const actor = await tx.projectMember.findUnique({
-        where: { projectId_userId: { projectId: membership.projectId, userId: membership.userId } },
-        select: { role: true },
-      });
-      if (actor?.role !== 'OWNER') throw new ForbiddenException('You are no longer a research lead of this project.');
-
-      const member = await tx.projectMember.findUnique({
-        where: { projectId_userId: { projectId: membership.projectId, userId: targetId } },
-        select: { user: { select: { isActive: true, isPlatformOwner: true } } },
-      });
-      if (!member) throw new NotFoundException('That person is not a member of this project.');
       if (targetId === membership.userId) {
         throw new BadRequestException('To change your own password, use your Account page.');
       }
-      if (!member.user.isActive) {
-        throw new ConflictException('This account is deactivated. Ask the platform owner.');
-      }
-      if (member.user.isPlatformOwner) {
-        throw new ForbiddenException("The platform owner's password can't be reset here. They can use email recovery or the recovery script on the server.");
-      }
-      // A lead can never reset a research lead, in this project or any other.
-      const leads = await tx.projectMember.count({ where: { userId: targetId, role: 'OWNER' } });
-      if (leads > 0) {
-        throw new ForbiddenException("A research lead's password can't be reset by another research lead. They can use email recovery or ask the platform owner.");
-      }
-      // Every project of theirs must be one this lead leads.
-      const elsewhere = await tx.projectMember.count({
-        where: { userId: targetId, project: { members: { none: { userId: membership.userId, role: 'OWNER' } } } },
-      });
-      if (elsewhere > 0) throw new ForbiddenException(ANOTHER_PROJECT);
-
+      await this.assertLeadMayReset(tx, membership.userId, membership.projectId, targetId);
       return this.issue(tx, targetId, 'LEAD_LINK', membership.userId, membership.projectId);
     });
+  }
+
+  /**
+   * The safety rule for a research lead's reset link, checked when the link is
+   * made AND again when it is used (the person may have joined or started
+   * another project in between, or the lead may have stopped being a lead).
+   *
+   * It first locks the person's account row: joining or starting a project
+   * (a new membership refers to that row) and being promoted (which takes a
+   * share lock on it, see ProjectsService.updateMember) wait until this
+   * transaction ends, so nothing can change their projects mid-check.
+   */
+  private async assertLeadMayReset(tx: Prisma.TransactionClient, leadId: string, projectId: string, targetId: string) {
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${targetId}::uuid FOR UPDATE`;
+    const actor = await tx.projectMember.findUnique({
+      where: { projectId_userId: { projectId, userId: leadId } },
+      select: { role: true, user: { select: { isActive: true } } },
+    });
+    if (actor?.role !== 'OWNER' || !actor.user.isActive) {
+      throw new ForbiddenException('You are no longer a research lead of this project.');
+    }
+    const member = await tx.projectMember.findUnique({
+      where: { projectId_userId: { projectId, userId: targetId } },
+      select: { user: { select: { isActive: true, isPlatformOwner: true } } },
+    });
+    if (!member) throw new NotFoundException('That person is not a member of this project.');
+    if (!member.user.isActive) {
+      throw new ConflictException('This account is deactivated. Ask the platform owner.');
+    }
+    if (member.user.isPlatformOwner) {
+      throw new ForbiddenException("The platform owner's password can't be reset here. They can use email recovery or the recovery script on the server.");
+    }
+    // Never a research lead. Said openly only where this lead can see it
+    // anyway (a project they lead too); elsewhere it is "another project", so
+    // a lead learns nothing more about projects they aren't in.
+    const leadsWithMe = await tx.projectMember.count({
+      where: { userId: targetId, role: 'OWNER', project: { members: { some: { userId: leadId, role: 'OWNER' } } } },
+    });
+    if (leadsWithMe > 0) {
+      throw new ForbiddenException("A research lead's password can't be reset by another research lead. They can use email recovery or ask the platform owner.");
+    }
+    // Every project of theirs must be one this lead leads (this also covers
+    // leading a project this lead isn't in).
+    const elsewhere = await tx.projectMember.count({
+      where: { userId: targetId, project: { members: { none: { userId: leadId, role: 'OWNER' } } } },
+    });
+    if (elsewhere > 0) throw new ForbiddenException(ANOTHER_PROJECT);
   }
 
   /** The platform owner makes a link for anyone (recorded, and shown to that person). */
@@ -199,6 +223,20 @@ export class PasswordResetService {
     const passwordHash = await this.passwords.hash(password);
     const tokenHash = hashResetToken(token);
     await this.prisma.$transaction(async (tx) => {
+      const pending = await tx.passwordResetToken.findUnique({
+        where: { tokenHash },
+        select: { userId: true, method: true, createdById: true, projectId: true, usedAt: true, expiresAt: true, user: { select: { isActive: true } } },
+      });
+      // A research lead's link: the rule must still hold now, not only when it was made.
+      const live = pending && !pending.usedAt && pending.expiresAt > new Date() && pending.user.isActive;
+      if (live && pending.method === 'LEAD_LINK' && pending.createdById && pending.projectId) {
+        try {
+          await this.assertLeadMayReset(tx, pending.createdById, pending.projectId, pending.userId);
+        } catch (error) {
+          if (!(error instanceof HttpException)) throw error;
+          throw new ForbiddenException(LEAD_LINK_NO_LONGER_VALID);
+        }
+      }
       const claimed = await tx.passwordResetToken.updateMany({
         where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() }, user: { isActive: true } },
         data: { usedAt: new Date() },
@@ -206,10 +244,7 @@ export class PasswordResetService {
       if (claimed.count !== 1) {
         throw new BadRequestException('This link has expired or was already used. Ask for a new one.');
       }
-      const link = await tx.passwordResetToken.findUniqueOrThrow({
-        where: { tokenHash },
-        select: { userId: true, method: true, createdById: true, projectId: true },
-      });
+      const link = pending!;
       await tx.user.update({ where: { id: link.userId }, data: { passwordHash } });
       await this.sessions.revokeAllForUser(link.userId, 'password_reset', tx);
       await tx.passwordResetToken.deleteMany({ where: { userId: link.userId, usedAt: null } });

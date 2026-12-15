@@ -55,6 +55,18 @@ describe('password recovery emails (worker)', () => {
     expect(await db.passwordResetToken.count({ where: { userId: user.id } })).toBe(1);
   });
 
+  it('a new emailed link replaces an older emailed one, but not a link a person handed over', async () => {
+    const user = await account();
+    const handedOver = await db.passwordResetToken.create({
+      data: { userId: user.id, tokenHash: createHash('sha256').update(randomUUID()).digest('hex'), method: 'LEAD_LINK', expiresAt: new Date(Date.now() + 3_600_000) },
+    });
+    await passwordResetEmailJob(deps()).run({ userId: user.id }, context);
+    await passwordResetEmailJob(deps()).run({ userId: user.id }, context);
+    const waiting = await db.passwordResetToken.findMany({ where: { userId: user.id, usedAt: null }, select: { id: true, method: true } });
+    expect(waiting.filter((t) => t.method === 'EMAIL')).toHaveLength(1);
+    expect(waiting.map((t) => t.id)).toContain(handedOver.id);
+  });
+
   it('sends nothing for a deactivated or missing account', async () => {
     const off = await account(false);
     sent.length = 0;

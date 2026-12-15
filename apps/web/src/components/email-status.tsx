@@ -6,7 +6,7 @@ import { ActionButton } from './action-button';
  */
 export function EmailOffWarning() {
   return (
-    <p className="notice error" role="alert" data-testid="email-off-warning">
+    <p className="notice error" role="note" data-testid="email-off-warning">
       <strong>Password recovery by email is off.</strong> Someone who forgets their password needs a research lead (Team
       page, field workers only) or you (Accounts page) to make them a reset link. To turn it on, set the SMTP_ settings
       and PUBLIC_WEB_URL on the server (see .env.production.example), then restart.

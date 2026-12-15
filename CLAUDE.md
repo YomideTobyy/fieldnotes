@@ -163,4 +163,26 @@ fieldnotes-api.taiyeorija.com). README "Deploying to a VPS with aaPanel" and
   deploys build :candidate and switch to :current after migrations; the
   dashboard forwards the visitor's IP (lib/client-address.ts) for the API's
   rate limits; restore holds the backup lock and never prunes.
-- No Phase 9 is planned: ask the user.
+Phase 9 complete: lead onboarding, account settings, password recovery
+(README "Accounts and password recovery (Phase 9)").
+- A project's creator gets a participant prefix (suggestParticipantPrefix);
+  migration 20261215090000 filled existing leads. Participants/Submissions
+  pages say data comes from the app; the app's no-prefix text says who fixes it.
+- /account (web) and the app's "Your account": rename, change password
+  (current one required; ends other sessions), sign out other devices, leave a
+  project (last lead can't). No device list (sessions don't record devices).
+- Reset links (PasswordResetToken: sha256 of 32 random bytes, single use,
+  24 h; token after "#" in /reset-password). Leads: only field workers whose
+  EVERY project they lead, never a lead/platform owner/self, checked under the
+  account row lock, when made AND when used. Platform owner: anyone (replaces
+  the Phase 5 limit; always recorded). PasswordResetAudit is append-only (DB
+  trigger); migration 20261215100000.
+- Forgot password by email: off unless all five SMTP_ + PUBLIC_WEB_URL are
+  set; same answer for unknown emails; the worker makes the token (queue holds
+  only a user id); 1 h. Send test email (platform owner). PUBLIC_WEB_URL is
+  required in production.
+- scripts/reset-owner-password.sh: the platform owner's password on the
+  server (docker compose exec api). Mutation checks: 79/79.
+- An independent review of all Phase 9 auth was fixed (README, end of
+  "Accounts and password recovery (Phase 9)").
+- No Phase 10 is planned: ask the user.

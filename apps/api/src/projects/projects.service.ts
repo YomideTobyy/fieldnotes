@@ -162,6 +162,12 @@ export class ProjectsService {
       if (change.role && target.role === 'OWNER' && change.role !== 'OWNER') {
         await assertAnotherOwner(tx, membership.projectId, userId);
       }
+      if (change.role === 'OWNER' && target.role !== 'OWNER') {
+        // Waits for a research lead's reset link being made or used for this
+        // person elsewhere (it locks their account row), so a promotion can't
+        // slip past that check (Phase 9 review).
+        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId}::uuid FOR SHARE`;
+      }
       if (change.participantPrefix) {
         const holder = await tx.projectMember.findFirst({
           where: { projectId: membership.projectId, participantPrefix: change.participantPrefix, userId: { not: userId } },

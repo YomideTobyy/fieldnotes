@@ -78,6 +78,8 @@ export class MeService {
         });
       }
       const signedOut = await this.sessions.revokeOthersForUser(user.id, sessionId, 'password_changed', tx);
+      // Reset links made for this account before stop working (Phase 9 review).
+      await tx.passwordResetToken.deleteMany({ where: { userId: user.id, usedAt: null } });
       return { signedOut };
     });
   }

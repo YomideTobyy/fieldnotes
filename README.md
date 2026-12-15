@@ -319,6 +319,18 @@ pnpm build
 pnpm db:deploy
 ```
 
+### Upgrading to accounts and password recovery (Phase 9)
+
+Phase 9 adds two migrations: `20261215090000_lead_participant_prefixes` (every research lead without a participant prefix gets one, made from the project's name) and `20261215100000_password_recovery` (two new tables: reset links, and the record of every password reset). Both only add things. Back up first, then:
+
+```powershell
+pnpm infra:up
+pnpm build
+pnpm db:deploy
+```
+
+Nothing else is needed on your computer: "Forgot password?" by email stays off until you set the five `SMTP_` settings (see `.env.example`). On the server, `./scripts/deploy.sh` runs the migrations; `PUBLIC_WEB_URL` must be in `.env.production` (see "Updating to Phase 9" in `scripts/server-first-time.md`).
+
 ### Smoke test: the one-command final check
 
 ```powershell
@@ -434,6 +446,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm seed:demo` | Create (or refresh) the demo project "Demo: livelihoods study" in your **local** dev database: a research lead `demo.lead@example.com` (dashboard), a field worker `demo.worker@example.com` with participant prefix DW (phone), a published survey and interview guide. Prints both passwords once. Touches nothing else |
 | `pnpm platform-owner [new-email] [--choose-password]` | Give the platform owner (the account that runs the server) a new password (made up, or typed by you twice, hidden, with `--choose-password`), and optionally a new email, in your **local** dev database; prints the password once and ends that account's old sessions. Stop `pnpm api:dev` first (this rebuilds the API) |
 | `pnpm db:studio` | Browse the database in your browser |
+| `./scripts/reset-owner-password.sh` | **On the server only:** a new password for the platform owner (asks for the email and the password, hidden). See `scripts/server-first-time.md` |
 | `docker compose down -v` | Stop the containers **and delete all data** |
 
 ### Troubleshooting
@@ -937,3 +950,22 @@ Choices made where the requirements left room. Each one names the safer option, 
   - *Low:* the Redis password appeared on a command line every 10 s (the health check); it now comes from `REDISCLI_AUTH`, and Redis runs as its own user again (it had been running as root inside its container).
   - *Low:* the dashboard now checks its settings when it starts (`instrumentation.ts`), so a wrong production setting fails the health check and the deploy rolls back. `.dockerignore` excludes `.env` files and credentials in every folder.
   - *To check:* Let's Encrypt renewals. Both Nginx snippets now answer `/.well-known/acme-challenge/` from the site's folder, so renewals work whatever rule aaPanel wrote.
+
+### Accounts and password recovery (Phase 9)
+- **A research lead gets a participant prefix when they start a project**, made from the project's name (initials, up to three letters, e.g. "Water access study" gives WAS; "RL" when the name has no letters or digits; a number is added if it is taken in the project). It can be changed on the Team page. A one-off migration gave every existing lead without a prefix one the same way. The Participants and Submissions pages tell a lead that data is collected in the FieldNotes app, link to Team, and warn when the lead has no prefix. The app's "no prefix" message now says who can fix it (a research lead of that project, on the Team page) and what to do afterwards ("Update forms").
+- **Account page** (dashboard: your name in the top bar; app: "Your account"): change your name; change your password (the current one is required, the same rules as sign-up, stored with argon2); "Sign out of all other devices". Changing the password also ends your other sign-ins but keeps this one. **No list of devices**: a session records neither a device nor when it was last used, so there is nothing honest to show (skipped, as the brief allowed). Your projects and your role in each; a field worker can leave a project, and a research lead can too unless they are its last one. The app won't leave a project while work for it is waiting to be sent.
+- **Reset links without email** (always available). A research lead presses "Reset link" next to a field worker on the Team page; the platform owner can do the same for anyone on Accounts. The link is shown once, to copy and send (WhatsApp, SMS...). It contains 32 random bytes; the database keeps only their SHA-256 hash, so a copy of the database can't be used to reset anyone. The token sits after `#` in the link (`/reset-password#token=...`), which browsers never send to a server, so it never appears in Nginx's or the dashboard's logs; the page removes it from the address bar at once. A link works once, for 24 hours; a newer link replaces an older one; deactivating the account cancels it. Using it ends every sign-in of that account (phones too).
+- **The cross-project rule:** accounts are shared between projects, so a lead may make a link only if they are a research lead of *every* project the person is in. Otherwise: "This person is also in another project; they must use email recovery or ask the platform owner." A lead can never make one for a research lead (of any project), for the platform owner, or for themselves (that's the Account page). The check runs inside a transaction holding the same lock as other member changes, after re-checking that the acting person is still a lead, so a promotion or join at the same moment can't slip past it.
+- **The platform owner can reset anyone** (link or new password). This deliberately replaces the Phase 5 rule that kept the owner from resetting people in projects they weren't in: without email, someone must be able to help a research lead. In return nothing can be hidden: **every reset is recorded** (who, whom, when, how, through which project) in `PasswordResetAudit`, a table the database itself refuses to change or delete (a trigger rejects UPDATE, DELETE and TRUNCATE; accounts in it can't be deleted). The person sees their own record on their Account page; the platform owner sees everyone's on each account's page.
+- **Forgot password by email** (optional; off until configured). On only when all five `SMTP_` settings are set (half a setup is refused at startup, in development too) and `PUBLIC_WEB_URL` is the dashboard's address. `POST /auth/forgot-password` always gives the same answer, at the same speed, whether or not the account exists: the lookup and sending happen after the answer, in the background. Limits: 10 requests per address per 15 minutes (then an open "Too many requests"), and 3 emails per account per 15 minutes (silently: the same answer, nothing more sent). Only a user id waits in the job queue (Redis); **the worker makes the token** when it sends, so neither the token nor the email address is ever stored in Redis. Links from email work for 1 hour. The email never contains a password. The connection to the mail server is always encrypted (TLS on 465, STARTTLS required on 587 in production). While email is off, the screens say "Ask your research lead to reset your password", the platform owner sees "Password recovery by email is off" on the dashboard, and `deploy.sh` and `pnpm smoke` report it. When it is on, the platform owner has a **Send test email** button (Accounts page), to their own address.
+- **Rate limits** for links: 20 links per person making them and 5 per person reset per window; using and checking links: 20 and 60 per address. They are kept in the API's memory (one API process; the Phase 2f known limit).
+- **The platform owner's own password:** nobody may reset it from the dashboard except the owner, so `scripts/reset-owner-password.sh` does it on the server, inside the api container: it asks for the owner's email (as a check) and the new password twice, hidden, never on a command line (so not in the shell history); it ends every sign-in and is recorded as "Reset on the server". `pnpm platform-owner` stays the development-only version.
+- **Smoke test** additions: the lead's automatic prefix and changing it, a reset link for a field worker (works once, ends sign-ins, recorded), and a password change (current password required, other sign-ins end).
+- **Independent security review** of all Phase 9 sign-in and recovery changes (a separate reviewer, read only); every finding is fixed:
+  - *High:* a research lead's reset link was checked only when it was made. If the field worker joined another project, or started their own, within the 24 hours, the lead could still use the link and so reach that other project. The whole rule is now checked again when the link is used (and the lead must still be an active research lead of the project); otherwise: "This link no longer works...".
+  - *Medium:* the check could race a join, a new project or a promotion happening at the same moment. It now locks the person's account row first; joining or starting a project (a new membership refers to that row) and promotion (which now takes a share lock on it) wait until the check is done.
+  - *Low:* anyone who knew an address could cancel a link a research lead had just handed over, by asking for "Forgot password?" emails. A new emailed link now replaces only an older emailed link.
+  - *Low:* changing your own password, or being deactivated, now cancels links still waiting for your account (before, a lead's link kept working for 24 hours).
+  - *Low:* a lead was told whether a field worker leads a project elsewhere. Now the answer is "also in another project" unless it's a project this lead leads too.
+  - *Low:* the API container received the mail password, which only the worker uses. The API now gets a stand-in that only says "set".
+  - *Policy, as the brief asked:* the platform owner can reset anyone's password, so in effect reach any project's data. This replaces Phase 5's "manages accounts, never project data"; every such reset is recorded and shown to the person.

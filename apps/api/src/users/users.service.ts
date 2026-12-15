@@ -126,6 +126,8 @@ export class UsersService {
       // unrevoked then was created around the deactivation and must not come
       // back to life. Reactivated users always log in afresh.
       await this.sessions.revokeAllForUser(id, 'user_deactivated', tx);
+      // Waiting reset links stop working too, also after a later reactivation.
+      await tx.passwordResetToken.deleteMany({ where: { userId: id, usedAt: null } });
       return toPublicUser(user);
     });
   }

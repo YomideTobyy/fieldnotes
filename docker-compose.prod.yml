@@ -113,10 +113,12 @@ services:
       ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
       REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
       # Password recovery by email (Phase 9): all five SMTP_ settings, or none.
+      # The API only needs to know that email is on: the worker sends it, so
+      # only the worker gets the real SMTP_PASSWORD (this stands in for it).
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
       SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:+kept-in-the-worker-only}
       SMTP_FROM: ${SMTP_FROM:-}
       PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-}
       NODE_OPTIONS: --max-old-space-size=384

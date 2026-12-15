@@ -99,7 +99,8 @@ test('participants: consent first, then a survey and a recorded interview, all s
   await page.getByRole('link', { name: 'Back', exact: true }).filter({ visible: true }).click();
   await expect(page.getByRole('heading', { name: 'Hello, Field Recorder' })).toBeVisible();
   const sendNow = button(page, 'Send now');
-  if (await sendNow.isVisible()) await sendNow.click();
+  // The app may already be sending by itself: then the button goes away, which is fine.
+  if (await sendNow.isVisible()) await sendNow.click({ timeout: 5_000 }).catch(() => undefined);
   await expect(page.getByTestId('fieldwork-status')).toHaveCount(0, { timeout: 20_000 });
   await expect(page.getByTestId('send-status')).toHaveText(/^All sent|^Nothing waiting to send\.$/);
 });

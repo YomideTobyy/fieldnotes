@@ -237,6 +237,33 @@ It fetches the newest `main`, builds, backs up, migrates, restarts and checks.
 If the new version isn't healthy, it starts the previous version again by
 itself and tells you.
 
+### Updating to Phase 9 (accounts and password recovery)
+
+If your server ran Phase 8, add one setting before deploying, or the API,
+worker and dashboard refuse to start (and the deploy rolls back by itself):
+
+```bash
+cd /opt/fieldnotes
+git pull --ff-only                   # only to see the new example file
+nano .env.production
+```
+
+Add this line (the dashboard's address; reset links point there):
+
+```
+PUBLIC_WEB_URL=https://fieldnotes.taiyeorija.com
+```
+
+Optionally add the five `SMTP_` lines from `.env.production.example` too
+(empty = "Forgot password?" by email stays off). Then:
+
+```bash
+./scripts/deploy.sh
+```
+
+It backs up, applies the two new migrations, and at the end prints
+`Password recovery by email: on` or `OFF`.
+
 ## If you forget your own password (platform owner)
 
 Nobody can reset the platform owner's password from the dashboard, so there

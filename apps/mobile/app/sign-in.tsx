@@ -89,7 +89,7 @@ export default function SignIn() {
           </Pressable>
 
           <Link href="/forgot-password" asChild>
-            <Pressable accessibilityRole="link" accessibilityLabel="Forgot password?">
+            <Pressable accessibilityRole="link">
               <Text style={styles.link}>Forgot password?</Text>
             </Pressable>
           </Link>

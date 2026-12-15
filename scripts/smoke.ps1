@@ -321,6 +321,21 @@ try {
   }
   $admin = $script:admin
 
+  # Reports whether "Forgot password?" by email is on (all SMTP_ settings set) or off.
+  Step 'Password recovery by email: the API says whether it is on, and forgot-password agrees' {
+    $r = Invoke-Api GET '/auth/recovery-options'
+    $ok = Expect $r 200; if ($ok -ne $true) { return $ok }
+    $forgot = Invoke-Api POST '/auth/forgot-password' @{ email = 'nobody.here@example.com' }
+    if ($r.Json.email -eq $true) {
+      if ($forgot.Status -ne 202) { return "email is on, but forgot-password gave HTTP $($forgot.Status)" }
+      $script:stepNote = 'Password recovery by email: ON (SMTP settings are set)'
+    } else {
+      if ($forgot.Status -ne 404) { return "email is off, but forgot-password gave HTTP $($forgot.Status)" }
+      $script:stepNote = 'Password recovery by email: OFF (no SMTP settings; research leads make reset links instead)'
+    }
+    $true
+  }
+
   Step 'Start project A (its creator becomes its research lead)' {
     $r = Invoke-Api POST '/projects' @{ name = 'Smoke project A' } $admin.accessToken
     $ok = Expect $r 201; if ($ok -ne $true) { return $ok }
@@ -329,6 +344,19 @@ try {
     $true
   }
   $projectA = $script:projectA; $P = "/projects/$projectA"
+
+  Step "Project A's research lead got a participant prefix automatically, and changes it on the Team page" {
+    $list = Invoke-Api GET "$P/members" $null $admin.accessToken
+    $ok = Expect $list 200; if ($ok -ne $true) { return $ok }
+    $me = @($list.Json) | Where-Object { $_.userId -eq $admin.user.id }
+    if (-not $me.participantPrefix) { return "no automatic prefix: $($list.Text)" }
+    $set = Invoke-Api PATCH "$P/members/$($admin.user.id)" @{ participantPrefix = 'sa' } $admin.accessToken
+    $ok = Expect $set 200; if ($ok -ne $true) { return "changing it: $ok" }
+    $after = @($set.Json) | Where-Object { $_.userId -eq $admin.user.id }
+    if ($after.participantPrefix -ne 'SA') { return "after the change: $($set.Text)" }
+    $script:stepNote = "Suggested $($me.participantPrefix), changed to SA"
+    $true
+  }
 
   Step 'Create a form in project A' {
     $r = Invoke-Api POST "$P/forms" @{ title = 'Smoke household survey' } $admin.accessToken
@@ -951,6 +979,54 @@ try {
     $true
   }
   $enum = $script:enum
+
+  # --- Phase 9: reset link from a research lead, then the person changes their own password ---
+
+  $recorderNewPassword = 'smoke-recorder-reset-2'
+  $recorderOwnPassword = 'smoke-recorder-chosen-3'
+  Step "Reset link: project A's research lead makes a one-time link for field worker FR; it works once and ends their sign-ins" {
+    $link = Invoke-Api POST "$P/members/$($recorder.user.id)/reset-link" $null $admin.accessToken
+    $ok = Expect $link 201; if ($ok -ne $true) { return $ok }
+    $token = $link.Json.token
+    if ($token -notmatch '^[A-Za-z0-9_-]{43}$') { return "unexpected token shape: $($link.Text)" }
+    # A field worker can't make links.
+    $notAllowed = Invoke-Api POST "$P/members/$($admin.user.id)/reset-link" $null $recorder.accessToken
+    if ($notAllowed.Status -ne 403) { return "a field worker making a link got HTTP $($notAllowed.Status)" }
+    $check = Invoke-Api POST '/auth/reset-password/check' @{ token = $token }
+    if ($check.Status -ne 200 -or $check.Json.valid -ne $true -or $check.Json.email -ne $recorderEmail) { return "check: $($check.Text)" }
+    $use = Invoke-Api POST '/auth/reset-password' @{ token = $token; password = $recorderNewPassword }
+    $ok = Expect $use 204; if ($ok -ne $true) { return "using it: $ok" }
+    $again = Invoke-Api POST '/auth/reset-password' @{ token = $token; password = 'smoke-another-password-9' }
+    if ($again.Status -lt 400) { return "the link worked twice (HTTP $($again.Status))" }
+    $oldRefresh = Invoke-Api POST '/auth/refresh' @{ refreshToken = $recorder.refreshToken }
+    if ($oldRefresh.Status -ne 401) { return "the old sign-in still works (HTTP $($oldRefresh.Status))" }
+    $oldLogin = Invoke-Api POST '/auth/login' @{ email = $recorderEmail; password = $recorderPassword }
+    if ($oldLogin.Status -ne 401) { return "the old password still works (HTTP $($oldLogin.Status))" }
+    $login = Invoke-Api POST '/auth/login' @{ email = $recorderEmail; password = $recorderNewPassword }
+    $ok = Expect $login 200; if ($ok -ne $true) { return "the new password: $ok" }
+    $script:recorder = $login.Json
+    $record = Invoke-Api GET '/me/password-resets' $null $login.Json.accessToken
+    if (@($record.Json | Where-Object { $_.method -eq 'LEAD_LINK' }).Count -lt 2) { return "the reset record: $($record.Text)" }
+    $true
+  }
+  $recorder = $script:recorder
+
+  Step 'Account settings: the field worker changes their own password (the current one is required); their other sign-ins end' {
+    $second = Invoke-Api POST '/auth/login' @{ email = $recorderEmail; password = $recorderNewPassword }
+    $ok = Expect $second 200; if ($ok -ne $true) { return "second sign-in: $ok" }
+    $wrong = Invoke-Api POST '/me/password' @{ currentPassword = 'not-my-password-1'; newPassword = $recorderOwnPassword } $recorder.accessToken
+    if ($wrong.Status -ne 400) { return "a wrong current password got HTTP $($wrong.Status)" }
+    $change = Invoke-Api POST '/me/password' @{ currentPassword = $recorderNewPassword; newPassword = $recorderOwnPassword } $recorder.accessToken
+    $ok = Expect $change 200; if ($ok -ne $true) { return $ok }
+    if ($change.Json.signedOut -lt 1) { return "no other sign-in was ended: $($change.Text)" }
+    $stillHere = Invoke-Api GET '/me' $null $recorder.accessToken
+    if ($stillHere.Status -ne 200) { return "this device was signed out too (HTTP $($stillHere.Status))" }
+    $otherRefresh = Invoke-Api POST '/auth/refresh' @{ refreshToken = $second.Json.refreshToken }
+    if ($otherRefresh.Status -ne 401) { return "the other sign-in still works (HTTP $($otherRefresh.Status))" }
+    $login = Invoke-Api POST '/auth/login' @{ email = $recorderEmail; password = $recorderOwnPassword }
+    $ok = Expect $login 200; if ($ok -ne $true) { return "signing in with the chosen password: $ok" }
+    $true
+  }
 
   Step 'The platform owner deactivates the field worker' {
     $r = Invoke-Api POST "/users/$enumId/deactivate" $null $admin.accessToken

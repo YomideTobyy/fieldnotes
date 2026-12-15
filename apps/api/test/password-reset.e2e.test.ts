@@ -112,7 +112,8 @@ describe('reset links (e2e)', () => {
       const leadElsewhere = await createAccount(app, 'Leads elsewhere');
       await addMember(app, projectId, leadElsewhere.id, 'COLLECTOR');
       await createProject(app, leadElsewhere, 'Their own study');
-      expect((await leadLink(lead, projectId, leadElsewhere.id).expect(403)).body.message).toMatch(/research lead's password/);
+      // Said as "another project": this lead learns nothing about projects they aren't in.
+      expect((await leadLink(lead, projectId, leadElsewhere.id).expect(403)).body.message).toBe(ANOTHER_PROJECT);
 
       const platform = await createAccount(app, 'Platform owner');
       await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
@@ -162,6 +163,75 @@ describe('reset links (e2e)', () => {
       expect(res.status).toBe(403);
       expect(res.body.message).toBe('You are no longer a research lead of this project.');
       expect(await prisma.passwordResetToken.count({ where: { userId: worker.id } })).toBe(0);
+    });
+
+    it('is checked again when it is used: another project, a project of their own, or the lead stepping down cancels it', async () => {
+      const use = (token: string) => api().post('/auth/reset-password').send({ token, password: 'the-lead-chose-1' });
+
+      // a) The field worker joined another project after the link was made.
+      const a = await team();
+      const tokenA = (await leadLink(a.lead, a.projectId, a.worker.id).expect(201)).body.token as string;
+      const otherLead = await createAccount(app, 'Other lead');
+      await addMember(app, await createProject(app, otherLead, 'Other study'), a.worker.id, 'COLLECTOR');
+      expect((await use(tokenA).expect(403)).body.message).toMatch(/no longer works/);
+
+      // b) They started a project of their own (now a research lead).
+      const b = await team();
+      const tokenB = (await leadLink(b.lead, b.projectId, b.worker.id).expect(201)).body.token as string;
+      await createProject(app, b.worker, 'Their own study');
+      await use(tokenB).expect(403);
+
+      // c) The lead who made it is a field worker now, or d) deactivated.
+      const c = await team();
+      const tokenC = (await leadLink(c.lead, c.projectId, c.worker.id).expect(201)).body.token as string;
+      await addMember(app, c.projectId, c.lead.id, 'COLLECTOR');
+      await use(tokenC).expect(403);
+      const d = await team();
+      const tokenD = (await leadLink(d.lead, d.projectId, d.worker.id).expect(201)).body.token as string;
+      await prisma.user.update({ where: { id: d.lead.id }, data: { isActive: false } });
+      await use(tokenD).expect(403);
+
+      for (const { worker } of [a, b, c, d]) await login(worker.email, password).expect(200);
+      const workers = [a, b, c, d].map(({ worker }) => worker.id);
+      expect(await prisma.passwordResetAudit.count({ where: { targetId: { in: workers }, event: 'PASSWORD_CHANGED' } })).toBe(0);
+    });
+
+    it('a promotion elsewhere waits while a link is checked (the account row is locked)', async () => {
+      const { worker } = await team();
+      const otherLead = await createAccount(app, 'Other lead');
+      const other = await createProject(app, otherLead, 'Other study');
+      await addMember(app, other, worker.id, 'COLLECTOR');
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      // What a link check holds while it counts the person's projects.
+      const holding = prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${worker.id}::uuid FOR UPDATE`;
+        await released;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const promote = api().patch(`/projects/${other}/members/${worker.id}`).set(as(otherLead)).send({ role: 'OWNER' }).then((r) => r);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const during = await prisma.projectMember.findUniqueOrThrow({ where: { projectId_userId: { projectId: other, userId: worker.id } } });
+      expect(during.role).toBe('COLLECTOR');
+      release();
+      await holding;
+      expect((await promote).status).toBe(200);
+    });
+
+    it('changing your own password, or being deactivated, cancels waiting links', async () => {
+      const { lead, worker, projectId } = await team();
+      const before = (await leadLink(lead, projectId, worker.id).expect(201)).body.token as string;
+      await api().post('/me/password').set(as(worker)).send({ currentPassword: password, newPassword: 'my-own-choice-12' }).expect(200);
+      await api().post('/auth/reset-password').send({ token: before, password: 'the-lead-chose-1' }).expect(400);
+      await login(worker.email, 'my-own-choice-12').expect(200);
+
+      const platform = await createAccount(app, 'Platform owner');
+      await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
+      const second = (await leadLink(lead, projectId, worker.id).expect(201)).body.token as string;
+      await api().post(`/users/${worker.id}/deactivate`).set(as(platform)).expect(200);
+      await api().post(`/users/${worker.id}/reactivate`).set(as(platform)).expect(200);
+      await api().post('/auth/reset-password').send({ token: second, password: 'the-lead-chose-1' }).expect(400);
+      expect(await prisma.passwordResetToken.count({ where: { userId: worker.id, usedAt: null } })).toBe(0);
     });
 
     it('a new link replaces the older one; an expired link does nothing', async () => {

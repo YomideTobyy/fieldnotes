@@ -45,7 +45,10 @@ export function passwordResetEmailJob(deps: EmailDeps) {
       }
       const token = randomBytes(32).toString('base64url');
       await deps.db.$transaction(async (tx) => {
-        await tx.passwordResetToken.deleteMany({ where: { userId, usedAt: null } });
+        // Replaces an older emailed link only: a link a research lead or the
+        // platform owner just handed over keeps working, so a stranger who
+        // knows the address can't cancel it by asking for emails (Phase 9 review).
+        await tx.passwordResetToken.deleteMany({ where: { userId, usedAt: null, method: 'EMAIL' } });
         await tx.passwordResetToken.create({
           data: {
             userId,
