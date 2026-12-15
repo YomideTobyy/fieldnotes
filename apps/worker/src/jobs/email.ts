@@ -65,7 +65,7 @@ export function passwordResetEmailJob(deps: EmailDeps) {
         if (!requestedById) await tx.passwordResetAudit.create({ data: { event: 'LINK_CREATED', method: 'EMAIL', targetId: userId } });
       });
       const message = passwordResetEmail({
-        name: user.name,
+        requestedByPlatformOwner: Boolean(requestedById),
         email: user.email,
         link: resetLinkUrl(publicWebUrl, token),
         minutes: EMAIL_RESET_LINK_MINUTES,

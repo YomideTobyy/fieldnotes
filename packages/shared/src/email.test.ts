@@ -38,9 +38,19 @@ describe('email settings (Phase 9)', () => {
   });
 
   it('the reset email has the link and never a password', () => {
-    const mail = passwordResetEmail({ name: 'Eno', email: 'eno@example.net', link: 'https://x.example.net/reset-password#token=abc', minutes: 60 });
+    const mail = passwordResetEmail({ email: 'eno@example.net', link: 'https://x.example.net/reset-password#token=abc', minutes: 60, requestedByPlatformOwner: false });
     expect(mail.text).toContain('https://x.example.net/reset-password#token=abc');
     expect(mail.text).toContain('within 60 minutes');
+    expect(mail.text).toContain('Never forward this link');
+    expect(mail.text).toContain('Someone (hopefully you) asked');
     expect(mail.text.toLowerCase()).not.toMatch(/your (new )?password is/);
+  });
+
+  it('says when the platform owner asked, and carries no text anyone else chose (Phase 9g review)', () => {
+    const mail = passwordResetEmail({ email: 'eno@example.net', link: 'https://x.example.net/reset-password#token=abc', minutes: 60, requestedByPlatformOwner: true });
+    expect(mail.text).toContain('The platform owner of this FieldNotes server asked for this email');
+    expect(mail.text).toContain("They don't see this link.");
+    // Only the address (which nobody but its owner can change), the link and fixed words.
+    expect(mail.text.split('\n')[0]).toBe('Hello,');
   });
 });

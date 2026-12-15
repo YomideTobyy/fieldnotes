@@ -224,8 +224,14 @@ export const passwordResetAuditEntrySchema = z.object({
   event: z.enum(['LINK_CREATED', 'PASSWORD_CHANGED']),
   method: z.enum(['LEAD_LINK', 'OWNER_LINK', 'OWNER_SET', 'EMAIL', 'OWNER_EMAIL', 'OWNER_SCRIPT']),
   createdAt: z.iso.datetime(),
-  /** Who did it; null when nobody else acted (the person by email, or the server script). */
+  /**
+   * Who did it; null when nobody else acted (the person by email, or the
+   * server script), and in the platform owner's view of a research lead's
+   * link (who leads whom is project information: Phase 9g review).
+   */
   actor: z.object({ id: z.uuid(), name: z.string(), email: z.email() }).nullable(),
+  /** A research lead did it (also when the platform owner's view leaves out which one). */
+  byResearchLead: z.boolean(),
   target: z.object({ id: z.uuid(), name: z.string(), email: z.email() }),
   /** The project through which a research lead acted (never shown to the platform owner). */
   projectName: z.string().nullable(),

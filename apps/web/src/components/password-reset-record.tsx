@@ -26,7 +26,13 @@ export function PasswordResetRecord({ entries, empty }: { entries: PasswordReset
               {PASSWORD_RESET_METHOD_LABELS[entry.method].toLowerCase()}
               {entry.projectName && <span className="muted">{` (project ${entry.projectName})`}</span>}
             </td>
-            <td>{entry.actor ? `${entry.actor.name} (${entry.actor.email})` : <span className="muted">themselves / the server</span>}</td>
+            <td>
+              {entry.actor ? (
+                `${entry.actor.name} (${entry.actor.email})`
+              ) : (
+                <span className="muted">{entry.byResearchLead ? 'a research lead' : 'themselves / the server'}</span>
+              )}
+            </td>
           </tr>
         ))}
       </tbody>

@@ -9,9 +9,11 @@
 # in the shell history. Every sign-in of that account is ended, and the change
 # is written to the password reset record ("Reset on the server").
 #
-# Everyone else: a research lead makes them a reset link on the Team page, the
-# platform owner can reset anyone from Accounts, or "Forgot password?" sends an
-# email (when SMTP_ is set up).
+# It works only for the account named by PLATFORM_OWNER_EMAIL and refuses any
+# other email. Everyone else: "Forgot password?" sends an email (when SMTP_ is
+# set up; the platform owner can also have it sent with "Send reset email"), or
+# a research lead makes a field worker a reset link on the Team page. The
+# platform owner can never reset anyone else's password.
 
 # shellcheck source=scripts/prod-common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/prod-common.sh"

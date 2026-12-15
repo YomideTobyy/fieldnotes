@@ -259,7 +259,9 @@ export class PasswordResetService {
       });
       // A research lead's link: the rule must still hold now, not only when it was made.
       const live = pending && !pending.usedAt && pending.expiresAt > new Date() && pending.user.isActive;
-      if (live && pending.method === 'LEAD_LINK' && pending.createdById && pending.projectId) {
+      if (live && pending.method === 'LEAD_LINK') {
+        // Without its maker or project the rule can't be checked: refuse (fails closed).
+        if (!pending.createdById || !pending.projectId) throw new ForbiddenException(LEAD_LINK_NO_LONGER_VALID);
         try {
           await this.assertLeadMayReset(tx, pending.createdById, pending.projectId, pending.userId);
         } catch (error) {
@@ -293,8 +295,9 @@ export class PasswordResetService {
   /**
    * The reset record of one account, newest first: for that person, and for
    * the platform owner. The platform owner's view leaves out project names
-   * (a project's name can itself say something about its research, and the
-   * platform owner sees nothing of projects they are not in).
+   * and which research lead made a link (a project's name can itself say
+   * something about its research, and who leads whom is project information:
+   * the platform owner sees nothing of projects they are not in).
    */
   async auditFor(targetId: string, view: 'self' | 'platform-owner' = 'self'): Promise<PasswordResetAuditEntry[]> {
     const rows = await this.prisma.passwordResetAudit.findMany({
@@ -322,7 +325,8 @@ export class PasswordResetService {
       event: row.event,
       method: row.method,
       createdAt: row.createdAt.toISOString(),
-      actor: row.actor,
+      actor: view === 'platform-owner' && row.method === 'LEAD_LINK' ? null : row.actor,
+      byResearchLead: row.method === 'LEAD_LINK',
       target: row.target,
       projectName: view === 'self' && row.projectId ? (nameOf.get(row.projectId) ?? null) : null,
     }));

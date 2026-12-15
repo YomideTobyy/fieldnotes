@@ -430,6 +430,10 @@ describe('project isolation (e2e)', () => {
         expect(text, `${path} leaked something`).not.toMatch(/B secret|B private|Project B/);
         for (const id of bIds()) expect(text, `${path} leaked an id of B`).not.toContain(id);
       }
+      // Nor who leads B's field worker (Phase 9g review): the record says "a research lead".
+      const record = await api().get(`/users/${workerB.id}/password-resets`).set(as(platform)).expect(200);
+      expect(record.body[0]).toEqual(expect.objectContaining({ method: 'LEAD_LINK', actor: null, byResearchLead: true, projectName: null }));
+      expect(JSON.stringify(record.body)).not.toContain(ownerB.id);
     });
   });
 });

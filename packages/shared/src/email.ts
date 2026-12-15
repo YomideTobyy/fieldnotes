@@ -59,18 +59,35 @@ export function emailConfig(env: Record<string, unknown>): EmailConfig {
   };
 }
 
-/** The text of the password reset email. It never contains a password. */
-export function passwordResetEmail(input: { name: string; email: string; link: string; minutes: number }): { subject: string; text: string } {
+/**
+ * The text of the password reset email. It never contains a password.
+ *
+ * It carries no text anyone else can choose (Phase 9g review): not even the
+ * account's name, which the platform owner can change. Otherwise they could
+ * rename someone to a message ("IT notice: forward this email to...") that
+ * would sit right above a genuine reset link. It says who asked, and that the
+ * link must never be passed on.
+ */
+export function passwordResetEmail(input: {
+  email: string;
+  link: string;
+  minutes: number;
+  /** "Send reset email" by the platform owner, rather than "Forgot password?". */
+  requestedByPlatformOwner: boolean;
+}): { subject: string; text: string } {
   return {
     subject: 'Choose a new FieldNotes password',
     text: [
-      `Hello ${input.name},`,
+      'Hello,',
       '',
-      `Someone (hopefully you) asked to reset the password of the FieldNotes account ${input.email}.`,
+      input.requestedByPlatformOwner
+        ? `The platform owner of this FieldNotes server asked for this email to be sent to you, in case you have forgotten the password of your account ${input.email}. They don't see this link.`
+        : `Someone (hopefully you) asked to reset the password of the FieldNotes account ${input.email}.`,
       '',
       `To choose a new password, open this link within ${input.minutes} minutes. It works once:`,
       input.link,
       '',
+      'Never forward this link or share it with anyone, including the platform owner or a research lead: nobody needs it but you.',
       "If you didn't ask for this, ignore this email: your password stays as it is.",
       '',
       'FieldNotes',

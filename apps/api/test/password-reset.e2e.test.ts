@@ -361,15 +361,28 @@ describe('reset links (e2e)', () => {
       expect(queued).toEqual([]);
     });
 
-    it("the platform owner's view of a reset record has no project names", async () => {
+    it("the platform owner's view of a reset record has no project names, and doesn't say which lead", async () => {
       const platform = await platformOwner();
       const { lead, worker, projectId } = await team();
       await leadLink(lead, projectId, worker.id).expect(201);
       const own = (await api().get('/me/password-resets').set(as(worker)).expect(200)).body;
-      expect(own[0].projectName).toBe('Water study');
+      expect(own[0]).toEqual(expect.objectContaining({ projectName: 'Water study', byResearchLead: true, actor: expect.objectContaining({ id: lead.id }) }));
       const res = await api().get(`/users/${worker.id}/password-resets`).set(as(platform)).expect(200);
-      expect(res.body[0]).toEqual(expect.objectContaining({ method: 'LEAD_LINK', projectName: null }));
+      expect(res.body[0]).toEqual(expect.objectContaining({ method: 'LEAD_LINK', projectName: null, actor: null, byResearchLead: true }));
+      // Who leads whom is project information (Phase 9g review).
       expect(JSON.stringify(res.body)).not.toContain('Water study');
+      expect(JSON.stringify(res.body)).not.toContain(lead.email);
+      expect(JSON.stringify(res.body)).not.toContain(lead.id);
+    });
+
+    it("a research lead's link without its maker or project is refused (fails closed)", async () => {
+      const { worker, projectId } = await team();
+      const token = 'q'.repeat(43);
+      await prisma.passwordResetToken.create({
+        data: { userId: worker.id, tokenHash: createHash('sha256').update(token).digest('hex'), method: 'LEAD_LINK', createdById: null, projectId, expiresAt: new Date(Date.now() + 3_600_000) },
+      });
+      await api().post('/auth/reset-password').send({ token, password: 'worker-new-pass-2' }).expect(403);
+      await login(worker.email, password).expect(200);
     });
 
     it('links the platform owner made before this change no longer work', async () => {

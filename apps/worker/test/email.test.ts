@@ -80,8 +80,11 @@ describe('password recovery emails (worker)', () => {
     sent.length = 0;
     expect(await passwordResetEmailJob(deps()).run({ userId: user.id, requestedById: owner.id }, context)).toEqual({ sent: true });
 
-    // Sent to the account's address, never to the owner's.
+    // Sent to the account's address, never to the owner's; it says who asked, and has no name in it
+    // (the platform owner can rename accounts, so a name could carry their words: Phase 9g review).
     expect(sent.map((m) => m.to)).toEqual([user.email]);
+    expect(sent[0]!.text).toContain('The platform owner of this FieldNotes server asked for this email');
+    expect(sent[0]!.text).not.toContain('Eno');
     const waiting = await db.passwordResetToken.findMany({ where: { userId: user.id, usedAt: null }, select: { id: true, method: true, createdById: true } });
     expect(waiting.filter((t) => t.method === 'EMAIL')).toEqual([]);
     expect(waiting).toContainEqual({ id: handedOver.id, method: 'LEAD_LINK', createdById: null });

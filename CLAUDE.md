@@ -194,5 +194,7 @@ Phase 9 complete: lead onboarding, account settings, password recovery
   (job { userId, requestedById }, method OWNER_EMAIL); recorded, shown to the
   person. Old OWNER_LINK tokens are refused. The owner's view of reset records
   has no project names. Migration 20261216090000_owner_reset_email (enum value
-  only). Isolation test covers the owner's own routes. Mutation checks: 89/89.
+  only). Isolation test covers the owner's own routes. Reset emails carry
+  no name (the owner can rename accounts) and say who asked; the owner's view
+  of a lead's link says only "a research lead". Mutation checks: 91/91.
 - No Phase 10 is planned: ask the user.
