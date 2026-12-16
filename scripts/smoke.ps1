@@ -215,10 +215,10 @@ try {
   # allow its origin (a real phone needs no CORS).
   $mobilePort = Get-FreePort
   Set-TempEnv 'CORS_ORIGINS' "http://127.0.0.1:$mobilePort"
-  # Only the platform owner may start projects (the default, set here so a .env saying otherwise can't change the test).
   # Over 30 sign-ins from one address in this run: more than the API allows by default
   # (that limit has its own tests in apps/api/test).
   Set-TempEnv 'LOGIN_LIMIT_PER_IP' '60'
+  # Only the platform owner may start projects (the default, set here so a .env saying otherwise can't change the test).
   Set-TempEnv 'LEAD_SIGNUP' 'closed'
   Set-TempEnv 'PLATFORM_OWNER_EMAIL' ''
   # AI themes (Phase 10): a made-up key and an address where nothing answers,
