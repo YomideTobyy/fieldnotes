@@ -50,3 +50,22 @@ export function Check({ label, checked, onChange }: { label: string; checked: bo
     </Pressable>
   );
 }
+
+/** One choice of several: a row you tap. `round`: only one can be chosen. */
+export function Option({ text, selected, round, onPress }: { text: string; selected: boolean; round?: boolean; onPress: () => void }) {
+  const styles = useStyles();
+  return (
+    <Pressable
+      style={[styles.option, selected && styles.optionSelected]}
+      onPress={onPress}
+      accessibilityRole={round ? 'radio' : 'checkbox'}
+      accessibilityState={round ? { selected } : { checked: selected }}
+      accessibilityLabel={text}
+    >
+      <View style={[styles.optionMark, { borderRadius: round ? 11 : 4 }]}>
+        {selected && <Text style={styles.optionMarkText}>{round ? '●' : '✓'}</Text>}
+      </View>
+      <Text style={styles.optionText}>{text}</Text>
+    </Pressable>
+  );
+}

@@ -1,21 +1,13 @@
-import { stableIdSchema, type RedactionPreview, type ThemePreview } from '@fieldnotes/shared';
+import { stableIdSchema, type ProjectAi, type ThemePreview } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
+import { AiBlockedNotice } from '../../../../../../components/project-ai';
 import { ActionButton } from '../../../../../../components/action-button';
-import { requireLead, services } from '../../../../../../lib/server';
+import { load, requireLead, services } from '../../../../../../lib/server';
 import { requestThemeAnalysisAction } from '../../forms/data-actions';
-
-/** [one, many] */
-const KIND_LABELS: Record<keyof RedactionPreview['redactions'], [string, string]> = {
-  name: ['name', 'names'],
-  phone: ['phone number', 'phone numbers'],
-  email: ['email address', 'email addresses'],
-  url: ['web link', 'web links'],
-  idNumber: ['ID number', 'ID numbers'],
-};
-
-const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+import { getT } from '../../../../../../i18n/server';
+import { removedText, UNIT } from '../../../../../../i18n/labels';
 
 /**
  * Before a Phase 7 theme analysis: what it would send, for the first few
@@ -29,6 +21,7 @@ export default async function ThemePreviewPage({
   params: Promise<{ projectId: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  const t = await getT();
   const { projectId } = await params;
   const { form, question } = await searchParams;
   const whole = form === undefined && question === undefined;
@@ -42,15 +35,15 @@ export default async function ThemePreviewPage({
   );
   const back = (
     <p>
-      <Link href={`${base}/themes`}>&larr; AI themes</Link>
+      <Link href={`${base}/themes`}>{t('themes.aiThemes')}</Link>
     </p>
   );
   if (reply.status !== 200) {
-    const message = (reply.body as { message?: string } | null)?.message ?? `The preview failed (${reply.status}).`;
+    const message = (reply.body as { message?: string } | null)?.message ?? t('themes.previewFailedStatus', { status: reply.status });
     return (
       <>
         {back}
-        <h1>Preview</h1>
+        <h1>{t('themes.preview')}</h1>
         <p className="notice error" role="alert">
           {message}
         </p>
@@ -58,49 +51,48 @@ export default async function ThemePreviewPage({
     );
   }
   const preview = reply.body as ThemePreview;
-  const unit: [string, string] = whole ? ['participant or response', 'participants and responses'] : ['interview', 'interviews'];
-  const removed = Object.entries(preview.redactions)
-    .filter(([, n]) => n > 0)
-    .map(([kind, n]) => plural(n, ...KIND_LABELS[kind as keyof RedactionPreview['redactions']]));
+  const ai = await load<ProjectAi>(`${base}/ai`, accessToken);
+  const unit = (count: number) => t(UNIT[whole ? 'PROJECT' : 'INTERVIEW_QUESTION'], { count });
+  const removed = removedText(preview.redactions, t);
 
   return (
     <>
       {back}
-      <h1>{whole ? 'Preview: everything in the project' : `Preview: ${preview.label}`}</h1>
+      <h1>{whole ? t('themes.previewEverythingProject') : t('themes.previewLabel', { label: preview.label })}</h1>
       <p className="muted" data-testid="preview-summary">
-        {`${plural(preview.documentsAvailable, ...unit)} with something to analyse. `}
-        {preview.documentsSent < preview.documentsAvailable && `The most recent ${preview.documentsSent.toLocaleString('en')} would be sent. `}
-        {`About ${preview.characters.toLocaleString('en')} characters in all.`}
+        {`${t('themes.documentsavailableSomethingAnalyse', { documentsAvailable: unit(preview.documentsAvailable) })} `}
+        {preview.documentsSent < preview.documentsAvailable && `${t('themes.mostRecentValueWouldBe', { value: t.number(preview.documentsSent) })} `}
+        {t('themes.aboutValueCharactersAll', { value: t.number(preview.characters) })}
       </p>
       {preview.documentsShortened > 0 && (
         <p className="notice info" data-testid="preview-shortened">
-          {`Everything doesn't fit in one request, so ${plural(preview.documentsShortened, unit[0], unit[1])} would be shortened (each gets a fair share; the end of the longest transcripts is left out). Analysing one interview question at a time avoids this.`}
+          {t('themes.everythingDoesnTFitOne', { documentsShortened: unit(preview.documentsShortened) })}
         </p>
       )}
-      {removed.length > 0 && <p className="notice info">{`Removed before sending: ${removed.join(', ')}.`}</p>}
+      {removed !== '' && <p className="notice info">{t('themes.removedBeforeSendingValue', { value: removed })}</p>}
 
       {preview.samples.length === 0 ? (
         <p className="muted">
           {whole
-            ? 'Nothing has been collected in this project yet.'
-            : 'No interview has notes or a transcript for this question yet. Add transcripts on the participants’ pages.'}
+            ? t('themes.nothingHasBeenCollectedThis')
+            : t('themes.noInterviewHasNotesTranscript')}
         </p>
       ) : (
         <>
-          <p className="muted">{`The first ${preview.samples.length}, as collected and as they would be sent (long ones cut short here):`}</p>
+          <p className="muted">{t('themes.firstCountAsCollectedAs', { count: preview.samples.length })}</p>
           <div className="card">
             <table className="preview">
               <thead>
                 <tr>
-                  <th scope="col">Participant</th>
-                  <th scope="col">As collected</th>
-                  <th scope="col">What would be sent</th>
+                  <th scope="col">{t('themes.participant')}</th>
+                  <th scope="col">{t('themes.asCollected')}</th>
+                  <th scope="col">{t('themes.whatWouldBeSent')}</th>
                 </tr>
               </thead>
               <tbody>
                 {preview.samples.map((s, i) => (
                   <tr key={i}>
-                    <td>{s.participantCode ?? 'Survey response'}</td>
+                    <td>{s.participantCode ?? t('themes.surveyResponse')}</td>
                     <td className="pre-wrap">{s.original}</td>
                     <td className="pre-wrap" data-testid="redacted">
                       {s.redacted}
@@ -110,11 +102,13 @@ export default async function ThemePreviewPage({
               </tbody>
             </table>
           </div>
+          <AiBlockedNotice ai={ai} settingsPath={`${base}/settings#ai`} />
           <div className="toolbar">
             <ActionButton
-              label="Run the analysis"
-              busyLabel="Starting..."
-              confirmText={`Send this material (${preview.characters.toLocaleString('en')} characters, personal details removed) to the AI service? Each analysis is one paid request.`}
+              label={t('themes.runAnalysis')}
+              busyLabel={t('themes.starting')}
+              disabled={ai.block !== null}
+              confirmText={t('themes.sendThisMaterialValueCharacters', { value: t.number(preview.characters), provider: ai.providerName })}
               run={requestThemeAnalysisAction.bind(null, project.id, whole ? null : (form as string), whole ? null : (question as string))}
             />
           </div>

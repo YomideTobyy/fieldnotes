@@ -1,6 +1,7 @@
 import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import { RecordingPresets, type RecordingOptions } from 'expo-audio';
+import { t } from '../i18n';
 
 // Continuous interview audio on the phone (Android / iOS). The web build has its own version
 // (audio-files.web.ts); Metro picks the right one.
@@ -55,7 +56,7 @@ export async function keepRecording(tempUri: string, id: string): Promise<KeptRe
 /** The bytes of a kept recording (for sending). Throws when the file is gone. */
 export async function readRecording(uri: string): Promise<Uint8Array> {
   const file = new File(uri);
-  if (!file.exists) throw new Error('The recording is no longer on this phone.');
+  if (!file.exists) throw new Error(t('interview.recordingGone'));
   return file.bytes();
 }
 

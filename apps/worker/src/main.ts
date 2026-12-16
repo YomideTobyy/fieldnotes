@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { databaseTarget, PrismaClient, prismaClientOptions } from '@fieldnotes/db';
-import { AI_PROVIDERS, createThemeModel } from './ai/index.js';
-import { emailStatusLine, isProduction } from '@fieldnotes/shared';
+import { createThemeModel } from './ai/index.js';
+import { aiConfig, emailStatusLine, isProduction } from '@fieldnotes/shared';
 import { smtpMailer } from './email/mailer.js';
 import { loadDotEnv, validateWorkerEnv } from './env.js';
 import { buildHandlers } from './jobs/index.js';
@@ -28,10 +28,10 @@ async function main() {
   log.info(`connected to Postgres at ${databaseTarget(env.DATABASE_URL)}; exports go to ${env.EXPORTS_DIR}`);
 
   const themeModel = createThemeModel(env.AI_PROVIDER, env.AI_MODEL);
-  const keyVariable = AI_PROVIDERS[env.AI_PROVIDER].keyVariable;
+  const ai = aiConfig(process.env);
   log.info(`AI theme analysis: ${env.AI_PROVIDER}, model ${themeModel.model}`);
-  if (!process.env[keyVariable]) {
-    log.warn(`${keyVariable} is not set: AI theme analyses will fail until it is (see .env.example)`);
+  if (!ai.keyConfigured) {
+    log.warn(`${ai.keyVariable} is not set: AI themes stay off until it is (see .env.example)`);
   }
 
   log.info(emailStatusLine(process.env));
@@ -47,6 +47,7 @@ async function main() {
       exportsDir: env.EXPORTS_DIR,
       retentionDays: env.EXPORT_RETENTION_DAYS,
       themeModel,
+      ai,
       mailer,
       publicWebUrl: env.email?.publicWebUrl ?? null,
     }),

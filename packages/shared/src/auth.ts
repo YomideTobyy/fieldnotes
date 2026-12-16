@@ -249,6 +249,60 @@ export function tokenFromResetHash(hash: string): string | null {
   return token && resetTokenSchema.safeParse(token).success ? token : null;
 }
 
+// ---------------------------------------------------------------------------
+// Changing your email address (Phase 10)
+// ---------------------------------------------------------------------------
+
+/** A link that confirms a new email address works for 1 hour, once. */
+export const EMAIL_CHANGE_MINUTES = 60;
+
+/** POST /me/email-change: needs the current password; sends the link to the new address. */
+export const requestEmailChangeSchema = z.strictObject({
+  newEmail: emailSchema,
+  currentPassword: z.string().min(1, 'Required').max(PASSWORD_MAX_LENGTH),
+});
+export type RequestEmailChangeInput = z.infer<typeof requestEmailChangeSchema>;
+
+/** GET /me/email-change. */
+export const emailChangeStatusSchema = z.object({
+  /** false: this server can't send email, so addresses can't be changed. */
+  available: z.boolean(),
+  /** A change waiting for its link to be opened. */
+  pending: z.object({ newEmail: z.email(), expiresAt: z.iso.datetime() }).nullable(),
+});
+export type EmailChangeStatus = z.infer<typeof emailChangeStatusSchema>;
+
+/** POST /auth/confirm-email/check: is this link still good, and for which address? */
+export const emailChangeTokenStatusSchema = z.discriminatedUnion('valid', [
+  z.object({ valid: z.literal(true), newEmail: z.email(), expiresAt: z.iso.datetime() }),
+  z.object({ valid: z.literal(false) }),
+]);
+export type EmailChangeTokenStatus = z.infer<typeof emailChangeTokenStatusSchema>;
+
+/**
+ * POST /auth/confirm-email. The link alone is not enough: if the new address
+ * was mistyped, the link reached a stranger, who could otherwise take over the
+ * account. So the account's password is asked again.
+ */
+export const confirmEmailChangeSchema = z.strictObject({
+  token: resetTokenSchema,
+  currentPassword: z.string().min(1, 'Required').max(PASSWORD_MAX_LENGTH),
+});
+export type ConfirmEmailChangeInput = z.infer<typeof confirmEmailChangeSchema>;
+
+export interface EmailChanged {
+  email: string;
+  /** How many other sign-ins were ended. */
+  signedOut: number;
+  /** It was the platform owner: PLATFORM_OWNER_EMAIL on the server should follow. */
+  platformOwner: boolean;
+}
+
+/** The dashboard address of a confirmation link. The token is after "#", so it never reaches a server log. */
+export function emailChangeLinkUrl(publicWebUrl: string, token: string): string {
+  return `${publicWebUrl.replace(/\/+$/, '')}/confirm-email#token=${token}`;
+}
+
 /** GET /auth/recovery-options: what "Forgot password?" can offer on this server. */
 export const recoveryOptionsSchema = z.object({
   /** true: a reset link can be sent by email. false: ask a research lead (or the platform owner). */

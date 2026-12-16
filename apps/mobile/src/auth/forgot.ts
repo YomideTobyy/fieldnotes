@@ -1,5 +1,6 @@
 import { emailSchema, FORGOT_PASSWORD_ANSWER, NO_EMAIL_RECOVERY } from '@fieldnotes/shared';
 import { createApiClient, normalizeServerUrl, OfflineError, type ApiClient } from '../api/client';
+import { t } from '../i18n';
 
 export type ForgotOutcome =
   /** A link was emailed (if the account exists: the server never says). */
@@ -19,21 +20,21 @@ export async function forgotPassword(
   apiFor: (serverUrl: string) => ApiClient = createApiClient,
 ): Promise<ForgotOutcome> {
   const serverUrl = normalizeServerUrl(serverAddress);
-  if (!serverUrl) return { kind: 'problem', title: 'Check the server address', detail: 'Type it as on the sign-in screen, e.g. 192.168.1.20:3000.' };
+  if (!serverUrl) return { kind: 'problem', title: t('forgotPassword.checkServerAddress'), detail: t('forgotPassword.typeAsSignScreenE') };
   const parsed = emailSchema.safeParse(email);
-  if (!parsed.success) return { kind: 'problem', title: 'Type your email', detail: 'The email address you sign in with.' };
+  if (!parsed.success) return { kind: 'problem', title: t('forgotPassword.typeYourEmail'), detail: t('forgotPassword.emailAddressYouSign') };
   const api = apiFor(serverUrl);
   try {
     const options = await api.recoveryOptions();
     if (!options.email) return { kind: 'ask_lead', message: NO_EMAIL_RECOVERY };
     const result = await api.forgotPassword(parsed.data);
     if (result === 'off') return { kind: 'ask_lead', message: NO_EMAIL_RECOVERY };
-    if (result === 'rate_limited') return { kind: 'problem', title: 'Too many requests', detail: 'Please wait a few minutes and try again.' };
+    if (result === 'rate_limited') return { kind: 'problem', title: t('forgotPassword.tooManyRequests'), detail: t('forgotPassword.pleaseWaitFewMinutesTry') };
     return { kind: 'sent', message: FORGOT_PASSWORD_ANSWER };
   } catch (error) {
     if (error instanceof OfflineError) {
-      return { kind: 'problem', title: "Can't reach the server", detail: 'This needs a connection. Check the server address, then try again.' };
+      return { kind: 'problem', title: t('forgotPassword.canTReachServer'), detail: t('forgotPassword.thisNeedsConnectionCheckServer') };
     }
-    return { kind: 'problem', title: 'Something went wrong', detail: (error as Error).message };
+    return { kind: 'problem', title: t('forgotPassword.somethingWentWrong'), detail: (error as Error).message };
   }
 }

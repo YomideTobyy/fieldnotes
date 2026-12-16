@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emailConfig, passwordResetEmail } from './email';
+import { emailConfig, passwordResetEmail } from './email.js';
 
 const full = {
   SMTP_HOST: 'smtp.example.net',

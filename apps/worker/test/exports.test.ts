@@ -119,7 +119,7 @@ describe('export jobs (real Postgres test database + Redis)', () => {
           connection,
           prefix,
           concurrency: 2,
-          handlers: buildHandlers({ db, exportsDir, retentionDays: 7, themeModel: unusedThemeModel }),
+          handlers: buildHandlers({ db, exportsDir, retentionDays: 7, themeModel: unusedThemeModel, ai: { provider: 'openai', providerName: 'OpenAI', keyConfigured: false } }),
           log: silentLogger,
         }),
       );
@@ -320,8 +320,19 @@ describe('export jobs (real Postgres test database + Redis)', () => {
       const twoDaysAgo = new Date(Date.now() - 2 * DAY_MS);
       await utimes(stalePart, twoDaysAgo, twoDaysAgo);
 
+      // Email changes (Phase 10): expired and long finished ones go, the others stay.
+      const person = await db.user.create({ data: { email: `${randomUUID()}@example.com`, name: 'P', passwordHash: 'x' } });
+      const change = (over: { usedAt?: Date; expiresAt?: Date }) =>
+        db.emailChange.create({
+          data: { userId: person.id, oldEmail: 'a@example.com', newEmail: 'b@example.com', sessionId: randomUUID(), expiresAt: new Date(Date.now() + DAY_MS), ...over },
+        });
+      await change({ expiresAt: new Date(Date.now() - 1_000) });
+      await change({ usedAt: new Date(Date.now() - 31 * DAY_MS) });
+      const kept = [await change({}), await change({ usedAt: twoDaysAgo, expiresAt: twoDaysAgo })].map((c) => c.id);
+
       const result = await handler.run({}, context(1, 1));
-      expect(result).toEqual({ expired: 1, abandoned: 1, partialFilesRemoved: 1 });
+      expect(result).toEqual({ expired: 1, abandoned: 1, partialFilesRemoved: 1, emailChangesRemoved: 2 });
+      expect((await db.emailChange.findMany({ where: { userId: person.id } })).map((c) => c.id).sort()).toEqual(kept.sort());
 
       const status = async (id: string) => (await db.export.findUniqueOrThrow({ where: { id } })).status;
       expect(await status(old.id)).toBe('EXPIRED');

@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { emailConfig, isProduction, workerProductionProblems, type EmailSettings } from '@fieldnotes/shared';
+import { aiProviderSchema, emailConfig, isProduction, workerProductionProblems, type EmailSettings } from '@fieldnotes/shared';
 import { z } from 'zod';
 
 // The worker's settings, checked once at startup (like the API's env.ts).
@@ -44,7 +44,7 @@ export const workerEnvSchema = z.looseObject({
    * Which AI service theme analysis uses: openai (default) or anthropic. The
    * key itself is read by that service's SDK: OPENAI_API_KEY or ANTHROPIC_API_KEY.
    */
-  AI_PROVIDER: z.enum(['openai', 'anthropic'], { error: 'Must be openai or anthropic' }).default('openai'),
+  AI_PROVIDER: z.preprocess((value) => value || undefined, aiProviderSchema.default('openai')),
   /** The model; empty = the provider's default (gpt-6-luna / claude-opus-5-5). */
   AI_MODEL: z.string().trim().optional(),
   REDIS_URL: z

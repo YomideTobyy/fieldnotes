@@ -60,7 +60,8 @@ export function openAiThemeModel({ model, client }: OpenAiThemeModelOptions): Th
       }
       const parsed = response.output_parsed;
       if (!parsed) {
-        throw new ThemeModelError('The AI model returned no usable result.', true);
+        // Answered, so already paid for: asking again would cost the same again.
+        throw new ThemeModelError('The AI model returned no usable result. You can start the analysis again.', false);
       }
       return {
         summary: parsed.summary,
@@ -101,5 +102,6 @@ function toThemeModelError(error: unknown): ThemeModelError {
   const message = error instanceof Error ? error.message : String(error);
   // E.g. no key at all: the SDK refuses to start.
   const hint = /OPENAI_API_KEY|api key/i.test(message) ? ' Set OPENAI_API_KEY in .env.' : '';
-  return new ThemeModelError(`AI analysis could not run: ${message}${hint}`, false);
+  // Not the message itself: an error about a badly written key can repeat the key.
+  return new ThemeModelError(`AI analysis could not run (${error instanceof Error ? error.name : 'unknown error'}).${hint}`, false);
 }

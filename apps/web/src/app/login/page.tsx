@@ -1,4 +1,5 @@
 import { loginMessage, safeNextPath } from '../../lib/auth-flow';
+import { getT } from '../../i18n/server';
 
 // A plain HTML form posting to /auth/login: it works without JavaScript, and
 // the password never passes through any script on this page.
@@ -8,17 +9,18 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  const t = await getT();
   const params = await searchParams;
   // Only known codes become messages, so the address can't inject text here.
-  const message = loginMessage(params.error);
+  const message = loginMessage(params.error, t);
   const next = safeNextPath(params.next);
   const isInfo = params.error === 'signed_out';
 
   return (
     <main className="login">
       <div className="card">
-        <h1>FieldNotes</h1>
-        <p className="muted">Sign in to your research projects.</p>
+        <h1>{t('login.fieldnotes')}</h1>
+        <p className="muted">{t('login.signYourResearchProjects')}</p>
         {message && (
           <p className={`notice ${isInfo ? 'info' : 'error'}`} role={isInfo ? 'status' : 'alert'}>
             {message}
@@ -26,19 +28,19 @@ export default async function LoginPage({
         )}
         <form method="post" action="/auth/login">
           <input type="hidden" name="next" value={next} />
-          <label htmlFor="email">Email</label>
+          <label htmlFor="email">{t('login.email')}</label>
           <input id="email" name="email" type="email" autoComplete="username" required autoFocus />
-          <label htmlFor="password">Password</label>
+          <label htmlFor="password">{t('login.password')}</label>
           <input id="password" name="password" type="password" autoComplete="current-password" required />
           <button className="button" type="submit">
-            Sign in
+            {t('login.sign')}
           </button>
         </form>
         <p className="muted">
-          <a href="/forgot-password">Forgot password?</a>
+          <a href="/forgot-password">{t('login.forgotPassword')}</a>
         </p>
         <p className="muted">
-          New here? <a href="/signup">Create an account</a>
+          {t.rich('login.newHereCreateAccount', {}, { link: (text) => <a href="/signup">{text}</a> })}
         </p>
       </div>
     </main>

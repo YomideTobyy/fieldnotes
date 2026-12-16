@@ -1,4 +1,5 @@
 import { RecordingPresets, type RecordingOptions } from 'expo-audio';
+import { t } from '../i18n';
 
 // Continuous interview audio in the web build (used for testing in a browser). The browser
 // records into memory and gives a "blob:" address; it lasts only until the
@@ -39,7 +40,7 @@ export async function keepRecording(tempUri: string, _id: string): Promise<KeptR
 
 export async function readRecording(uri: string): Promise<Uint8Array> {
   const response = await fetch(uri);
-  if (!response.ok) throw new Error('The recording is no longer here.');
+  if (!response.ok) throw new Error(t('interview.recordingGone'));
   return new Uint8Array(await response.arrayBuffer());
 }
 

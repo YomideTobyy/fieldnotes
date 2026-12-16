@@ -19,6 +19,7 @@ import {
   type Issue,
 } from '../../../../../../lib/form-editing';
 import { publishAction, saveDraftAction } from '../actions';
+import { useT } from '../../../../../../i18n/client';
 
 // The draft editor. It runs in the browser (it is interactive), checks the
 // draft with the same rules as the API, and saves through server actions.
@@ -54,7 +55,8 @@ function Errors({ messages }: { messages: string[] }) {
 }
 
 export function FormEditor({ projectId, kind, formId, version, initial, versions }: Props) {
-  const types = kind === 'INTERVIEW_GUIDE' ? QUESTION_TYPES.filter((t) => t.type === 'long_text') : QUESTION_TYPES;
+  const t = useT();
+  const types = kind === 'INTERVIEW_GUIDE' ? QUESTION_TYPES.filter((type) => type === 'long_text') : QUESTION_TYPES;
   const router = useRouter();
   const locks = useMemo(() => locksFrom(versions), [versions]);
   const [questions, setQuestions] = useState<EditorQuestion[]>(() => fromDefinition(initial));
@@ -122,7 +124,7 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
     const result = validate(questions, versions);
     setIssues(result.issues);
     if (!result.definition) {
-      setNotice({ kind: 'error', text: `Please fix the ${result.issues.length === 1 ? 'problem' : 'problems'} marked below.` });
+      setNotice({ kind: 'error', text: t('formEditor.pleaseFixProblemsMarkedBelow', { count: result.issues.length }) });
     }
     return result;
   }
@@ -133,7 +135,7 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
     if (
       thenPublish &&
       !window.confirm(
-        `Publish version ${version}? Field workers will download it, and it can never be changed afterwards (changes go into a new draft).`,
+        t('formEditor.publishVersionVersionFieldWorkers', { version }),
       )
     ) {
       return;
@@ -149,7 +151,7 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
       }
       setDirty(false);
       if (!thenPublish) {
-        setNotice({ kind: 'info', text: 'Draft saved.' });
+        setNotice({ kind: 'info', text: t('formEditor.draftSaved') });
         return;
       }
       const published = await publishAction(projectId, formId, version);
@@ -160,7 +162,7 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
         }
         return;
       }
-      setNotice({ kind: 'info', text: `Version ${version} is published.` });
+      setNotice({ kind: 'info', text: t('formEditor.versionVersionPublished', { version }) });
       router.refresh();
     });
   }
@@ -176,7 +178,7 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
       )}
       <Errors messages={generalMessages} />
 
-      {questions.length === 0 && <p className="muted">No questions yet. Add the first one below.</p>}
+      {questions.length === 0 && <p className="muted">{t('formEditor.noQuestionsYetAddFirst')}</p>}
 
       {questions.map((q, index) => {
         const path = `questions.${index}`;
@@ -185,9 +187,9 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
         const field = (name: string) => `${q.key}-${name}`;
         return (
           <fieldset key={q.key} className="card question" data-testid="question">
-            <legend>{`Question ${index + 1}`}</legend>
+            <legend>{t('formEditor.questionValue', { value: index + 1 })}</legend>
 
-            <label htmlFor={field('label')}>Question text</label>
+            <label htmlFor={field('label')}>{t('formEditor.questionText')}</label>
             <input
               id={field('label')}
               type="text"
@@ -200,26 +202,26 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
 
             <div className="row">
               <div>
-                <label htmlFor={field('type')}>Answer type</label>
+                <label htmlFor={field('type')}>{t('formEditor.answerType')}</label>
                 <select
                   id={field('type')}
                   value={q.type}
                   disabled={idLocked}
                   onChange={(e) => updateQuestion(q.key, { type: e.target.value as QuestionType })}
                 >
-                  {types.map((t) => (
-                    <option key={t.type} value={t.type}>
-                      {t.label}
+                  {types.map((type) => (
+                    <option key={type} value={type}>
+                      {typeLabel(type, t)}
                     </option>
                   ))}
                 </select>
                 {idLocked && (
-                  <p className="hint">{`Fixed: answers were already collected as ${typeLabel(lockedType)}.`}</p>
+                  <p className="hint">{t('formEditor.fixedAnswersWereAlreadyCollected', { lockedType: typeLabel(lockedType, t) })}</p>
                 )}
                 <Errors messages={messagesAt(issues, `${path}.type`)} />
               </div>
               <div>
-                <label htmlFor={field('id')}>Question id</label>
+                <label htmlFor={field('id')}>{t('formEditor.questionId')}</label>
                 <input
                   id={field('id')}
                   type="text"
@@ -230,7 +232,7 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
                   aria-invalid={messagesAt(issues, `${path}.id`).length > 0}
                 />
                 <p className="hint">
-                  {idLocked ? 'Fixed: answers are stored under this id.' : 'Stored with every answer. Made from the text.'}
+                  {idLocked ? t('formEditor.fixedAnswersStoredUnderThis') : t('formEditor.storedEveryAnswerMadeFrom')}
                 </p>
                 <Errors messages={messagesAt(issues, `${path}.id`)} />
               </div>
@@ -239,23 +241,23 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
             <div className="checks">
               <label className="check">
                 <input type="checkbox" checked={q.required} onChange={(e) => updateQuestion(q.key, { required: e.target.checked })} />
-                Required
+                {t('formEditor.required')}
               </label>
               <label className="check">
                 <input type="checkbox" checked={q.personal} onChange={(e) => updateQuestion(q.key, { personal: e.target.checked })} />
-                Personal (identifies the respondent: never sent for AI analysis)
+                {t('formEditor.personalIdentifiesRespondentNeverSent')}
               </label>
             </div>
 
             {q.type === 'number' && (
               <div className="row">
                 <div>
-                  <label htmlFor={field('min')}>Smallest allowed (optional)</label>
+                  <label htmlFor={field('min')}>{t('formEditor.smallestAllowedOptional')}</label>
                   <input id={field('min')} type="text" inputMode="decimal" value={q.min} onChange={(e) => updateQuestion(q.key, { min: e.target.value })} />
                   <Errors messages={messagesAt(issues, `${path}.min`)} />
                 </div>
                 <div>
-                  <label htmlFor={field('max')}>Largest allowed (optional)</label>
+                  <label htmlFor={field('max')}>{t('formEditor.largestAllowedOptional')}</label>
                   <input id={field('max')} type="text" inputMode="decimal" value={q.max} onChange={(e) => updateQuestion(q.key, { max: e.target.value })} />
                   <Errors messages={messagesAt(issues, `${path}.max`)} />
                 </div>
@@ -264,7 +266,7 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
 
             {isChoiceType(q.type) && (
               <div className="choices">
-                <p className="label-like">Choices</p>
+                <p className="label-like">{t('formEditor.choices')}</p>
                 <Errors messages={messagesAt(issues, `${path}.choices`)} />
                 {q.choices.map((c, ci) => {
                   const choiceLocked = locks.choices.has(`${q.id}/${c.id}`);
@@ -272,30 +274,30 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
                   return (
                     <div key={c.key} className="choice">
                       <input
-                        aria-label={`Choice ${ci + 1} text`}
+                        aria-label={t('formEditor.choiceValueText', { value: ci + 1 })}
                         type="text"
                         value={c.label}
                         maxLength={500}
-                        placeholder={`Choice ${ci + 1}`}
+                        placeholder={t('formEditor.choiceValue', { value: ci + 1 })}
                         onChange={(e) => updateChoice(q.key, c.key, { label: e.target.value })}
                       />
                       <input
-                        aria-label={`Choice ${ci + 1} id`}
+                        aria-label={t('formEditor.choiceValueId', { value: ci + 1 })}
                         className="choice-id"
                         type="text"
                         value={c.id}
                         readOnly={choiceLocked}
                         maxLength={64}
-                        title={choiceLocked ? 'Fixed: answers are stored under this id.' : 'Stored with every answer.'}
+                        title={choiceLocked ? t('formEditor.fixedAnswersStoredUnderThis') : t('formEditor.storedEveryAnswer')}
                         onChange={(e) => updateChoice(q.key, c.key, { id: e.target.value.trim().toLowerCase(), idEdited: true })}
                       />
-                      <button type="button" className="icon" aria-label={`Move choice ${ci + 1} up`} onClick={() => change((qs) => qs.map((o) => (o.key === q.key ? { ...o, choices: move(o.choices, ci, -1) } : o)))}>
+                      <button type="button" className="icon" aria-label={t('formEditor.moveChoiceValueUp', { value: ci + 1 })} onClick={() => change((qs) => qs.map((o) => (o.key === q.key ? { ...o, choices: move(o.choices, ci, -1) } : o)))}>
                         ↑
                       </button>
-                      <button type="button" className="icon" aria-label={`Move choice ${ci + 1} down`} onClick={() => change((qs) => qs.map((o) => (o.key === q.key ? { ...o, choices: move(o.choices, ci, 1) } : o)))}>
+                      <button type="button" className="icon" aria-label={t('formEditor.moveChoiceValueDown', { value: ci + 1 })} onClick={() => change((qs) => qs.map((o) => (o.key === q.key ? { ...o, choices: move(o.choices, ci, 1) } : o)))}>
                         ↓
                       </button>
-                      <button type="button" className="icon" aria-label={`Remove choice ${ci + 1}`} onClick={() => change((qs) => qs.map((o) => (o.key === q.key ? { ...o, choices: o.choices.filter((x) => x.key !== c.key) } : o)))}>
+                      <button type="button" className="icon" aria-label={t('formEditor.removeChoiceValue', { value: ci + 1 })} onClick={() => change((qs) => qs.map((o) => (o.key === q.key ? { ...o, choices: o.choices.filter((x) => x.key !== c.key) } : o)))}>
                         ✕
                       </button>
                       <Errors messages={[...messagesAt(issues, `${cpath}.label`), ...messagesAt(issues, `${cpath}.id`)]} />
@@ -309,20 +311,20 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
                     change((qs) => qs.map((o) => (o.key === q.key ? { ...o, choices: [...o.choices, newChoice(new Set(o.choices.map((x) => x.id)))] } : o)))
                   }
                 >
-                  Add choice
+                  {t('formEditor.addChoice')}
                 </button>
               </div>
             )}
 
             <div className="question-actions">
-              <button type="button" className="icon" aria-label={`Move question ${index + 1} up`} disabled={index === 0} onClick={() => change((qs) => move(qs, index, -1))}>
+              <button type="button" className="icon" aria-label={t('formEditor.moveQuestionValueUp', { value: index + 1 })} disabled={index === 0} onClick={() => change((qs) => move(qs, index, -1))}>
                 ↑
               </button>
-              <button type="button" className="icon" aria-label={`Move question ${index + 1} down`} disabled={index === questions.length - 1} onClick={() => change((qs) => move(qs, index, 1))}>
+              <button type="button" className="icon" aria-label={t('formEditor.moveQuestionValueDown', { value: index + 1 })} disabled={index === questions.length - 1} onClick={() => change((qs) => move(qs, index, 1))}>
                 ↓
               </button>
               <button type="button" className="button secondary small" onClick={() => change((qs) => qs.filter((x) => x.key !== q.key))}>
-                Remove question
+                {t('formEditor.removeQuestion')}
               </button>
             </div>
           </fieldset>
@@ -331,28 +333,28 @@ export function FormEditor({ projectId, kind, formId, version, initial, versions
 
       <div className="toolbar">
         <label htmlFor="new-question-type" className="inline">
-          New question:
+          {t('formEditor.newQuestion')}
         </label>
         <select id="new-question-type" value={newType} onChange={(e) => setNewType(e.target.value as QuestionType)}>
-          {types.map((t) => (
-            <option key={t.type} value={t.type}>
-              {t.label}
+          {types.map((type) => (
+            <option key={type} value={type}>
+              {typeLabel(type, t)}
             </option>
           ))}
         </select>
         <button type="button" className="button secondary" onClick={() => change((qs) => [...qs, newQuestion(newType, new Set(qs.map((x) => x.id)))])}>
-          Add question
+          {t('formEditor.addQuestion')}
         </button>
       </div>
 
       <div className="toolbar sticky">
         <button type="button" className="button secondary" disabled={pending} onClick={() => save(false)}>
-          {pending ? 'Working...' : 'Save draft'}
+          {pending ? t('formEditor.working') : t('formEditor.saveDraft')}
         </button>
         <button type="button" className="button" disabled={pending} onClick={() => save(true)}>
-          {`Publish v${version}`}
+          {t('formEditor.publishVVersion', { version })}
         </button>
-        {dirty && <span className="muted">Unsaved changes</span>}
+        {dirty && <span className="muted">{t('formEditor.unsavedChanges')}</span>}
       </div>
     </div>
   );

@@ -7,24 +7,16 @@ import {
   type QuestionType,
   type StoredFormDefinition,
 } from '@fieldnotes/shared';
+import { QUESTION_TYPE } from '../i18n/labels';
+import { english, type T } from '../i18n/translate';
 
 // The form editor's logic, kept apart from the React component so it can be
 // tested on its own. It runs in the browser: the same Zod rules as the API
 // (from @fieldnotes/shared) check the draft before it is sent.
 
-export const QUESTION_TYPES: { type: QuestionType; label: string }[] = [
-  { type: 'short_text', label: 'Short text' },
-  { type: 'long_text', label: 'Long text' },
-  { type: 'number', label: 'Number' },
-  { type: 'single_choice', label: 'Single choice' },
-  { type: 'multiple_choice', label: 'Multiple choice' },
-  { type: 'date', label: 'Date' },
-  { type: 'yes_no', label: 'Yes / no' },
-];
+export const QUESTION_TYPES = Object.keys(QUESTION_TYPE) as QuestionType[];
 
-export function typeLabel(type: QuestionType): string {
-  return QUESTION_TYPES.find((t) => t.type === type)?.label ?? type;
-}
+export const typeLabel = (type: QuestionType, t: T = english): string => t(QUESTION_TYPE[type]);
 
 export const isChoiceType = (type: QuestionType) => type === 'single_choice' || type === 'multiple_choice';
 

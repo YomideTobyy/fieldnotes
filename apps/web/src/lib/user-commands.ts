@@ -2,6 +2,7 @@ import { updateUserSchema } from '@fieldnotes/shared';
 import { z } from 'zod';
 import type { ApiClient } from './api';
 import { failure, type CommandResult } from './form-commands';
+import { english, type T } from '../i18n/translate';
 
 // Account management (the platform owner's "Accounts" pages), as plain
 // functions wrapped by server actions. Phase 9g: nothing here makes an
@@ -21,18 +22,19 @@ export async function updateUser(
   token: string,
   userId: unknown,
   input: { name: unknown },
+  t: T = english,
 ): Promise<CommandResult> {
-  if (!userIdSchema.safeParse(userId).success) return { ok: false, message: 'Unknown user.', issues: [] };
+  if (!userIdSchema.safeParse(userId).success) return { ok: false, message: t('accounts.unknownUser'), issues: [] };
   const parsed = updateUserSchema.safeParse({ name: text(input.name) });
-  if (!parsed.success) return { ok: false, message: 'Please fix the problems marked below.', issues: issuesOf(parsed.error) };
+  if (!parsed.success) return { ok: false, message: t('accounts.pleaseFixProblemsMarkedBelow'), issues: issuesOf(parsed.error) };
   const reply = await api.send('PATCH', `/users/${userId}`, token, parsed.data);
-  return reply.status === 200 ? { ok: true } : failure(reply);
+  return reply.status === 200 ? { ok: true } : failure(reply, t);
 }
 
-export async function setActive(api: ApiClient, token: string, userId: unknown, active: unknown): Promise<CommandResult> {
+export async function setActive(api: ApiClient, token: string, userId: unknown, active: unknown, t: T = english): Promise<CommandResult> {
   if (!userIdSchema.safeParse(userId).success || typeof active !== 'boolean') {
-    return { ok: false, message: 'Unknown user.', issues: [] };
+    return { ok: false, message: t('accounts.unknownUser'), issues: [] };
   }
   const reply = await api.send('POST', `/users/${userId}/${active ? 'reactivate' : 'deactivate'}`, token);
-  return reply.status === 200 ? { ok: true } : failure(reply);
+  return reply.status === 200 ? { ok: true } : failure(reply, t);
 }

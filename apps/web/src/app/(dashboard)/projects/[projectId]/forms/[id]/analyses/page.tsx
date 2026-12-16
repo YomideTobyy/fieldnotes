@@ -1,21 +1,25 @@
-import { isPersonalQuestion, type AnalysisView, type FormDetail, type Question } from '@fieldnotes/shared';
+import { isPersonalQuestion, type AnalysisView, type ProjectAi, type FormDetail, type Question } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
+import { AiBlockedNotice } from '../../../../../../../components/project-ai';
 import { AutoRefresh } from '../../../../../../../components/auto-refresh';
 import { FormTabs } from '../../../../../../../components/form-tabs';
 import { StatusBadge } from '../../../../../../../components/status-badge';
-import { inProgress, when } from '../../../../../../../lib/format';
+import { inProgress } from '../../../../../../../lib/format';
 import { load, requireLead } from '../../../../../../../lib/server';
+import { getT } from '../../../../../../../i18n/server';
 
 export default async function AnalysesPage({ params }: { params: Promise<{ projectId: string; id: string }> }) {
+  const t = await getT();
   const { projectId, id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const { accessToken, project } = await requireLead(projectId);
   const base = `/projects/${project.id}`;
-  const [form, analyses] = await Promise.all([
+  const [form, analyses, ai] = await Promise.all([
     load<FormDetail>(`${base}/forms/${id}`, accessToken),
     load<AnalysisView[]>(`${base}/analyses?formId=${id}&limit=20`, accessToken),
+    load<ProjectAi>(`${base}/ai`, accessToken),
   ]);
   const latest = [...form.versions]
     .filter((v) => v.publishedAt !== null)
@@ -27,30 +31,30 @@ export default async function AnalysesPage({ params }: { params: Promise<{ proje
   return (
     <>
       <p>
-        <Link href={`${base}/forms`}>&larr; All forms</Link>
+        <Link href={`${base}/forms`}>{t('themes.allForms')}</Link>
       </p>
       <h1>{form.title}</h1>
       <FormTabs base={base} formId={form.id} current="analyses" />
       <AutoRefresh active={analyses.some((a) => inProgress(a.status))} />
 
       <p className="muted">
-        An AI model groups the answers to an open question into themes. Personal details are removed first, and you can
-        see exactly what would be sent before anything is.
+        {t('themes.aiModelGroupsAnswersOpen')}
       </p>
+      <AiBlockedNotice ai={ai} settingsPath={`${base}/settings#ai`} />
 
-      <h2>Open questions</h2>
+      <h2>{t('themes.openQuestions')}</h2>
       {questions.length === 0 ? (
-        <p className="muted">The published form has no text questions to analyse.</p>
+        <p className="muted">{t('themes.publishedFormHasNoText')}</p>
       ) : (
         <ul className="card plain-list">
           {questions.map((q) => (
             <li key={q.id}>
               <span>{q.label}</span>{' '}
               {isPersonalQuestion(q) ? (
-                <span className="muted">(personal: never sent for analysis)</span>
+                <span className="muted">{t('themes.personalNeverSentAnalysis')}</span>
               ) : (
                 <Link href={`${base}/forms/${form.id}/analyses/preview?question=${encodeURIComponent(q.id)}`}>
-                  Preview and analyse
+                  {t('themes.previewAnalyse')}
                 </Link>
               )}
             </li>
@@ -58,20 +62,20 @@ export default async function AnalysesPage({ params }: { params: Promise<{ proje
         </ul>
       )}
 
-      <h2>Analyses</h2>
+      <h2>{t('themes.analyses')}</h2>
       {analyses.length === 0 ? (
-        <p className="muted">None yet.</p>
+        <p className="muted">{t('themes.noneYet')}</p>
       ) : (
         <div className="card">
           <table>
             <thead>
               <tr>
-                <th scope="col">Question</th>
-                <th scope="col">Requested (UTC)</th>
-                <th scope="col">Status</th>
-                <th scope="col">Themes</th>
+                <th scope="col">{t('themes.question')}</th>
+                <th scope="col">{t('themes.requested')}</th>
+                <th scope="col">{t('themes.status')}</th>
+                <th scope="col">{t('themes.themes')}</th>
                 <th scope="col">
-                  <span className="sr-only">Open</span>
+                  <span className="sr-only">{t('themes.open')}</span>
                 </th>
               </tr>
             </thead>
@@ -79,13 +83,13 @@ export default async function AnalysesPage({ params }: { params: Promise<{ proje
               {analyses.map((a) => (
                 <tr key={a.id}>
                   <td>{a.questionLabel}</td>
-                  <td>{when(a.createdAt)}</td>
+                  <td>{t.when(a.createdAt)}</td>
                   <td>
                     <StatusBadge status={a.status} />
                   </td>
                   <td>{a.result ? a.result.themes.length : '-'}</td>
                   <td>
-                    <Link href={`${base}/analyses/${a.id}`}>Open</Link>
+                    <Link href={`${base}/analyses/${a.id}`}>{t('themes.open')}</Link>
                   </td>
                 </tr>
               ))}

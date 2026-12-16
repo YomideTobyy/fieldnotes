@@ -1,4 +1,5 @@
 import {
+  loadAiSwitches,
   loadAnalysisQuestion,
   loadInterviewQuestion,
   prepareAnalysisInput,
@@ -7,7 +8,14 @@ import {
   Prisma,
   type PrismaClient,
 } from '@fieldnotes/db';
-import { themeAnalysisJobSchema, type AnalysisResult, type RedactionCounts } from '@fieldnotes/shared';
+import {
+  aiBlockMessage,
+  aiSwitchBlock,
+  themeAnalysisJobSchema,
+  type AiConfig,
+  type AnalysisResult,
+  type RedactionCounts,
+} from '@fieldnotes/shared';
 import { UnrecoverableError } from 'bullmq';
 import { ThemeModelError, type RawTheme, type ThemeKind, type ThemeModel } from '../ai/theme-model.js';
 import { defineJob } from '../job-handler.js';
@@ -15,6 +23,8 @@ import { defineJob } from '../job-handler.js';
 export interface ThemeAnalysisDeps {
   db: PrismaClient;
   themeModel: ThemeModel;
+  /** The AI service `themeModel` sends to: what the switches must allow (Phase 10). */
+  ai: Pick<AiConfig, 'provider' | 'providerName' | 'keyConfigured'>;
 }
 
 /** One numbered item sent to the model, and what it refers back to. */
@@ -35,7 +45,11 @@ interface Prepared {
 }
 
 /**
- * Runs one AI theme analysis:
+ * Runs one AI theme analysis. Nothing is sent unless the platform's and the
+ * project's AI switches both allow it at that moment (Phase 10): the API
+ * checked them when the analysis was asked for, but the job may have waited
+ * in the queue, or be a retry, so they are read again here, twice: before
+ * starting, and right before sending.
  * 1. reads what is analysed from one database snapshot and removes personal
  *    details (only that redacted text ever leaves the server): one survey
  *    question's answers, one interview question across its interviews
@@ -44,7 +58,14 @@ interface Prepared {
  * 3. checks the reply against what was sent (item numbers must exist,
  *    quotes must really appear in those items) and stores the result.
  */
-export function themeAnalysisJob({ db, themeModel }: ThemeAnalysisDeps) {
+export function themeAnalysisJob({ db, themeModel, ai }: ThemeAnalysisDeps) {
+  /** Why this project's answers may not be sent now, in words; null when they may. */
+  async function refusal(projectId: string): Promise<string | null> {
+    const switches = await loadAiSwitches(db, projectId);
+    const block = aiSwitchBlock(switches, ai);
+    return block && aiBlockMessage(block, { providerName: ai.providerName, dailyLimit: switches.dailyLimit });
+  }
+
   async function markFailed(analysisId: string, message: string) {
     await db.analysis.updateMany({
       where: { id: analysisId, status: { in: ['QUEUED', 'RUNNING'] } },
@@ -103,6 +124,12 @@ export function themeAnalysisJob({ db, themeModel }: ThemeAnalysisDeps) {
       if (!current) {
         throw new UnrecoverableError(`Analysis ${analysisId} does not exist`);
       }
+      const refused = await refusal(current.projectId);
+      if (refused) {
+        await markFailed(analysisId, refused);
+        log.info(`analysis ${analysisId}: ${refused}`);
+        return { refused };
+      }
       const claimed = await db.analysis.updateMany({
         where: { id: analysisId, status: { in: ['QUEUED', 'RUNNING'] } },
         data: { status: 'RUNNING', startedAt: new Date(), attempts: attempt, error: null },
@@ -132,6 +159,9 @@ export function themeAnalysisJob({ db, themeModel }: ThemeAnalysisDeps) {
         // 2. Only the redacted text is sent, with runs of whitespace (line
         // breaks...) collapsed so each item is one numbered line.
         const sent = input.items.map((item) => oneLine(item.redacted));
+        // Collecting takes a moment: switched off meanwhile means not sent.
+        const refusedNow = await refusal(current.projectId);
+        if (refusedNow) throw new UnrecoverableError(refusedNow);
         const output = await themeModel.analyse({ kind: input.kind, questionLabel: input.label, answers: sent }, signal);
 
         // 3. Check and store.

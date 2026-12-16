@@ -1,6 +1,9 @@
+import { TEXT_SCALE } from '@fieldnotes/shared';
 import { StyleSheet, useColorScheme } from 'react-native';
+import { usePreferences } from '../preferences/use-preferences';
 
-// Colours for light and dark mode (the phone's setting), and shared styles.
+// Colours for light and dark mode, and shared styles. The person's preferences
+// decide: light, dark or the phone's setting, and how big text is.
 
 const palettes = {
   light: {
@@ -31,19 +34,28 @@ const palettes = {
 
 export type Palette = (typeof palettes)['light'];
 
+/** Dark or light: the person's choice, or the phone's setting. */
+export function useIsDark(): boolean {
+  const { theme } = usePreferences();
+  const phone = useColorScheme();
+  return theme === 'system' ? phone === 'dark' : theme === 'dark';
+}
+
 export function usePalette(): Palette {
-  return useColorScheme() === 'dark' ? palettes.dark : palettes.light;
+  return useIsDark() ? palettes.dark : palettes.light;
 }
 
 export function useStyles() {
   const c = usePalette();
+  const scale = TEXT_SCALE[usePreferences().textSize];
+  const size = (points: number) => Math.round(points * scale);
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: c.bg },
     content: { padding: 20, gap: 12, maxWidth: 520, width: '100%', alignSelf: 'center' },
-    title: { fontSize: 26, fontWeight: '700', color: c.text },
-    text: { fontSize: 16, color: c.text },
-    muted: { fontSize: 15, color: c.muted },
-    label: { fontSize: 15, fontWeight: '600', color: c.text, marginTop: 8 },
+    title: { fontSize: size(26), fontWeight: '700', color: c.text },
+    text: { fontSize: size(16), color: c.text },
+    muted: { fontSize: size(15), color: c.muted },
+    label: { fontSize: size(15), fontWeight: '600', color: c.text, marginTop: 8 },
     input: {
       borderWidth: 1,
       borderColor: c.border,
@@ -52,7 +64,7 @@ export function useStyles() {
       borderRadius: 8,
       paddingHorizontal: 12,
       paddingVertical: 12,
-      fontSize: 16,
+      fontSize: size(16),
     },
     button: {
       backgroundColor: c.accent,
@@ -61,7 +73,7 @@ export function useStyles() {
       alignItems: 'center',
       marginTop: 12,
     },
-    buttonText: { color: c.accentText, fontSize: 16, fontWeight: '700' },
+    buttonText: { color: c.accentText, fontSize: size(16), fontWeight: '700' },
     secondaryButton: {
       borderWidth: 1,
       borderColor: c.accent,
@@ -70,16 +82,16 @@ export function useStyles() {
       alignItems: 'center',
       marginTop: 12,
     },
-    secondaryButtonText: { color: c.accent, fontSize: 16, fontWeight: '600' },
-    error: { backgroundColor: c.dangerBg, color: c.danger, padding: 12, borderRadius: 8, fontSize: 15 },
+    secondaryButtonText: { color: c.accent, fontSize: size(16), fontWeight: '600' },
+    error: { backgroundColor: c.dangerBg, color: c.danger, padding: 12, borderRadius: 8, fontSize: size(15) },
     errorBox: { backgroundColor: c.dangerBg, padding: 12, borderRadius: 8, gap: 4, borderLeftWidth: 4, borderLeftColor: c.danger },
-    errorTitle: { color: c.danger, fontSize: 16, fontWeight: '700' },
-    errorText: { color: c.danger, fontSize: 15 },
+    errorTitle: { color: c.danger, fontSize: size(16), fontWeight: '700' },
+    errorText: { color: c.danger, fontSize: size(15) },
     card: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 16, gap: 6 },
-    cardTitle: { fontSize: 17, fontWeight: '600', color: c.text },
-    warning: { fontSize: 15, color: c.danger },
-    link: { fontSize: 16, color: c.accent, fontWeight: '600', paddingVertical: 6 },
-    sectionTitle: { fontSize: 18, fontWeight: '700', color: c.text, marginTop: 16 },
+    cardTitle: { fontSize: size(17), fontWeight: '600', color: c.text },
+    warning: { fontSize: size(15), color: c.danger },
+    link: { fontSize: size(16), color: c.accent, fontWeight: '600', paddingVertical: 6 },
+    sectionTitle: { fontSize: size(18), fontWeight: '700', color: c.text, marginTop: 16 },
     row: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', alignItems: 'center' },
     // A choice in a question: a row you tap; selected ones are filled in.
     option: {
@@ -95,11 +107,11 @@ export function useStyles() {
     },
     optionSelected: { borderColor: c.accent, backgroundColor: c.accentSoft },
     optionMark: { width: 22, height: 22, borderWidth: 2, borderColor: c.accent, alignItems: 'center', justifyContent: 'center' },
-    optionMarkText: { color: c.accent, fontWeight: '700', fontSize: 14 },
-    optionText: { fontSize: 16, color: c.text, flexShrink: 1 },
+    optionMarkText: { color: c.accent, fontWeight: '700', fontSize: size(14) },
+    optionText: { fontSize: size(16), color: c.text, flexShrink: 1 },
     questionCard: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 16, gap: 10 },
     questionCardError: { borderColor: c.danger, borderWidth: 2 },
     note: { backgroundColor: c.accentSoft, padding: 12, borderRadius: 8, gap: 4 },
-    noteText: { color: c.text, fontSize: 15 },
+    noteText: { color: c.text, fontSize: size(15) },
   });
 }

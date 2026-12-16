@@ -1,4 +1,3 @@
-import { PROJECT_ROLE_LABELS } from '@fieldnotes/shared';
 import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
@@ -7,6 +6,7 @@ import { useSession, useSessionState } from '../src/auth/session-context';
 import { useForms } from '../src/forms/forms-context';
 import { Field, ProblemBox, type Problem } from '../src/ui/field';
 import { usePalette, useStyles } from '../src/ui/theme';
+import { t } from '../src/i18n';
 
 /**
  * Join a project with the code its research lead gives out (on the Team page
@@ -33,7 +33,7 @@ export default function JoinProject() {
     setProblem(null);
     const result = await session.joinProject(code);
     if (result.ok) {
-      setJoined(`${result.project.name} (as ${PROJECT_ROLE_LABELS[result.project.role].toLowerCase()})`);
+      setJoined(t('join.projectAs', { projectName: result.project.name, role: t(result.project.role === 'OWNER' ? 'labels.asResearchLead' : 'labels.asFieldWorker') }));
       await update(); // its forms, now
     } else {
       setProblem({ title: result.title, detail: result.detail });
@@ -45,30 +45,29 @@ export default function JoinProject() {
     <SafeAreaView style={styles.screen}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Pressable accessibilityRole="link" accessibilityLabel="Back to home" onPress={back}>
-            <Text style={styles.link}>{'‹ Home'}</Text>
+          <Pressable accessibilityRole="link" accessibilityLabel={t('join.backHome')} onPress={back}>
+            <Text style={styles.link}>{t('join.home')}</Text>
           </Pressable>
           <Text style={styles.title} accessibilityRole="header">
-            Join a project
+            {t('join.joinProject')}
           </Text>
           <Text style={styles.muted}>
-            Type the join code your research lead gave you. You join as a field worker, and the project's forms come to
-            this phone. Needs a connection, once.
+            {t('join.typeJoinCodeYourResearch')}
           </Text>
 
           {problem && <ProblemBox problem={problem} testID="join-error" />}
           {joined && (
             <View style={styles.note} testID="join-done">
-              <Text style={styles.noteText}>{`You joined ${joined}. Its forms are on the home screen.`}</Text>
+              <Text style={styles.noteText}>{t('join.youJoinedJoinedItsForms', { joined })}</Text>
             </View>
           )}
 
           <Field
             id="code"
-            label="Join code"
+            label={t('join.joinCode')}
             value={code}
             onChangeText={setCode}
-            placeholder="e.g. K7MP-Q2XR"
+            placeholder={t('join.eGK7mpQ2xr')}
             autoCapitalize="characters"
             autoCorrect={false}
             onSubmitEditing={submit}
@@ -78,14 +77,14 @@ export default function JoinProject() {
             onPress={submit}
             disabled={busy}
             accessibilityRole="button"
-            accessibilityLabel="Join"
+            accessibilityLabel={t('join.join')}
             accessibilityState={{ busy, disabled: busy }}
           >
-            {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>Join</Text>}
+            {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>{t('join.join')}</Text>}
           </Pressable>
           {joined && (
-            <Pressable style={styles.secondaryButton} onPress={back} accessibilityRole="button" accessibilityLabel="Done">
-              <Text style={styles.secondaryButtonText}>Done</Text>
+            <Pressable style={styles.secondaryButton} onPress={back} accessibilityRole="button" accessibilityLabel={t('join.done')}>
+              <Text style={styles.secondaryButtonText}>{t('join.done')}</Text>
             </Pressable>
           )}
         </ScrollView>

@@ -88,7 +88,7 @@ if wait_healthy 180 api worker web; then
   if [[ "$recovery" == *'"email":true'* ]]; then
     note "Password recovery by email: on. Check it once with \"Send test email\" on the Accounts page."
   else
-    note "Password recovery by email: OFF (no SMTP_ settings). Reset links from research leads and the platform owner still work."
+    note "Password recovery by email: OFF (no SMTP_ settings). Reset links from research leads still work."
   fi
   note "Deployed $after. Done."
   exit 0

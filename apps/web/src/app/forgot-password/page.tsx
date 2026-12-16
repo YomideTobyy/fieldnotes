@@ -1,6 +1,6 @@
-import { NO_EMAIL_RECOVERY } from '@fieldnotes/shared';
 import { services } from '../../lib/server';
 import { ForgotForm } from './forgot-form';
+import { getT } from '../../i18n/server';
 
 // "Forgot password?" (Phase 9). With email set up on this server: a one-hour
 // link by email. Without: who can help instead.
@@ -8,23 +8,24 @@ import { ForgotForm } from './forgot-form';
 export const dynamic = 'force-dynamic';
 
 export default async function ForgotPasswordPage() {
+  const t = await getT();
   const options = await services().api.recoveryOptions();
   return (
     <main className="login">
       <div className="card">
-        <h1>Forgot your password?</h1>
+        <h1>{t('forgotPassword.forgotYourPassword')}</h1>
         {options.email ? (
           <>
-            <p className="muted">We email you a link to choose a new password. It works once, for 1 hour.</p>
+            <p className="muted">{t('forgotPassword.weEmailYouLinkChoose')}</p>
             <ForgotForm />
           </>
         ) : (
           <p className="notice info" data-testid="no-email-recovery">
-            {NO_EMAIL_RECOVERY}
+            {t('forgotPassword.askYourLead')}
           </p>
         )}
         <p className="muted">
-          <a href="/login">Back to sign in</a>
+          <a href="/login">{t('forgotPassword.backSign')}</a>
         </p>
       </div>
     </main>

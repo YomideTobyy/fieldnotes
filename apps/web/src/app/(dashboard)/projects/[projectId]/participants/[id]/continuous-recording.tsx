@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef } from 'react';
+import { useT } from '../../../../../../i18n/client';
 
 export interface RecordingChapter {
   key: string;
@@ -16,12 +17,13 @@ function clock(ms: number): string {
 
 /** One player for an interview, with chapter buttons that seek into its audio. */
 export function ContinuousRecording({ src, label, chapters }: { src: string; label: string; chapters: RecordingChapter[] }) {
+  const t = useT();
   const player = useRef<HTMLAudioElement>(null);
   return (
-    <section className="continuous-recording" aria-label="Interview recording">
+    <section className="continuous-recording" aria-label={t('participants.interviewRecording')}>
       <audio ref={player} controls preload="metadata" src={src} aria-label={label} data-testid="continuous-audio" />
       {chapters.length > 0 && (
-        <ol aria-label="Recording chapters" data-testid="recording-chapters">
+        <ol aria-label={t('participants.recordingChapters')} data-testid="recording-chapters">
           {chapters.map((chapter) => (
             <li key={chapter.key}>
               <button

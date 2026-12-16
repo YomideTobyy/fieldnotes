@@ -88,9 +88,10 @@ Open the dashboard: with the API (and Redis) running, start `pnpm web:dev` and g
   - **Forms**: create a form, add and arrange its questions, save the draft and publish it. Each form also has **Submissions**, **Exports** and **AI themes**.
   - **Submissions**: every interview sent for the project.
   - **Team**: the join code (on, off, or a new one), and the members (promote, demote, remove).
-  - **Settings**: rename the project.
-- **A field worker** sees only **My submissions**.
-- **The platform owner** also gets **Accounts**: rename accounts, deactivate and reactivate them, and (when email is set up) **Send reset email** to an account's own address. They can't create an account with a password, or set, see or reset anyone's password (Phase 9g); people sign up themselves. Next.js sends anonymous usage data to Vercel unless you turn it off once with `pnpm --filter @fieldnotes/web exec next telemetry disable`.
+  - **Settings**: rename the project, and the project's **AI themes** switch (off by default) with its record.
+- **A field worker** sees **My submissions**, and **AI use**: whether AI themes are on for the project, who turned them on, and what they confirmed.
+- **Your account** (your name in the top bar): **Preferences** (language, time zone, dates, colours, text size; the app has the same ones), name, email address (while email is set up), password, other devices.
+- **The platform owner** also gets **Accounts**: rename accounts, deactivate and reactivate them, and (when email is set up) **Send reset email** to an account's own address. They can't create an account with a password, or set, see or reset anyone's password (Phase 9g); people sign up themselves. Two collapsed sections hold the server's **Email** status (and the test email) and its **AI themes** switch. FieldNotes has no analytics or tracking, and the dashboard's build tool (Next.js) is told not to send usage data either.
 
 Try the mobile app on your phone:
 1. Install **Expo Go** from the App Store or Google Play. It runs this app without building it.
@@ -110,7 +111,7 @@ The steps above are for one computer. FieldNotes has not had a professional secu
 - **HTTPS:** put the API and the dashboard behind a web server that does HTTPS (e.g. Caddy or nginx), and set `TRUST_PROXY` as `.env.example` explains. Without HTTPS, passwords and recordings cross the network unencrypted.
 - **Keep Postgres and Redis private.** `docker-compose.yml` only opens them to the machine itself (`127.0.0.1`); keep it that way, and don't open those ports in the server's firewall.
 - **Back up** the database **and** the `storage/` folder (interview recordings and exports live there, not in the database).
-- **AI themes** send survey answers, notes and transcripts (after removing the personal details it can recognise) to the AI service in `.env`, which charges your account per request. Only set `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` if your participants' consent and your ethics approval allow it.
+- **AI themes** send survey answers, notes and transcripts (after removing the personal details it can recognise) to the AI service in `.env`, which charges your account per request. Nothing is sent until you (the platform owner) turn AI themes on **and** a research lead confirms it for their own project (Phase 10). Only set `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` if participants' consent and the ethics approval allow it.
 - The helper commands `pnpm seed:dev`, `pnpm seed:demo` and `pnpm platform-owner` are for development: they refuse to run against a database that isn't on the same computer.
 
 ### Deploying to a VPS with aaPanel
@@ -333,6 +334,44 @@ pnpm db:deploy
 
 Nothing else is needed on your computer: "Forgot password?" by email stays off until you set the five `SMTP_` settings (see `.env.example`). On the server, `./scripts/deploy.sh` runs the migrations; `PUBLIC_WEB_URL` must be in `.env.production` (see "Updating to Phase 9" in `scripts/server-first-time.md`).
 
+### Upgrading to preferences, email change and the AI switches (Phase 10)
+
+One migration, `20261216120000_settings_email_change_ai_switches`: four new tables and one empty column; nothing that exists is changed. Back up first, then:
+
+```powershell
+pnpm infra:up
+pnpm build
+pnpm db:deploy
+```
+
+**AI themes are off after the upgrade, everywhere**, even if you used them before: the platform owner turns them on under **Accounts > AI themes**, then a research lead of each project under **Settings > AI themes**. Earlier results stay readable. On the server, `./scripts/deploy.sh` does everything; no new setting is needed.
+
+### Recording a demo safely
+
+A screen recording is copied, shared and kept. So never record a project with real participants, not even "just the list": use the demo project, where every person, answer and transcript is made up.
+
+1. **Use your own computer, not the server.** Run `pnpm infra:up`, `pnpm db:deploy`, then `pnpm seed:demo`. It makes the project **"DEMO (made-up data): livelihoods study"** with eight made-up participants (DEMO-001 to DEMO-008), their survey answers, and six interviews with notes and transcripts. It prints two demo sign-ins; do this *before* you start recording, so the passwords are not in the video.
+2. **Start** `pnpm api:dev`, `pnpm worker:dev` and `pnpm web:dev`, and sign in as `demo.lead@example.com` **in a private browser window**: no other project, name, bookmark or saved password is on the screen. (Your own account would show your real projects in the switcher.)
+3. **For AI themes** (a real request to the AI service; a cent or less with the default model):
+   - the key must be in your `.env` (`OPENAI_API_KEY`). Never open `.env`, or a terminal that shows it, while recording;
+   - as the platform owner, before recording: **Accounts > AI themes > Turn on AI themes**;
+   - as the demo lead: **Settings > AI themes**, read and tick the confirmation, turn it on. This is a good part to show;
+   - **AI themes > Preview**: shows that the invented phone number, email address and names are replaced by `[PHONE]`, `[EMAIL]` and `[NAME]`. Then **Run the analysis**.
+4. **On the phone**, sign in as `demo.worker@example.com`. Turn on "Do not disturb", and record no real voice but your own: a test recording is real data too. Don't add real people to the demo project.
+5. **Afterwards**, turn AI themes off again for the demo project, then for the server. `pnpm seed:demo` at any time gives both demo accounts new passwords and signs them out everywhere.
+
+The demo interviews have transcripts but no audio. (An older "Demo: livelihoods study" project, made by earlier versions, is left as it is; it may hold your own test recordings, so don't record that one.)
+
+### Adding a language
+
+The interface is in English only, on purpose: research tools need careful wording, so FieldNotes ships no machine translations. All the text is in two files, so a person can translate it:
+
+1. Add the language to `LANGUAGES` in `packages/shared/src/preferences.ts`, under its [two-letter code](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) and **its own name**, e.g. `fr: 'Français'`. It then appears in the language picker of both the dashboard and the app.
+2. Copy `apps/web/src/i18n/en.json` (dashboard) and `apps/mobile/src/i18n/en.json` (app) to `fr.json` beside them, and translate the texts on the right. Keep the keys on the left. Keep `{name}` (the code fills it in) and `<b>...</b>`, `<link>...</link>` (shown bold, as a link); they may move within the sentence. Texts ending in `_one` / `_other` are chosen by a number; add `_zero`, `_two`, `_few` or `_many` if the language needs them (see [Unicode's plural rules](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html)).
+3. Add the file to `FILES` in both `translate.ts` files (one `import`, one entry). Run `pnpm build` and `pnpm test`: the compiler complains if a file is missing, and a test if a key is misspelled.
+
+Anything left out is shown in English, so a language can be added in parts. Dates and numbers follow the language by themselves. **Still English** in any language: problem messages written by the server ("That is not your current password."), the emails, and the AI confirmation sentence (it is kept in the record word for word). The text of form questions is whatever the research lead types.
+
 ### Smoke test: the one-command final check
 
 ```powershell
@@ -357,14 +396,17 @@ This runs [scripts/smoke.ps1](scripts/smoke.ps1). It needs only Docker Desktop r
    - Lead B sees nothing of A.
    - An upload against B's form by A's field worker is refused, and nothing is stored.
    - The dashboard shows project A's pages, and answers 404 for project B's.
-3. Prints `[PASS]` or `[FAIL]` for every step and a final summary.
-4. Removes the containers and stops the API and the worker, even if a step fails.
+5. Then the **settings checks** (Phase 10): preferences belong to one account; an email change is offered only while email is on; a new AI analysis is refused until the platform owner and a research lead have both turned AI themes on, nobody else can, and the AI key is in no answer, page or log. The smoke test uses a made-up AI key and an address where nothing answers, so it can't reach an AI service whatever your `.env` says.
+6. Prints `[PASS]` or `[FAIL]` for every step and a final summary.
+7. Removes the containers and stops the API and the worker, even if a step fails.
 
-It starts the built web dashboard and checks signing in and out. It then runs five **real browser tests** (Playwright, using the Microsoft Edge that comes with Windows; nothing is downloaded). One builds a form: add questions, catch a mistake, publish, and check that a new draft locks the published ids. A second uses the smoke test's own form: read a submission, export and download the CSV, and preview what an AI analysis would send (it never starts one, which would be a paid request). A third has someone sign up on the sign-up page, then the platform owner renames, deactivates and reactivates the account (with no password tools on the page), checking each step from a second browser: what the login page says to that user. A fourth turns a project's join code on, replaces it and turns it off (Team page). A fifth creates a project and switches between projects.
+It starts the built web dashboard and checks signing in and out. It then runs **real browser tests** (Playwright, using the Microsoft Edge that comes with Windows; nothing is downloaded). One builds a form: add questions, catch a mistake, publish, and check that a new draft locks the published ids. A second uses the smoke test's own form: read a submission, export and download the CSV, and preview what an AI analysis would send (it never starts one, which would be a paid request). A third has someone sign up on the sign-up page, then the platform owner renames, deactivates and reactivates the account (with no password tools on the page), checking each step from a second browser: what the login page says to that user. A fourth turns a project's join code on, replaces it and turns it off (Team page). A fifth creates a project and switches between projects. Others upload and correct a transcript, change the preferences (and see every page follow), and turn the two AI switches on and off again.
 
-Then it builds the **mobile app for the web** and drives it at phone size, in two runs:
+Then it builds the **mobile app for the web** and drives it at phone size:
 - sign in, download forms, and go offline;
-- create an account, join project A with its code (a wrong code is refused), and fill in interviews: one with mistakes that get caught, one while offline, and one left as a draft. Then send them.
+- create an account, join project A with its code (a wrong code is refused), and fill in interviews: one with mistakes that get caught, one while offline, and one left as a draft. Then send them;
+- add a participant with consent, a survey and a recorded interview;
+- change the preferences (saved to the account; unchanged, with a reason, while offline).
 
 The last step checks, as the research lead, that those interviews reached the server. Add `-SkipBrowser` on a machine without Edge.
 
@@ -446,7 +488,7 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 | `pnpm db:generate` | Regenerate the Prisma Client |
 | `pnpm db:deploy` | Apply pending migrations without creating new ones (what a server does) |
 | `pnpm seed:dev` | Create (or give a new password to) the test enumerator `enumerator@example.com` in your **local** dev database; prints the password once. Refuses any database that isn't on this computer |
-| `pnpm seed:demo` | Create (or refresh) the demo project "Demo: livelihoods study" in your **local** dev database: a research lead `demo.lead@example.com` (dashboard), a field worker `demo.worker@example.com` with participant prefix DW (phone), a published survey and interview guide. Prints both passwords once. Touches nothing else |
+| `pnpm seed:demo` | Create (or refresh) the project "DEMO (made-up data): livelihoods study" in your **local** dev database: a research lead `demo.lead@example.com` (dashboard), a field worker `demo.worker@example.com` with participant prefix DW (phone), a survey and an interview guide, and eight made-up participants with answers, notes and transcripts. Prints both passwords once. Touches nothing else. See "Recording a demo safely" |
 | `pnpm platform-owner [new-email] [--choose-password]` | Give the platform owner (the account that runs the server) a new password (made up, or typed by you twice, hidden, with `--choose-password`), and optionally a new email, in your **local** dev database; prints the password once and ends that account's old sessions. Stop `pnpm api:dev` first (this rebuilds the API) |
 | `pnpm db:studio` | Browse the database in your browser |
 | `./scripts/reset-owner-password.sh` | **On the server only:** a new password for the platform owner, and only for the account named by `PLATFORM_OWNER_EMAIL` (asks for that email and the password, hidden; any other email is refused). See `scripts/server-first-time.md` |
@@ -980,7 +1022,7 @@ The user decided the platform owner must have **no way to obtain, see, set or us
 
 - **Removed:** the platform owner's reset link (`POST /users/:id/reset-link`), "set a new password" (`POST /users/:id/reset-password`), and "new account with a first password" (`POST /users` and the Accounts page's **New account**). That last one was not in the brief, but choosing someone's first password is also setting it. People make their own accounts (the dashboard's sign-up page, or the app), so only they ever know their password. All three routes now answer 404, and tests check that nothing changes.
 - **Links made before the upgrade stop working.** A platform owner's link still waiting in the database is refused when checked or used (the code treats `OWNER_LINK` as retired); no data is deleted.
-- **Instead: "Send reset email"** (Accounts page, only while email is set up). It sends the normal "Forgot password?" email to the account's **own** address. The worker makes the link and emails it; the platform owner gets back only "Sent", and the link is never returned, stored readably or logged. It is recorded ("reset link emailed to you at the platform owner's request", who, when) before anything is sent; the email itself says the platform owner asked, and the person sees the record on their Account page in the dashboard (the app has no reset record yet). A password changed with it is recorded the same way. Limits: 3 per account and 20 per platform owner per 15 minutes. Not for yourself (use "Forgot password?" or your Account page) and not for a deactivated account. The account's email can't be changed from the dashboard, so the email can't be redirected.
+- **Instead: "Send reset email"** (Accounts page, only while email is set up). It sends the normal "Forgot password?" email to the account's **own** address. The worker makes the link and emails it; the platform owner gets back only "Sent", and the link is never returned, stored readably or logged. It is recorded ("reset link emailed to you at the platform owner's request", who, when) before anything is sent; the email itself says the platform owner asked, and the person sees the record on their Account page in the dashboard (the app has no reset record yet). A password changed with it is recorded the same way. Limits: 3 per account and 20 per platform owner per 15 minutes. Not for yourself (use "Forgot password?" or your Account page) and not for a deactivated account. Only the person can change their account's email address (Phase 10), so the email can't be redirected.
 - **Research leads keep their reset link** for field workers, with the same rules: they must lead every project the person is in, never a research lead, checked again when the link is used.
 - **The owner recovery script** works only for the `PLATFORM_OWNER_EMAIL` account (see above).
 - **No project data for the platform owner:** every project route answers 404 to a platform owner who isn't a member (tested route by route), and their own pages (accounts, reset records, project list, sync) show nothing of other projects, not even a project's name. A test signs in as the platform owner and checks every one of those answers for project B's names, data and ids.
@@ -997,3 +1039,40 @@ The user decided the platform owner must have **no way to obtain, see, set or us
 **What the platform owner can and cannot see** (plain language, for a privacy notice):
 
 > The platform owner is the person who runs this FieldNotes server. They can see the list of accounts (each person's name, email address, whether the account is active, and when it was made), and the record of password resets for each account (when and how, but not which project, nor which research lead). They can rename an account, switch an account off and on again, and, if email is set up, have a password reset email sent to the account's own address; that email says the platform owner asked, and the person can also see it on their Account page. They cannot see, choose or reset anyone's password, and never receive a reset link. They cannot see any project they are not a member of: not its name, forms, participants, survey answers, interviews, transcripts, recordings, exports or AI themes. They can only join a project with a code from that project's research lead, like anyone else. (This describes what the FieldNotes software allows. Whoever administers the server machine itself has technical access to the stored files and database, as with any hosted service; that access is protected separately, by the server's own logins and backups.)
+
+### Preferences, email change and the AI switches (Phase 10)
+
+**Preferences**
+- **Stored per account** (`UserPreferences`), so the dashboard and the app show the same ones: language, time zone, date format, colours (light, dark or the device's), text size (100%, 115%, 130%). An account without a row uses the defaults. They change only how things are *shown*: the data, the CSV exports and the file names stay in UTC.
+- **The default time zone is the device's.** The dashboard's pages are made on the server, which can't know it, so a tiny script stores the browser's time zone in a cookie, `fieldnotes_tz` (only a name such as `Africa/Johannesburg`, read by this server alone and checked against the list). Before the first visit sets it, times are shown in UTC. This is the only cookie besides the sign-in one.
+- **The app keeps a copy on the phone**, so it looks right offline; changing a preference needs a connection, because the account's copy is the shared one.
+- **All interface text is in translation files** (`en.json` in each app). Tests fail if a screen has text written into the code, if a file has a text nobody uses, or if a language file doesn't match the language list. See "Adding a language".
+
+**Changing your email address**
+- The address is how you sign in and where reset links go: whoever controls it controls the account. So: (1) asking needs the **current password**; (2) the link goes to the **new** address, and a notice to the **old** one, without a link, which always goes first; (3) **nothing changes until the link is opened and the password typed again**; (4) then every other sign-in ends and unused reset links stop working.
+- **Asking for the password on the link's page is stricter than the brief.** Otherwise a typing mistake in the new address would send a stranger a link that makes *their* address the account's, and "Forgot password?" would do the rest.
+- Limits: 5 requests per account per day, 5 links per address per day, one hour per link, one link at a time (a new request cancels the last one). As with reset links, only a hash of the link's token is stored, and the worker makes the token, so it never passes through the API or the queue.
+- **Not within 7 days of using a research lead's reset link**, because the lead could have used it themselves (see the review below).
+- **Only while email is on**, and only for yourself: there is no route to change anyone else's address, for the platform owner either.
+- **If the platform owner changes their own address**, `PLATFORM_OWNER_EMAIL` in the server's `.env.production` must be changed too (the page says so); otherwise `scripts/reset-owner-password.sh` looks for the old address.
+
+**The AI switches**
+- **Two people decide.** The *platform owner* turns AI themes on for the server (Accounts > AI themes), which needs a key in the environment; otherwise the page says which setting is missing. Then a *research lead* turns them on for their own project (Settings), by ticking: "Participant answers, notes and transcripts, with recognised personal details removed, will be sent to <service>. My consent forms and ethics approval allow this." Both start **off**, also for existing projects.
+- **The record** (`ProjectAiRecord`): who, when, which service, and the sentence they confirmed, word for word. It is append-only (a database trigger refuses changes and deletions), and every member of the project sees it (field workers on their "AI use" page). It is on the dashboard, not in the app.
+- **The confirmation names one AI service.** If the server later changes `AI_PROVIDER`, the project's switch no longer counts until a research lead confirms the new one.
+- **Enforced twice on the server.** The API checks both switches in the same transaction that creates the analysis, holding the project's row, so a switch can't be turned off in between. The worker checks them again before it starts, and once more right before sending: an analysis still waiting when a switch goes off fails with a clear message and sends nothing. (A request already on its way to the AI service can't be recalled.)
+- **What stays possible when it's off:** reading earlier results, and the previews, which send nothing.
+- **Daily limit:** 5 analyses per project in any 24 hours, changed by the platform owner (1 to 100, one number for every project). It counts analyses that were started, also failed ones, under the same lock, so two people clicking at once can't pass it.
+- **The key is never shown:** the API answers only "set" or "not set", and in production the API container doesn't even have the key, only a stand-in (the worker has it).
+- **The platform owner still sees no project data:** they don't see which projects turned AI on.
+
+**The Accounts page:** the email status, the test email and the warning that email is off moved into one collapsed **Email** section; the warning was on every page before.
+
+**Independent security review of Phase 10** (a separate reviewer, read only). No High findings. Fixed:
+- *Medium:* a "Forgot password?" email being made at the very moment an address changed could send a working link to the *old* address. The worker now reads the address under the same lock that the change takes.
+- *Medium (in part):* a research lead could use their own reset link for a field worker and then move the account to an address they control, for good. The address can't change for 7 days after a lead's link was used, so its owner can still take the account back with "Forgot password?".
+- *Low:* deactivating an account now cancels a waiting email change; the link is sent only after the mail server has taken the notice to the old address; a link can't be used once email is turned off; expired and 30-day-old change records are deleted; mail errors in the log no longer repeat an address; using a reset link and an email change at the same moment wait for each other; the AI record is always shown in full and keeps the person's name as it was; an answer the AI service already charged for is not asked for again automatically; unknown AI errors are stored without their text, which could have repeated a badly written key.
+- **Accepted, and worth knowing:** *whoever knows someone's password can now move the account to their own address*, and then "Forgot password?" reaches them, not the owner. Before Phase 10 the owner could always win the account back by email. The old address is told twice (when it is asked, and when it is done), and the platform owner can deactivate the account, but nobody can hand it back. An "undo" link to the old address would fix this, but would also give 7 days of power to anyone reading a mailbox the person left *because* it was no longer safe. That is a choice for the platform owner; it isn't built.
+- *Also accepted:* a temporary AI failure (a timeout) is tried up to 3 times and may be charged each time, though it counts once towards the limit; rate limits are kept in the API's memory.
+
+**Private by default:** no analytics, no tracking, no outside fonts or scripts. The only outside services are the ones you set up: the mail service and the AI service.

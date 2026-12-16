@@ -2,11 +2,14 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post } from '@nestj
 import {
   changePasswordSchema,
   updateMeSchema,
+  updatePreferencesSchema,
   type ChangePasswordInput,
   type MeResponse,
+  type Preferences,
   type PublicUser,
   type SignedOutElsewhere,
   type UpdateMeInput,
+  type UpdatePreferencesInput,
 } from '@fieldnotes/shared';
 import { CurrentSessionId, CurrentUser } from '../auth/decorators.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
@@ -24,8 +27,8 @@ export class MeController {
 
   /** The signed-in account (as JwtAuthGuard loaded it; no passwordHash), and whether it may start projects. */
   @Get()
-  get(@CurrentUser() user: PublicUser): MeResponse {
-    return { ...user, canCreateProjects: this.projects.canCreateProjects(user) };
+  async get(@CurrentUser() user: PublicUser): Promise<MeResponse> {
+    return this.meResponse(user);
   }
 
   /** Changes your own name (Phase 9). */
@@ -34,8 +37,29 @@ export class MeController {
     @CurrentUser() user: PublicUser,
     @Body(new ZodValidationPipe(updateMeSchema)) body: UpdateMeInput,
   ): Promise<MeResponse> {
-    const updated = await this.me.rename(user, body.name);
-    return { ...updated, canCreateProjects: this.projects.canCreateProjects(updated) };
+    return this.meResponse(await this.me.rename(user, body.name));
+  }
+
+  private async meResponse(user: PublicUser): Promise<MeResponse> {
+    return {
+      ...user,
+      canCreateProjects: this.projects.canCreateProjects(user),
+      preferences: await this.me.preferences(user.id),
+    };
+  }
+
+  /** Your display preferences (Phase 10): time zone, date format, theme, text size, language. */
+  @Get('preferences')
+  preferences(@CurrentUser() user: PublicUser): Promise<Preferences> {
+    return this.me.preferences(user.id);
+  }
+
+  @Patch('preferences')
+  updatePreferences(
+    @CurrentUser() user: PublicUser,
+    @Body(new ZodValidationPipe(updatePreferencesSchema)) body: UpdatePreferencesInput,
+  ): Promise<Preferences> {
+    return this.me.updatePreferences(user.id, body);
   }
 
   /** Changes your password (current one required). Your other sign-ins end; this one stays. */

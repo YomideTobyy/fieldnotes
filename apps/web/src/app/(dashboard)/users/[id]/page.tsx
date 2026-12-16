@@ -4,12 +4,13 @@ import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { ActionButton } from '../../../../components/action-button';
 import { PasswordResetRecord } from '../../../../components/password-reset-record';
-import { when } from '../../../../lib/format';
 import { load, requireAdmin, services } from '../../../../lib/server';
 import { sendResetEmailAction, setActiveAction } from '../actions';
 import { EditUserForm } from './user-forms';
+import { getT } from '../../../../i18n/server';
 
 export default async function UserPage({ params }: { params: Promise<{ id: string }> }) {
+  const t = await getT();
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const { user: me, accessToken } = await requireAdmin();
@@ -26,72 +27,69 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
   return (
     <>
       <p>
-        <Link href="/users">&larr; Users</Link>
+        <Link href="/users">{t('accounts.users')}</Link>
       </p>
       <h1>{user.name}</h1>
       <dl className="facts card">
-        <dt>Email</dt>
+        <dt>{t('accounts.email')}</dt>
         <dd>{user.email}</dd>
-        <dt>Runs this server</dt>
-        <dd>{user.isPlatformOwner ? 'Yes (platform owner)' : 'No'}</dd>
-        <dt>Status</dt>
-        <dd>{user.isActive ? <span className="badge live">Active</span> : <span className="badge failed">Deactivated</span>}</dd>
-        <dt>Since (UTC)</dt>
-        <dd>{when(user.createdAt)}</dd>
+        <dt>{t('accounts.runsThisServer')}</dt>
+        <dd>{user.isPlatformOwner ? t('accounts.yesPlatformOwner') : t('accounts.no')}</dd>
+        <dt>{t('accounts.status')}</dt>
+        <dd>{user.isActive ? <span className="badge live">{t('accounts.active')}</span> : <span className="badge failed">{t('accounts.deactivated')}</span>}</dd>
+        <dt>{t('accounts.since')}</dt>
+        <dd>{t.when(user.createdAt)}</dd>
       </dl>
 
-      <h2>Name</h2>
+      <h2>{t('accounts.name')}</h2>
       <EditUserForm userId={user.id} name={user.name} />
 
-      <h2>Password</h2>
+      <h2>{t('accounts.password')}</h2>
       {isMe ? (
-        <p className="muted">To change your own password, use your <Link href="/account">Account page</Link>.</p>
+        <p className="muted">{t.rich('accounts.changeYourOwnPasswordUse', {}, { link: (text) => <Link href="/account">{text}</Link> })}</p>
       ) : (
         <>
           <p className="muted">
-            You can't see, set or reset anyone's password, and you never get a reset link. If they have forgotten it,
-            you can have the normal reset email sent to their own address ({user.email}): the link in it goes only to
-            them, works once, for 1 hour. It is recorded that you asked, and they see that on their Account page.
+            {t('accounts.youCanTSeeSet', { email: user.email })}
           </p>
           {!recovery.email ? (
             <p className="muted" data-testid="reset-email-off">
-              Password recovery by email is off on this server, so no reset email can be sent. A research lead can make a
-              field worker a reset link (Team page).
+              {t('accounts.passwordRecoveryByEmailOff')}
             </p>
           ) : user.isActive ? (
             <ActionButton
-              label="Send reset email"
-              busyLabel="Sending..."
+              label={t('accounts.sendResetEmail')}
+              busyLabel={t('accounts.sending')}
               secondary
-              confirmText={`Send a password reset email to ${user.name} (${user.email})? It is recorded that you asked, and they will see that.`}
+              confirmText={t('accounts.sendPasswordResetEmailName', { name: user.name, email: user.email })}
               run={sendResetEmailAction.bind(null, user.id)}
             />
           ) : (
-            <p className="muted">Reactivate the account first.</p>
+            <p className="muted">{t('accounts.reactivateAccountFirst')}</p>
           )}
         </>
       )}
-      <h3>Password reset record</h3>
-      <PasswordResetRecord entries={record} empty="No password resets for this account." />
+      <h3>{t('accounts.passwordResetRecord')}</h3>
+      <PasswordResetRecord entries={record} empty={t('accounts.noPasswordResetsThisAccount')} />
 
-      <h2>Access</h2>
+      <h2>{t('accounts.access')}</h2>
       {isMe ? (
-        <p className="muted">You can't deactivate your own account. Another platform owner can.</p>
+        <p className="muted">{t('accounts.youCanTDeactivateYour')}</p>
       ) : user.isActive ? (
         <>
-          <p className="muted">Deactivating stops this user signing in and ends all their sessions at once. Their data stays.</p>
+          <p className="muted">{t('accounts.deactivatingStopsThisUserSigning')}</p>
           <ActionButton
-            label="Deactivate"
-            busyLabel="Deactivating..."
+            label={t('accounts.deactivate')}
+            busyLabel={t('accounts.deactivating')}
             secondary
-            confirmText={`Deactivate ${user.name}? They are signed out everywhere at once.`}
+            confirmText={t('accounts.deactivateNameTheySignedOut', { name: user.name })}
             run={setActiveAction.bind(null, user.id, false)}
           />
         </>
       ) : (
         <>
-          <p className="muted">Reactivating lets this user sign in again (old sessions stay ended).</p>
-          <ActionButton label="Reactivate" busyLabel="Reactivating..." run={setActiveAction.bind(null, user.id, true)} />
+          <p className="muted">{t('accounts.reactivatingLetsThisUserSign')}</p>
+          <ActionButton label={t('accounts.reactivate')} busyLabel={t('accounts.reactivating')} run={setActiveAction.bind(null, user.id, true)} />
         </>
       )}
     </>

@@ -70,7 +70,7 @@ const mutations = [
   ['reset link: a deactivated lead still counts', 'src/password-reset/password-reset.service.ts', "    if (actor?.role !== 'OWNER' || !actor.user.isActive) {", "    if (actor?.role !== 'OWNER') {", ['test/password-reset.e2e.test.ts']],
   ['promotion does not wait for a link check', 'src/projects/projects.service.ts', '        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId}::uuid FOR SHARE`;\n', '', ['test/password-reset.e2e.test.ts']],
   ['changing your password keeps waiting links', 'src/me/me.service.ts', '      await tx.passwordResetToken.deleteMany({ where: { userId: user.id, usedAt: null } });\n', '', ['test/password-reset.e2e.test.ts']],
-  ['deactivation keeps waiting links', 'src/users/users.service.ts', '      await tx.passwordResetToken.deleteMany({ where: { userId: id, usedAt: null } });\n      return toPublicUser(user);', '      return toPublicUser(user);', ['test/password-reset.e2e.test.ts']],
+  ['deactivation keeps waiting links', 'src/users/users.service.ts', '      await tx.passwordResetToken.deleteMany({ where: { userId: id, usedAt: null } });', '', ['test/password-reset.e2e.test.ts']],
   ['reset link: works more than once', 'src/password-reset/password-reset.service.ts', 'where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() }, user: { isActive: true }, method: { notIn: [...RETIRED_METHODS] } },', 'where: { tokenHash, expiresAt: { gt: new Date() }, user: { isActive: true }, method: { notIn: [...RETIRED_METHODS] } },', ['test/password-reset.e2e.test.ts']],
   ['reset link: works after expiry', 'src/password-reset/password-reset.service.ts', 'where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() }, user: { isActive: true }, method: { notIn: [...RETIRED_METHODS] } },', 'where: { tokenHash, usedAt: null, user: { isActive: true }, method: { notIn: [...RETIRED_METHODS] } },', ['test/password-reset.e2e.test.ts']],
   ['reset link: sign-ins survive the reset', 'src/password-reset/password-reset.service.ts', "      await this.sessions.revokeAllForUser(link.userId, 'password_reset', tx);", '', ['test/password-reset.e2e.test.ts']],
@@ -133,6 +133,42 @@ const mutations = [
     ['transcripts: a save from an old version overwrites a newer one', 'src/participants/participants.service.ts', 'where: { interviewId, updatedAt: base },\n        data: { text,', 'where: { interviewId },\n        data: { text,'],
     ['recording zips: field workers can download anyone\'s', 'src/participants/participants.service.ts', "        participant: { projectId: membership.projectId },\n        ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n      },\n      include: {\n        participant: { select: { id: true, code: true } },", "        participant: { projectId: membership.projectId },\n      },\n      include: {\n        participant: { select: { id: true, code: true } },"],
   ].map(([name, file, find, replace]) => [name, file, find, replace, ['test/participants.e2e.test.ts']]),
+  // Phase 10: the AI switches (API and worker), and changing your email address.
+  ["AI: analysis started without checking the switches", "src/analyses/analyses.service.ts", "        await this.ai.assertSwitchedOn(tx, projectId);\n", "", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: analysis started beyond the daily limit", "src/analyses/analyses.service.ts", "        await this.ai.assertWithinDailyLimit(tx, projectId);\n", "", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: daily limit counted without locking the project", "src/analyses/analyses.service.ts", "        await lockProject(tx, projectId);\n", "", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: platform switch open to everyone", "src/ai/ai.controller.ts", "  @Patch('admin/ai')\n  @PlatformOwner()\n", "  @Patch('admin/ai')\n", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: platform status shown to everyone", "src/ai/ai.controller.ts", "  @Get('admin/ai')\n  @PlatformOwner()\n", "  @Get('admin/ai')\n", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: field workers can turn it on for the project", "src/ai/ai.controller.ts", "  @Put('projects/:projectId/ai')\n  @ProjectRoles('OWNER')\n", "  @Put('projects/:projectId/ai')\n  @ProjectRoles('OWNER', 'COLLECTOR')\n", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: platform switch turned on without a key", "src/ai/ai.service.ts", "if (input.enabled && !this.config.keyConfigured) {", "if (false) {", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: project turned on while the server is off", "src/ai/ai.service.ts", "      if (block) throw new ConflictException(this.message(block, before.dailyLimit));\n", "", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: another service confirmed than the one used", "src/ai/ai.service.ts", "if (input.provider !== this.config.provider) {", "if (false) {", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: acting lead not re-checked under the lock", "src/ai/ai.service.ts", "      if (actor?.role !== 'OWNER') throw new ForbiddenException('You are no longer a research lead of this project.');\n", "", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: daily limit counts every project together", "src/ai/ai.service.ts", "      where: {\n        projectId,\n        createdAt:", "      where: {\n        createdAt:", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: switches ignore the project", "../../packages/shared/dist/ai.js", "    if (switches.projectProvider === null)\n        return 'project_off';\n", "", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: switches ignore which service was confirmed", "../../packages/shared/dist/ai.js", "    if (switches.projectProvider !== config.provider)\n        return 'provider_changed';\n", "", ["test/ai-switches.e2e.test.ts"]],
+  ["AI: project record not limited to the project", "src/ai/ai.service.ts", "      where: { projectId },\n      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],", "      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],", ["test/ai-switches.e2e.test.ts"]],
+  ["AI worker: switches not checked before starting", "../worker/src/jobs/theme-analysis.ts", "      if (refused) {", "      if (false) {", ["../worker/test/theme-analysis.test.ts"]],
+  ["AI worker: switches not checked right before sending", "../worker/src/jobs/theme-analysis.ts", "        if (refusedNow) throw new UnrecoverableError(refusedNow);\n", "", ["../worker/test/theme-analysis.test.ts"]],
+  ["email change asked without the current password", "src/email-change/email-change.service.ts", "    const passwordHash = await this.checkPassword(user.id, input.currentPassword);\n", "    const passwordHash = (await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } })).passwordHash;\n", ["test/email-change.e2e.test.ts"]],
+  ["email change confirmed without the password", "src/email-change/email-change.service.ts", "    const passwordHash = await this.checkPassword(change.userId, input.currentPassword);\n", "    const passwordHash = (await this.prisma.user.findUniqueOrThrow({ where: { id: change.userId } })).passwordHash;\n", ["test/email-change.e2e.test.ts"]],
+  ["email change: password guesses not limited", "src/email-change/email-change.service.ts", "    this.limiter.consume(key, this.failuresPerUser, this.windowMs, 'Too many wrong passwords. Try again later.');\n", "", ["test/email-change.e2e.test.ts"]],
+  ["email change: requests per account not limited", "src/email-change/email-change.service.ts", "    this.limiter.consume(`email-change-user:${user.id}`, REQUESTS_PER_USER, DAY_MS, tooMany);\n", "", ["test/email-change.e2e.test.ts"]],
+  ["email change: links per address not limited", "src/email-change/email-change.service.ts", "    this.limiter.consume(`email-change-address:${input.newEmail}`, REQUESTS_PER_ADDRESS, DAY_MS, tooMany);\n", "", ["test/email-change.e2e.test.ts"]],
+  ["email change offered while email is off", "src/email-change/email-change.service.ts", "    if (!this.emailEnabled) throw new ConflictException(EMAIL_OFF);\n    const passwordHash", "    const passwordHash", ["test/email-change.e2e.test.ts"]],
+  ["email change confirmed while email is off", "src/email-change/email-change.service.ts", "    if (!this.emailEnabled) throw new ConflictException(EMAIL_OFF);\n    const change", "    const change", ["test/email-change.e2e.test.ts"]],
+  ["email change straight after a lead's reset link", "src/email-change/email-change.service.ts", "      if (leadReset) {", "      if (false) {", ["test/email-change.e2e.test.ts"]],
+  ["email change survives a deactivation", "src/users/users.service.ts", "      await tx.emailChange.deleteMany({ where: { userId: id, usedAt: null } });\n", "", ["test/email-change.e2e.test.ts"]],
+  ["AI: the record can be flooded", "src/ai/ai.service.ts", "      this.limiter.consume(`ai-turn-on:${projectId}`, TURN_ONS_PER_PROJECT, DAY_MS, 'AI themes were turned on too often today. Try again tomorrow.');\n", "", ["test/ai-switches.e2e.test.ts"]],
+  ["reset email read before the account lock (an address left behind gets the link)", "../worker/src/jobs/email.ts", " WHERE \"id\" = ${userId}::uuid FOR UPDATE`", " WHERE \"id\" = ${userId}::uuid`", ["../worker/test/email.test.ts"]],
+  ["email change: link sent without the notice", "../worker/src/jobs/email.ts", "          await mailer.send({ to: change.oldEmail, ...emailChangeNoticeEmail() });\n", "", ["../worker/test/email-change.test.ts"]],
+  ["email change keeps the other sign-ins", "src/email-change/email-change.service.ts", "await this.sessions.revokeOthersForUser(change.userId, change.sessionId, 'email_changed', tx)", "0", ["test/email-change.e2e.test.ts"]],
+  ["email change: link works more than once", "src/email-change/email-change.service.ts", "        if (claimed.count !== 1) throw new BadRequestException(LINK_GONE);\n", "", ["test/email-change.e2e.test.ts"]],
+  ["email change: expired or used links accepted", "src/email-change/email-change.service.ts", "where: { tokenHash: hashToken(token), usedAt: null, expiresAt: { gt: new Date() }, user: { isActive: true } },", "where: { tokenHash: hashToken(token), user: { isActive: true } },", ["test/email-change.e2e.test.ts"]],
+  ["email change: old reset links keep working", "src/email-change/email-change.service.ts", "        await tx.passwordResetToken.deleteMany({ where: { userId: change.userId, usedAt: null } });\n", "", ["test/email-change.e2e.test.ts"]],
+  ["email change: an older link keeps working", "src/email-change/email-change.service.ts", "      await tx.emailChange.deleteMany({ where: { userId: user.id, usedAt: null } });\n      return", "      return", ["test/email-change.e2e.test.ts"]],
+  ["email change survives a new password", "src/me/me.service.ts", "      await tx.emailChange.deleteMany({ where: { userId: user.id, usedAt: null } });\n", "", ["test/email-change.e2e.test.ts"]],
+  ["email change survives a password reset", "src/password-reset/password-reset.service.ts", "      await tx.emailChange.deleteMany({ where: { userId: link.userId, usedAt: null } });\n", "", ["test/email-change.e2e.test.ts"]],
   ['migration: a deactivated admin can become platform owner', '../../packages/db/prisma/migrations/20261124180000_projects/migration.sql', 'ORDER BY u."isActive" DESC, u."createdAt", u."id"', 'ORDER BY u."createdAt", u."id"', ['test/projects-migration.e2e.test.ts']],
 ];
 
@@ -145,10 +181,12 @@ if (process.argv[2] === '--check') {
   process.exit(missing.length === 0 ? 0 : 1);
 }
 
-const only = process.argv[2] ? Number(process.argv[2]) : null;
+// A number runs one check; two numbers ("91 120") run that range, both ends included.
+const from = process.argv[2] ? Number(process.argv[2]) : 0;
+const to = process.argv[3] ? Number(process.argv[3]) : process.argv[2] ? from : mutations.length - 1;
 const results = [];
 for (const [index, [name, file, find, replace, tests]] of mutations.entries()) {
-  if (only !== null && index !== only) continue;
+  if (index < from || index > to) continue;
   const path = absolute(file);
   const original = readFileSync(path, 'utf8');
   const count = original.split(find).length - 1;
@@ -158,7 +196,11 @@ for (const [index, [name, file, find, replace, tests]] of mutations.entries()) {
   }
   try {
     writeFileSync(path, original.replace(find, replace));
-    const run = spawnSync('npx', ['vitest', 'run', ...tests], { cwd: apiDir, shell: true, encoding: 'utf8' });
+    // The worker's tests run in the worker's folder.
+    const inWorker = tests[0].startsWith('../worker/');
+    const cwd = inWorker ? resolve(apiDir, '../worker') : apiDir;
+    const files = inWorker ? tests.map((t) => t.replace('../worker/', '')) : tests;
+    const run = spawnSync('npx', ['vitest', 'run', ...files], { cwd, shell: true, encoding: 'utf8' });
     const output = (run.stdout + run.stderr).replace(/\x1b\[[0-9;]*m/g, '');
     const failed = /Tests\s+(\d+) failed/.exec(output)?.[1];
     results.push([name, run.status !== 0 && failed ? `caught (${failed} failing)` : 'NOT CAUGHT']);

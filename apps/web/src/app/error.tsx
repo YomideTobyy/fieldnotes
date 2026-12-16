@@ -1,19 +1,21 @@
 'use client';
 
+import { useT } from '../i18n/client';
+
 // Shown when a page fails to render, most often because the API or Redis is
 // not running. (Error pages must run in the browser, hence 'use client'.)
 
 export default function ErrorPage({ reset }: { error: Error; reset: () => void }) {
+  const t = useT();
   return (
     <main className="login">
       <div className="card">
-        <h1>Something went wrong</h1>
+        <h1>{t('common.somethingWentWrong')}</h1>
         <p className="muted">
-          The dashboard could not load this page. Check that the API (pnpm api:dev) and Redis (pnpm infra:up) are
-          running, then try again.
+          {t('common.dashboardCouldNotLoadThis')}
         </p>
         <button className="button" type="button" onClick={() => reset()}>
-          Try again
+          {t('common.tryAgain')}
         </button>
       </div>
     </main>

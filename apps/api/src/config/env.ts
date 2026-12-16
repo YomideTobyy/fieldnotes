@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { apiProductionProblems, emailConfig, isProduction } from '@fieldnotes/shared';
+import { aiProviderSchema, apiProductionProblems, emailConfig, isProduction } from '@fieldnotes/shared';
 import { z } from 'zod';
 
 // Every environment variable the API reads, checked once at startup.
@@ -134,6 +134,13 @@ export const envSchema = z.looseObject({
     .string()
     .default('storage/recordings')
     .transform((value) => resolve(repoRoot, value)),
+
+  /**
+   * Which AI service the worker uses for AI themes (Phase 10). The API names
+   * it in the confirmation a research lead gives, and needs to know whether a
+   * key is set (OPENAI_API_KEY or ANTHROPIC_API_KEY), but never uses the key.
+   */
+  AI_PROVIDER: z.preprocess((value) => value || undefined, aiProviderSchema.default('openai')),
 
   // Rate limits (per window).
   RATE_LIMIT_WINDOW_MINUTES: whole(15),

@@ -36,6 +36,7 @@ import {
 } from '../../src/participants/recorded-interview-store';
 import { ProblemBox } from '../../src/ui/field';
 import { usePalette, useStyles } from '../../src/ui/theme';
+import { t } from '../../src/i18n';
 
 const SAVE_DELAY_MS = 300;
 
@@ -142,7 +143,7 @@ export default function RecordedInterviewScreen() {
   const mayRecord = participant?.recordingConsent === true;
   const questionNumber = (e: RecordedEntry) => questions.findIndex((q) => q.id === e.questionId) + 1;
   const textOf = (e: RecordedEntry) => (e.questionId ? (questions.find((q) => q.id === e.questionId)?.label ?? e.questionId) : (e.prompt ?? ''));
-  const titleOf = (e: RecordedEntry) => (e.questionId ? `Question ${questionNumber(e)}` : 'Follow-up');
+  const titleOf = (e: RecordedEntry) => (e.questionId ? t('interview.questionE', { e: questionNumber(e) }) : t('interview.followUp'));
   const takes = entry ? recordings.filter((r) => r.entryKey === entry.key) : [];
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
@@ -152,7 +153,7 @@ export default function RecordedInterviewScreen() {
     stopListening();
     const permission = await requestRecordingPermissionsAsync();
     if (!permission.granted) {
-      setProblem('The app may not use the microphone. Allow it in the phone\'s settings, then try again.');
+      setProblem(t('interview.appMayNotUseMicrophone'));
       return;
     }
     try {
@@ -162,7 +163,7 @@ export default function RecordedInterviewScreen() {
       recordingStarted.current = Date.now();
       setRecordingStatus('recording');
     } catch (error) {
-      setProblem(`Couldn't start recording: ${(error as Error).message}`);
+      setProblem(t('interview.couldnTStartRecordingMessage', { message: (error as Error).message }));
     }
   }
 
@@ -186,10 +187,10 @@ export default function RecordedInterviewScreen() {
     try {
       await recorder.stop();
       const uri = recorder.uri;
-      if (!uri) throw new Error('the phone gave no file');
+      if (!uri) throw new Error(t('interview.noFile'));
       const recordingId = uuidV7(Date.now(), Crypto.getRandomBytes(10));
       const kept = await keepRecording(uri, recordingId);
-      if (kept.byteSize === 0) throw new Error('the recording is empty');
+      if (kept.byteSize === 0) throw new Error(t('interview.emptyRecording'));
       await addRecording(db, {
         interviewId,
         entryKey: entries[0]!.key,
@@ -203,7 +204,7 @@ export default function RecordedInterviewScreen() {
       setRecordings(await listRecordings(db, interviewId));
       return true;
     } catch (error) {
-      setProblem(`The recording could not be saved: ${(error as Error).message}`);
+      setProblem(t('interview.recordingCouldNotBeSaved', { message: (error as Error).message }));
       return false;
     } finally {
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
@@ -268,7 +269,7 @@ export default function RecordedInterviewScreen() {
     setBusy(false);
     if (!ok) {
       setConfirm(null);
-      setProblem('Nothing recorded or noted yet. Record or note at least one answer, or discard the interview.');
+      setProblem(t('interview.nothingRecordedNotedYetRecord'));
       return;
     }
     interviews.setLastFinished(interview?.guideTitle ?? null);
@@ -295,19 +296,19 @@ export default function RecordedInterviewScreen() {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Pressable
           accessibilityRole="link"
-          accessibilityLabel="Back"
+          accessibilityLabel={t('interview.back')}
           disabled={recordingStatus !== 'idle'}
           onPress={async () => {
             await flush();
             back();
           }}
         >
-          <Text style={styles.link}>{recordingStatus !== 'idle' ? 'Stop recording before leaving' : '‹ Back'}</Text>
+          <Text style={styles.link}>{recordingStatus !== 'idle' ? t('interview.stopRecordingBeforeLeaving') : t('interview.back2')}</Text>
         </Pressable>
 
         {!interview || !guide || !entry ? (
           <Text style={styles.text}>
-            {interview ? 'The interview guide is not on the phone any more.' : 'This interview is not on the phone any more.'}
+            {interview ? t('interview.interviewGuideNotPhoneAny') : t('interview.thisInterviewNotPhoneAny')}
           </Text>
         ) : (
           <>
@@ -317,36 +318,36 @@ export default function RecordedInterviewScreen() {
             <Text style={styles.muted}>
               {`${participant?.code ?? ''} · ${
                 editable
-                  ? 'saved on this phone as you go'
+                  ? t('interview.savedThisPhoneAsYou')
                   : interview.status === 'queued'
-                    ? 'finished, waiting to send'
+                    ? t('interview.finishedWaitingSend')
                     : interview.status === 'sent'
                       ? 'sent'
-                      : 'not accepted by the server'
+                      : t('interview.notAcceptedByServer')
               }`}
             </Text>
             {editable && !mayRecord && (
               <View style={styles.note} testID="notes-only">
-                <Text style={styles.noteText}>This participant did not agree to be recorded: type notes only.</Text>
+                <Text style={styles.noteText}>{t('interview.thisParticipantDidNotAgree')}</Text>
               </View>
             )}
             {editable && mayRecord && (
               <View style={styles.note} testID="recording-warning">
-                <Text style={styles.noteText}>If FieldNotes closes before you stop the recording, the unfinished audio file may be lost.</Text>
+                <Text style={styles.noteText}>{t('interview.ifFieldnotesClosesBeforeYou')}</Text>
               </View>
             )}
             {interview.status === 'rejected' && (
               <ProblemBox
-                problem={{ title: 'The server did not accept this interview', detail: interview.problems.map((p) => p.message).join(' ') }}
+                problem={{ title: t('interview.serverDidNotAcceptThis'), detail: interview.problems.map((p) => p.message).join(' ') }}
                 testID="recorded-rejected"
               />
             )}
-            {problem && <ProblemBox problem={{ title: 'Something needs attention', detail: problem }} testID="recorder-problem" />}
+            {problem && <ProblemBox problem={{ title: t('interview.somethingNeedsAttention'), detail: problem }} testID="recorder-problem" />}
 
             {/* The current question */}
             <View style={styles.questionCard} testID="entry">
-              <Text style={styles.muted}>{`${titleOf(entry)} · ${index + 1} of ${entries.length}`}</Text>
-              {entry.parentKey && <Text style={styles.muted}>{`Following up: ${textOf(entries.find((e) => e.key === entry.parentKey) ?? entry)}`}</Text>}
+              <Text style={styles.muted}>{t('interview.entryValueCount', { entry: titleOf(entry), value: index + 1, count: entries.length })}</Text>
+              {entry.parentKey && <Text style={styles.muted}>{t('interview.followingUpTextof', { textOf: textOf(entries.find((e) => e.key === entry.parentKey) ?? entry) })}</Text>}
               <Text style={styles.cardTitle} testID="entry-text">
                 {textOf(entry)}
               </Text>
@@ -354,21 +355,21 @@ export default function RecordedInterviewScreen() {
               {editable && mayRecord && (
                 <View style={{ gap: 8 }} testID="continuous-recorder">
                   {recordingStatus === 'idle' ? (
-                    <Pressable style={styles.button} onPress={() => void startRecording()} accessibilityRole="button" accessibilityLabel="Start recording">
-                      <Text style={styles.buttonText}>● Start recording</Text>
+                    <Pressable style={styles.button} onPress={() => void startRecording()} accessibilityRole="button" accessibilityLabel={t('interview.startRecording')}>
+                      <Text style={styles.buttonText}>{t('interview.startRecording2')}</Text>
                     </Pressable>
                   ) : (
                     <>
                       <Text style={styles.muted} accessibilityLiveRegion="polite">
-                        {recordingStatus === 'paused' ? `Recording paused · ${clock(recorderState.durationMillis)}` : `Recording interview · ${clock(recorderState.durationMillis)}`}
+                        {recordingStatus === 'paused' ? t('interview.recordingPausedDurationmillis', { durationMillis: clock(recorderState.durationMillis) }) : t('interview.recordingInterviewDurationmillis', { durationMillis: clock(recorderState.durationMillis) })}
                       </Text>
                       {recordingStatus === 'recording' ? (
-                        <Pressable style={styles.secondaryButton} onPress={() => void pauseRecording()} accessibilityRole="button" accessibilityLabel="Pause recording">
-                          <Text style={styles.secondaryButtonText}>Pause recording</Text>
+                        <Pressable style={styles.secondaryButton} onPress={() => void pauseRecording()} accessibilityRole="button" accessibilityLabel={t('interview.pauseRecording')}>
+                          <Text style={styles.secondaryButtonText}>{t('interview.pauseRecording')}</Text>
                         </Pressable>
                       ) : recordingStatus === 'paused' ? (
-                        <Pressable style={styles.secondaryButton} onPress={() => void resumeRecording()} accessibilityRole="button" accessibilityLabel="Resume recording">
-                          <Text style={styles.secondaryButtonText}>Resume recording</Text>
+                        <Pressable style={styles.secondaryButton} onPress={() => void resumeRecording()} accessibilityRole="button" accessibilityLabel={t('interview.resumeRecording')}>
+                          <Text style={styles.secondaryButtonText}>{t('interview.resumeRecording')}</Text>
                         </Pressable>
                       ) : null}
                       <Pressable
@@ -376,9 +377,9 @@ export default function RecordedInterviewScreen() {
                         onPress={() => void stopRecording()}
                         disabled={recordingStatus === 'stopping'}
                         accessibilityRole="button"
-                        accessibilityLabel="Stop recording"
+                        accessibilityLabel={t('interview.stopRecording')}
                       >
-                        {recordingStatus === 'stopping' ? <ActivityIndicator color={palette.dangerBg} /> : <Text style={[styles.buttonText, { color: palette.dangerBg }]}>■ Stop recording</Text>}
+                        {recordingStatus === 'stopping' ? <ActivityIndicator color={palette.dangerBg} /> : <Text style={[styles.buttonText, { color: palette.dangerBg }]}>{t('interview.stopRecording2')}</Text>}
                       </Pressable>
                     </>
                   )}
@@ -390,34 +391,34 @@ export default function RecordedInterviewScreen() {
                 return (
                   <View key={take.id} style={{ gap: 4 }} testID="take">
                     <View style={styles.row}>
-                      <Text style={[styles.text, { flexGrow: 1 }]}>{`Recording ${n + 1} · ${clock(take.durationMs)}`}</Text>
+                      <Text style={[styles.text, { flexGrow: 1 }]}>{t('interview.recordingValueDurationms', { value: n + 1, durationMs: clock(take.durationMs) })}</Text>
                       <Pressable
                         onPress={() => togglePlay(take)}
                         accessibilityRole="button"
-                        accessibilityLabel={`${playing ? 'Pause' : 'Play'} recording ${n + 1}`}
+                        accessibilityLabel={t('interview.valueRecordingValue2', { value: playing ? t('interview.pause') : t('interview.play'), value2: n + 1 })}
                       >
-                        <Text style={styles.link}>{playing ? '❚❚ Pause' : '▶ Play'}</Text>
+                        <Text style={styles.link}>{playing ? t('interview.pause2') : t('interview.play2')}</Text>
                       </Pressable>
                       {editable && (
-                        <Pressable onPress={() => void removeTake(take)} accessibilityRole="button" accessibilityLabel={`Delete recording ${n + 1}`}>
-                          <Text style={[styles.link, { color: palette.danger }]}>Delete</Text>
+                        <Pressable onPress={() => void removeTake(take)} accessibilityRole="button" accessibilityLabel={t('interview.deleteRecordingValue', { value: n + 1 })}>
+                          <Text style={[styles.link, { color: palette.danger }]}>{t('interview.delete')}</Text>
                         </Pressable>
                       )}
                     </View>
                     {active && (
                       // Back and forward, and where you are: for listening closely or transcribing by ear.
                       <View style={styles.row} testID="player">
-                        <Pressable onPress={() => skip(-10)} accessibilityRole="button" accessibilityLabel="Back 10 seconds">
+                        <Pressable onPress={() => skip(-10)} accessibilityRole="button" accessibilityLabel={t('interview.back10Seconds')}>
                           <Text style={styles.link}>« 10 s</Text>
                         </Pressable>
-                        <Pressable onPress={() => skip(-3)} accessibilityRole="button" accessibilityLabel="Back 3 seconds">
+                        <Pressable onPress={() => skip(-3)} accessibilityRole="button" accessibilityLabel={t('interview.back3Seconds')}>
                           <Text style={styles.link}>‹ 3 s</Text>
                         </Pressable>
                         <Text style={[styles.muted, { flexGrow: 1, textAlign: 'center' }]} testID="player-position">
                           {`${clock(playback.currentTime * 1000)} / ${clock((playback.duration || take.durationMs / 1000) * 1000)}`}
                         </Text>
-                        <Pressable onPress={() => skip(10)} accessibilityRole="button" accessibilityLabel="Forward 10 seconds">
-                          <Text style={styles.link}>10 s »</Text>
+                        <Pressable onPress={() => skip(10)} accessibilityRole="button" accessibilityLabel={t('interview.forward10Seconds')}>
+                          <Text style={styles.link}>{t('interview.n10S')}</Text>
                         </Pressable>
                       </View>
                     )}
@@ -425,15 +426,15 @@ export default function RecordedInterviewScreen() {
                 );
               })}
 
-              <Text style={styles.label}>Notes and observations</Text>
+              <Text style={styles.label}>{t('interview.notesObservations')}</Text>
               {editable ? (
                 <TextInput
                   style={[styles.input, { minHeight: 80, textAlignVertical: 'top' }]}
                   multiline
                   value={entry.notes}
-                  placeholder="Short notes: tone, gestures, what to follow up"
+                  placeholder={t('interview.shortNotesToneGesturesWhat')}
                   placeholderTextColor={palette.muted}
-                  accessibilityLabel="Notes and observations"
+                  accessibilityLabel={t('interview.notesObservations')}
                   maxLength={5000}
                   onChangeText={(notes) => changeEntries(entries.map((e) => (e.key === entry.key ? { ...e, notes } : e)))}
                 />
@@ -443,8 +444,8 @@ export default function RecordedInterviewScreen() {
 
               {editable &&
                 (followUp === null ? (
-                  <Pressable onPress={() => setFollowUp('')} accessibilityRole="button" accessibilityLabel="Add a follow-up question">
-                    <Text style={styles.link}>+ Follow-up question</Text>
+                  <Pressable onPress={() => setFollowUp('')} accessibilityRole="button" accessibilityLabel={t('interview.addFollowUpQuestion')}>
+                    <Text style={styles.link}>{t('interview.followUpQuestion')}</Text>
                   </Pressable>
                 ) : (
                   <>
@@ -452,9 +453,9 @@ export default function RecordedInterviewScreen() {
                       style={styles.input}
                       value={followUp}
                       onChangeText={setFollowUp}
-                      placeholder="What did you ask?"
+                      placeholder={t('interview.whatDidYouAsk')}
                       placeholderTextColor={palette.muted}
-                      accessibilityLabel="Follow-up question"
+                      accessibilityLabel={t('interview.followUpQuestion2')}
                       maxLength={1000}
                       autoFocus
                     />
@@ -463,18 +464,18 @@ export default function RecordedInterviewScreen() {
                         style={[styles.secondaryButton, { flexGrow: 1 }]}
                         onPress={() => setFollowUp(null)}
                         accessibilityRole="button"
-                        accessibilityLabel="Cancel follow-up"
+                        accessibilityLabel={t('interview.cancelFollowUp')}
                       >
-                        <Text style={styles.secondaryButtonText}>Cancel</Text>
+                        <Text style={styles.secondaryButtonText}>{t('interview.cancel')}</Text>
                       </Pressable>
                       <Pressable
                         style={[styles.button, { flexGrow: 1 }]}
                         onPress={() => void addFollowUpQuestion()}
                         disabled={!followUp.trim()}
                         accessibilityRole="button"
-                        accessibilityLabel="Add follow-up"
+                        accessibilityLabel={t('interview.addFollowUp')}
                       >
-                        <Text style={styles.buttonText}>Add follow-up</Text>
+                        <Text style={styles.buttonText}>{t('interview.addFollowUp')}</Text>
                       </Pressable>
                     </View>
                   </>
@@ -487,25 +488,25 @@ export default function RecordedInterviewScreen() {
                 onPress={() => void go(index - 1)}
                 disabled={index === 0}
                 accessibilityRole="button"
-                accessibilityLabel="Previous question"
+                accessibilityLabel={t('interview.previousQuestion')}
                 accessibilityState={{ disabled: index === 0 }}
               >
-                <Text style={[styles.secondaryButtonText, index === 0 && { color: palette.muted }]}>‹ Previous</Text>
+                <Text style={[styles.secondaryButtonText, index === 0 && { color: palette.muted }]}>{t('interview.previous')}</Text>
               </Pressable>
               <Pressable
                 style={[styles.secondaryButton, { flexGrow: 1 }]}
                 onPress={() => void go(index + 1)}
                 disabled={index >= entries.length - 1}
                 accessibilityRole="button"
-                accessibilityLabel="Next question"
+                accessibilityLabel={t('interview.nextQuestion')}
                 accessibilityState={{ disabled: index >= entries.length - 1 }}
               >
-                <Text style={[styles.secondaryButtonText, index >= entries.length - 1 && { color: palette.muted }]}>Next ›</Text>
+                <Text style={[styles.secondaryButtonText, index >= entries.length - 1 && { color: palette.muted }]}>{t('interview.next')}</Text>
               </Pressable>
             </View>
 
             {/* Every question at a glance: jump to any. */}
-            <Text style={styles.sectionTitle}>All questions</Text>
+            <Text style={styles.sectionTitle}>{t('interview.allQuestions')}</Text>
             {entries.map((e, n) => {
               const recorded = recordings.some((r) => r.entryKey === e.key);
               return (
@@ -514,7 +515,7 @@ export default function RecordedInterviewScreen() {
                   style={[styles.option, n === index && styles.optionSelected, e.parentKey ? { marginLeft: 24 } : null]}
                   onPress={() => void go(n)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Go to ${titleOf(e)}: ${textOf(e)}`}
+                  accessibilityLabel={t('interview.goEE2', { e: titleOf(e), e2: textOf(e) })}
                 >
                   <Text style={styles.optionText}>
                     {`${e.parentKey ? '↳ ' : `${questionNumber(e)}. `}${textOf(e)}${recorded ? '  ●' : ''}${e.notes.trim() ? '  ✎' : ''}`}
@@ -527,49 +528,48 @@ export default function RecordedInterviewScreen() {
               (confirm === 'finish' ? (
                 <View style={styles.note} testID="confirm-finish">
                   <Text style={styles.noteText}>
-                    Finish the interview? Questions with no recording, notes or follow-up are left out as not asked. It
-                    can't be changed afterwards.
+                    {t('interview.finishInterviewQuestionsNoRecording')}
                   </Text>
                   <View style={styles.row}>
-                    <Pressable style={[styles.secondaryButton, { flexGrow: 1 }]} onPress={() => setConfirm(null)} accessibilityRole="button" accessibilityLabel="Not yet">
-                      <Text style={styles.secondaryButtonText}>Not yet</Text>
+                    <Pressable style={[styles.secondaryButton, { flexGrow: 1 }]} onPress={() => setConfirm(null)} accessibilityRole="button" accessibilityLabel={t('interview.notYet')}>
+                      <Text style={styles.secondaryButtonText}>{t('interview.notYet')}</Text>
                     </Pressable>
                     <Pressable
                       style={[styles.button, { flexGrow: 1 }]}
                       onPress={() => void finish()}
                       disabled={busy}
                       accessibilityRole="button"
-                      accessibilityLabel="Yes, finish"
+                      accessibilityLabel={t('interview.yesFinish')}
                     >
-                      {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>Yes, finish</Text>}
+                      {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>{t('interview.yesFinish')}</Text>}
                     </Pressable>
                   </View>
                 </View>
               ) : confirm === 'discard' ? (
                 <View style={styles.errorBox} testID="confirm-discard">
-                  <Text style={styles.errorTitle}>Discard this interview?</Text>
-                  <Text style={styles.errorText}>Its recordings and notes are removed from this phone. This can't be undone.</Text>
+                  <Text style={styles.errorTitle}>{t('interview.discardThisInterview')}</Text>
+                  <Text style={styles.errorText}>{t('interview.itsRecordingsNotesRemovedFrom')}</Text>
                   <View style={styles.row}>
                     <Pressable
                       style={[styles.button, { flexGrow: 1, backgroundColor: palette.danger }]}
                       onPress={() => void discard()}
                       accessibilityRole="button"
-                      accessibilityLabel="Yes, discard it"
+                      accessibilityLabel={t('interview.yesDiscard')}
                     >
-                      <Text style={[styles.buttonText, { color: palette.dangerBg }]}>Yes, discard it</Text>
+                      <Text style={[styles.buttonText, { color: palette.dangerBg }]}>{t('interview.yesDiscard')}</Text>
                     </Pressable>
-                    <Pressable style={[styles.secondaryButton, { flexGrow: 1 }]} onPress={() => setConfirm(null)} accessibilityRole="button" accessibilityLabel="Keep it">
-                      <Text style={styles.secondaryButtonText}>Keep it</Text>
+                    <Pressable style={[styles.secondaryButton, { flexGrow: 1 }]} onPress={() => setConfirm(null)} accessibilityRole="button" accessibilityLabel={t('interview.keep')}>
+                      <Text style={styles.secondaryButtonText}>{t('interview.keep')}</Text>
                     </Pressable>
                   </View>
                 </View>
               ) : (
                 <>
-                  <Pressable style={styles.button} onPress={() => setConfirm('finish')} accessibilityRole="button" accessibilityLabel="Finish interview">
-                    <Text style={styles.buttonText}>Finish interview</Text>
+                  <Pressable style={styles.button} onPress={() => setConfirm('finish')} accessibilityRole="button" accessibilityLabel={t('interview.finishInterview')}>
+                    <Text style={styles.buttonText}>{t('interview.finishInterview')}</Text>
                   </Pressable>
-                  <Pressable onPress={() => setConfirm('discard')} accessibilityRole="button" accessibilityLabel="Discard interview">
-                    <Text style={[styles.link, { color: palette.danger, textAlign: 'center' }]}>Discard interview</Text>
+                  <Pressable onPress={() => setConfirm('discard')} accessibilityRole="button" accessibilityLabel={t('interview.discardInterview')}>
+                    <Text style={[styles.link, { color: palette.danger, textAlign: 'center' }]}>{t('interview.discardInterview')}</Text>
                   </Pressable>
                 </>
               ))}

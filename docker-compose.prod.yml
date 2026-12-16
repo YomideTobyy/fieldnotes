@@ -121,6 +121,13 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:+kept-in-the-worker-only}
       SMTP_FROM: ${SMTP_FROM:-}
       PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-}
+      # AI themes (Phase 10): the API names the AI service in the confirmation a
+      # research lead gives, and must know whether a key is set. Like the SMTP
+      # password, the key itself stays in the worker (this stands in for it).
+      AI_PROVIDER: ${AI_PROVIDER:-openai}
+      AI_MODEL: ${AI_MODEL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:+kept-in-the-worker-only}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:+kept-in-the-worker-only}
       NODE_OPTIONS: --max-old-space-size=384
     volumes:
       - storage:/data/storage

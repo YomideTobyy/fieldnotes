@@ -16,12 +16,14 @@ export function ActionButton({
   run,
   confirmText,
   secondary,
+  disabled,
 }: {
   label: string;
   busyLabel: string;
   run: () => Promise<Result>;
   confirmText?: string;
   secondary?: boolean;
+  disabled?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -32,7 +34,7 @@ export function ActionButton({
       <button
         type="button"
         className={secondary ? 'button secondary' : 'button'}
-        disabled={pending}
+        disabled={pending || disabled}
         onClick={() => {
           if (confirmText && !window.confirm(confirmText)) return;
           setError(null);

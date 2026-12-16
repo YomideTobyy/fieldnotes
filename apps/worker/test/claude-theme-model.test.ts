@@ -130,6 +130,14 @@ describe('Claude theme model (fake network)', () => {
     }
   });
 
+  it('a badly written key is never repeated in the error (it is stored and shown)', async () => {
+    const failure = claudeThemeModel({ model: 'claude-opus-5-5', client: new Anthropic({ apiKey: 'sk-FAKE\nSECOND-LINE', maxRetries: 0, baseURL: 'http://127.0.0.1:9' }) }).analyse(input, signal);
+    const error = await failure.then(() => null, (e: Error) => e);
+    expect(error).not.toBeNull();
+    expect(error!.message).not.toContain('sk-FAKE');
+    expect(error!.message).not.toContain('SECOND-LINE');
+  });
+
   it('without any credentials, says to set ANTHROPIC_API_KEY (and does not retry)', async () => {
     const saved = { key: process.env.ANTHROPIC_API_KEY, token: process.env.ANTHROPIC_AUTH_TOKEN };
     delete process.env.ANTHROPIC_API_KEY;

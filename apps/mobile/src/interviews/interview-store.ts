@@ -7,6 +7,7 @@ import {
 } from '@fieldnotes/shared';
 import type { SqlDb } from '../db/sql';
 import type { LocalFormVersion } from '../forms/form-store';
+import { t } from '../i18n';
 
 // Interviews filled in on this phone. Everything is saved here first, so
 // nothing depends on having a signal:
@@ -168,7 +169,7 @@ export async function finishInterview(
 ): Promise<FinishResult> {
   const interview = await getInterview(db, id);
   if (!interview || !isEditable(interview)) {
-    return { ok: false, errors: [{ questionId: null, code: 'invalid_answers', message: 'This interview is already finished.' }] };
+    return { ok: false, errors: [{ questionId: null, code: 'invalid_answers', message: t('survey.thisInterviewAlreadyFinished') }] };
   }
   const answers = answeredOnly(interview.answers);
   const errors = validateAnswers(definition, answers);

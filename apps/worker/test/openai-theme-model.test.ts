@@ -128,6 +128,14 @@ describe('OpenAI theme model (fake network)', () => {
     }
   });
 
+  it('a badly written key is never repeated in the error (it is stored and shown)', async () => {
+    const failure = openAiThemeModel({ model: 'gpt-6-luna', client: new OpenAI({ apiKey: 'sk-FAKE\nSECOND-LINE', maxRetries: 0, baseURL: 'http://127.0.0.1:9' }) }).analyse(input, signal);
+    const error = await failure.then(() => null, (e: Error) => e);
+    expect(error).not.toBeNull();
+    expect(error!.message).not.toContain('sk-FAKE');
+    expect(error!.message).not.toContain('SECOND-LINE');
+  });
+
   it('without OPENAI_API_KEY, the worker still runs; an analysis says to set the key (no retry)', async () => {
     const saved = process.env.OPENAI_API_KEY;
     delete process.env.OPENAI_API_KEY;

@@ -20,7 +20,8 @@ export type SessionRevokedReason =
   | 'user_deactivated'
   | 'password_reset'
   | 'password_changed'
-  | 'signed_out_elsewhere';
+  | 'signed_out_elsewhere'
+  | 'email_changed';
 
 /**
  * Sessions and refresh tokens.

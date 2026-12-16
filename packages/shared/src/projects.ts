@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_PREFERENCES, preferencesSchema } from './preferences.js';
 
 // Research projects (Phase 5). Everything belongs to one project, and only
 // its members can see it. A user's role is per project:
@@ -124,6 +125,8 @@ export const meResponseSchema = z.object({
   isActive: z.boolean(),
   createdAt: z.iso.datetime(),
   canCreateProjects: z.boolean(),
+  /** How this person likes things shown (Phase 10). An older server doesn't send it: the defaults. */
+  preferences: preferencesSchema.catch(DEFAULT_PREFERENCES),
 });
 export type MeResponse = z.infer<typeof meResponseSchema>;
 

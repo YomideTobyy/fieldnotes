@@ -5,6 +5,8 @@ import { expireExportsJobSchema } from '@fieldnotes/shared';
 import { defineJob } from '../job-handler.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** A finished email change is kept this long (what changed, if someone asks), then removed. */
+const EMAIL_CHANGE_DAYS = 30;
 
 /**
  * Housekeeping for exports, run hourly (see schedules.ts):
@@ -12,7 +14,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  *   should not pile up on disk) and marks those exports EXPIRED;
  * - marks exports that have been in progress for over a day FAILED, so a lost
  *   job can't block new exports of that form forever;
- * - removes partial files left behind by a crash, once they are a day old.
+ * - removes partial files left behind by a crash, once they are a day old;
+ * - removes email changes (Phase 10) that expired unused, or were finished 30
+ *   days ago: they hold old, new and sometimes mistyped addresses.
  */
 export function expireExportsJob({ db, exportsDir }: { db: PrismaClient; exportsDir: string }) {
   return defineJob({
@@ -57,10 +61,17 @@ export function expireExportsJob({ db, exportsDir }: { db: PrismaClient; exports
         }
       }
 
+      const { count: emailChangesRemoved } = await db.emailChange.deleteMany({
+        where: {
+          OR: [{ usedAt: null, expiresAt: { lt: now } }, { usedAt: { lt: new Date(now.getTime() - EMAIL_CHANGE_DAYS * DAY_MS) } }],
+        },
+      });
+      if (emailChangesRemoved) log.info(`email changes: ${emailChangesRemoved} old ones removed`);
+
       if (expired || abandoned || partialFilesRemoved) {
         log.info(`exports: ${expired} expired, ${abandoned} abandoned, ${partialFilesRemoved} partial files removed`);
       }
-      return { expired, abandoned, partialFilesRemoved };
+      return { expired, abandoned, partialFilesRemoved, emailChangesRemoved };
     },
   });
 }

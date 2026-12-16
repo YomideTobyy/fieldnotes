@@ -1,5 +1,6 @@
 import { parseParticipantCode, participantCode } from '@fieldnotes/shared';
 import type { SqlDb } from '../db/sql';
+import { t } from '../i18n';
 
 // Participants on this phone (Phase 6). Added here, with their consent, and
 // sent to the server like interviews: queued -> sent (or rejected). Their
@@ -87,7 +88,7 @@ export interface NewParticipant {
  */
 export async function addParticipant(db: SqlDb, input: NewParticipant): Promise<Participant> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.consentDate) || Number.isNaN(Date.parse(`${input.consentDate}T00:00:00Z`))) {
-    throw new Error('Enter the day consent was given, like 2026-11-25.');
+    throw new Error(t('newParticipant.enterConsentDay'));
   }
   const id = input.newId().toLowerCase();
   let added: Participant | null = null;
@@ -176,9 +177,3 @@ export async function markParticipant(
   );
 }
 
-/** How a participant's sending stands, in words. */
-export const PARTICIPANT_STATUS_TEXT: Record<Participant['status'], string> = {
-  queued: 'waiting to send',
-  sent: 'sent',
-  rejected: 'not accepted by the server',
-};

@@ -3,6 +3,7 @@
 import { MAX_TRANSCRIPT_CHARACTERS, textFromTranscriptFile, TRANSCRIPT_FILE_EXTENSIONS, type TranscriptView } from '@fieldnotes/shared';
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { saveTranscriptAction } from '../actions';
+import { useT } from '../../../../../../i18n/client';
 
 /**
  * An interview's transcript, next to the interview: upload a text or
@@ -25,6 +26,7 @@ export function TranscriptEditor({
   downloadHref: string;
   fileName: string;
 }) {
+  const t = useT();
   const [saved, setSaved] = useState<TranscriptView | null>(transcript);
   const [text, setText] = useState(transcript?.text ?? '');
   const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
@@ -43,13 +45,13 @@ export function TranscriptEditor({
   async function upload(file: File) {
     const lower = file.name.toLowerCase();
     if (!TRANSCRIPT_FILE_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-      setNotice({ ok: false, message: `Choose a text file (${TRANSCRIPT_FILE_EXTENSIONS.join(', ')}). For a Word document, copy the text and paste it here.` });
+      setNotice({ ok: false, message: t('transcript.chooseTextFileValueWord', { value: TRANSCRIPT_FILE_EXTENSIONS.join(', ') }) });
       return;
     }
     const content = textFromTranscriptFile(file.name, await file.text());
-    if (text.trim() !== '' && !window.confirm('Replace the text in the box with this file?')) return;
+    if (text.trim() !== '' && !window.confirm(t('transcript.replaceTextBoxThisFile'))) return;
     setText(content);
-    setNotice({ ok: true, message: `Loaded ${file.name}. Check it, then save.` });
+    setNotice({ ok: true, message: t('transcript.loadedNameCheckThenSave', { name: file.name }) });
   }
 
   function save() {
@@ -61,54 +63,54 @@ export function TranscriptEditor({
       }
       setSaved(result.transcript);
       setText(result.transcript?.text ?? '');
-      setNotice({ ok: true, message: result.transcript ? 'Saved.' : 'Transcript removed.' });
+      setNotice({ ok: true, message: result.transcript ? t('transcript.saved') : t('transcript.transcriptRemoved') });
     });
   }
 
   return (
     <div className="transcript" data-testid="transcript">
       <div className="transcript-head">
-        <h5>Transcript</h5>
+        <h5>{t('transcript.transcript')}</h5>
         {saved && !dirty && (
           <a href={downloadHref} download={fileName} data-testid="download-transcript">
-            Download .txt
+            {t('transcript.downloadTxt')}
           </a>
         )}
       </div>
       <p className="muted">
         {saved
-          ? `Last saved by ${saved.updatedBy.name}, ${saved.updatedAt.slice(0, 16).replace('T', ' ')} UTC.`
-          : 'No transcript yet: upload one (.txt, .srt or .vtt), or paste or type it below.'}
+          ? t('transcript.lastSavedByUpdatedbynameValue', { updatedByName: saved.updatedBy.name, value: t.when(saved.updatedAt) })
+          : t('transcript.noTranscriptYetUploadOne')}
       </p>
       <textarea
         value={text}
         onChange={(event) => setText(event.target.value)}
         maxLength={MAX_TRANSCRIPT_CHARACTERS}
-        aria-label="Transcript"
-        placeholder={'Interviewer: ...\nParticipant: ...'}
+        aria-label={t('transcript.transcript')}
+        placeholder={t('transcript.interviewerParticipant')}
         spellCheck
       />
       <div className="transcript-actions">
         <button className="button" type="button" onClick={save} disabled={pending || !dirty}>
-          {pending ? 'Saving...' : 'Save transcript'}
+          {pending ? t('transcript.saving') : t('transcript.saveTranscript')}
         </button>
         <button className="button secondary" type="button" onClick={() => fileInput.current?.click()} disabled={pending}>
-          Upload file
+          {t('transcript.uploadFile')}
         </button>
         <input
           ref={fileInput}
           type="file"
           accept={TRANSCRIPT_FILE_EXTENSIONS.join(',')}
           hidden
-          aria-label="Transcript file"
+          aria-label={t('transcript.transcriptFile')}
           onChange={(event) => {
             const file = event.target.files?.[0];
             event.target.value = '';
             if (file) void upload(file);
           }}
         />
-        {dirty && <span className="muted">Not saved yet</span>}
-        <span className="muted transcript-count">{`${text.length.toLocaleString('en')} characters`}</span>
+        {dirty && <span className="muted">{t('transcript.notSavedYet')}</span>}
+        <span className="muted transcript-count">{t('transcript.valueCharacters', { value: t.number(text.length) })}</span>
       </div>
       {notice && (
         <p className={`notice ${notice.ok ? 'info' : 'error'}`} role={notice.ok ? 'status' : 'alert'} data-testid="transcript-notice">

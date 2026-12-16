@@ -7,6 +7,7 @@ import { clientAddress } from './client-address';
 import { SESSION_COOKIE, loginPageUrl } from './auth-flow';
 import { webEnv } from './env';
 import { createSessionStore, type SessionStore } from './session-store';
+import { cache } from 'react';
 import { z } from 'zod';
 
 // The server-side pieces, created once per server process. (Kept on
@@ -50,24 +51,41 @@ export interface ProjectSession extends UserSession {
  * proxy (or a layout) alone, which can be skipped.
  */
 export async function requireUser(): Promise<UserSession> {
+  const result = await session();
+  if (result === 'none') redirect('/login');
+  if (result === 'ended') redirect(loginPageUrl('expired'));
+  return result;
+}
+
+/**
+ * Who is signed in, without sending anyone to the login page: for choosing
+ * the language and the look of a page, never for deciding what it may show.
+ */
+export async function currentUser(): Promise<MeResponse | null> {
+  try {
+    const result = await session();
+    return typeof result === 'string' ? null : result.user;
+  } catch {
+    return null; // Redis or the API is down: the page itself says so
+  }
+}
+
+/** Asks the API once per request, however many parts of the page need it. */
+const session = cache(async (): Promise<UserSession | 'none' | 'ended'> => {
   const { api, store } = services();
   const sessionId = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (!sessionId) redirect('/login');
+  if (!sessionId) return 'none';
 
   const accessToken = await store.accessToken(sessionId, clientAddress(await headers()));
-  if (!accessToken) redirect(loginPageUrl('expired'));
+  if (!accessToken) return 'ended';
 
   const user = await api.me(accessToken);
-  if (!user) {
+  if (!user?.isActive) {
     await store.destroy(sessionId);
-    redirect(loginPageUrl('expired'));
-  }
-  if (!user.isActive) {
-    await store.destroy(sessionId);
-    redirect(loginPageUrl('expired'));
+    return 'ended';
   }
   return { user, accessToken };
-}
+});
 
 /** @deprecated The old name: every account may sign in now. Use requireUser. */
 export const requireAdmin = requireUser;

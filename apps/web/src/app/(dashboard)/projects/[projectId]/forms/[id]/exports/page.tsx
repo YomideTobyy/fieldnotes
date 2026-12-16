@@ -6,11 +6,13 @@ import { ActionButton } from '../../../../../../../components/action-button';
 import { AutoRefresh } from '../../../../../../../components/auto-refresh';
 import { FormTabs } from '../../../../../../../components/form-tabs';
 import { StatusBadge } from '../../../../../../../components/status-badge';
-import { bytes, inProgress, when } from '../../../../../../../lib/format';
+import { bytes, inProgress } from '../../../../../../../lib/format';
 import { load, requireLead } from '../../../../../../../lib/server';
 import { requestExportAction } from '../../data-actions';
+import { getT } from '../../../../../../../i18n/server';
 
 export default async function ExportsPage({ params }: { params: Promise<{ projectId: string; id: string }> }) {
+  const t = await getT();
   const { projectId, id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const { accessToken, project } = await requireLead(projectId);
@@ -25,49 +27,48 @@ export default async function ExportsPage({ params }: { params: Promise<{ projec
   return (
     <>
       <p>
-        <Link href={`${base}/forms`}>&larr; All forms</Link>
+        <Link href={`${base}/forms`}>{t('exports.allForms')}</Link>
       </p>
       <h1>{form.title}</h1>
       <FormTabs base={base} formId={form.id} current="exports" />
       <AutoRefresh active={busy} />
 
       <p className="muted">
-        A CSV of every submission of this form, built in the background. Files hold personal data and are deleted
-        after 7 days.
+        {t('exports.csvEverySubmissionThisForm')}
       </p>
       {published ? (
         <ActionButton
-          label="Export CSV"
-          busyLabel="Starting..."
+          label={t('exports.exportCsv')}
+          busyLabel={t('exports.starting')}
           run={requestExportAction.bind(null, project.id, form.id)}
         />
       ) : (
-        <p className="muted">Publish the form first: it has no submissions yet.</p>
+        <p className="muted">{t('exports.publishFormFirstHasNo')}</p>
       )}
 
-      <h2>Recent exports</h2>
+      <h2>{t('exports.recentExports')}</h2>
       {exports.length === 0 ? (
-        <p className="muted">None yet.</p>
+        <p className="muted">{t('exports.noneYet')}</p>
       ) : (
         <div className="card">
           <table>
             <thead>
               <tr>
-                <th scope="col">Requested (UTC)</th>
-                <th scope="col">By</th>
-                <th scope="col">Status</th>
-                <th scope="col">Rows</th>
-                <th scope="col">Size</th>
-                <th scope="col">Available until</th>
+                <th scope="col">{t('exports.requested')}</th>
+                <th scope="col">{t('exports.by')}</th>
+                <th scope="col">{t('exports.status')}</th>
+                <th scope="col">{t('exports.rows')}</th>
+                <th scope="col">{t('exports.size')}</th>
+                <th scope="col">{t('exports.availableUntil')}</th>
                 <th scope="col">
-                  <span className="sr-only">Download</span>
+                  <span className="sr-only">{t('exports.download')}</span>
                 </th>
               </tr>
             </thead>
             <tbody>
               {exports.map((e) => (
                 <tr key={e.id} data-testid="export-row">
-                  <td>{when(e.createdAt)}</td>
+                  <td>{t.when(e.createdAt)}</td>
                   <td>{e.requestedBy.name}</td>
                   <td>
                     <StatusBadge status={e.status} />
@@ -75,12 +76,12 @@ export default async function ExportsPage({ params }: { params: Promise<{ projec
                   </td>
                   <td>{e.rowCount ?? '-'}</td>
                   <td>{bytes(e.byteSize)}</td>
-                  <td>{e.status === 'SUCCEEDED' ? when(e.expiresAt) : '-'}</td>
+                  <td>{e.status === 'SUCCEEDED' ? t.when(e.expiresAt) : '-'}</td>
                   <td>
                     {e.status === 'SUCCEEDED' && (
                       // A plain link to the web server, which streams the file from the API.
                       <a href={`${base}/exports/${e.id}/download`} download={e.fileName}>
-                        Download
+                        {t('exports.download')}
                       </a>
                     )}
                   </td>

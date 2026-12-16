@@ -61,7 +61,8 @@ export function claudeThemeModel({ model, client }: ClaudeThemeModelOptions): Th
       }
       const parsed = response.parsed_output;
       if (!parsed) {
-        throw new ThemeModelError('The AI model returned no usable result.', true);
+        // Answered, so already paid for: asking again would cost the same again.
+        throw new ThemeModelError('The AI model returned no usable result. You can start the analysis again.', false);
       }
       return {
         summary: parsed.summary,
@@ -95,5 +96,6 @@ function toThemeModelError(error: unknown): ThemeModelError {
   const message = error instanceof Error ? error.message : String(error);
   // E.g. no credentials at all: the SDK fails before sending anything.
   const hint = /authentication/i.test(message) ? ' Set ANTHROPIC_API_KEY in .env.' : '';
-  return new ThemeModelError(`AI analysis could not run: ${message}${hint}`, false);
+  // Not the message itself: an error about a badly written key can repeat the key.
+  return new ThemeModelError(`AI analysis could not run (${error instanceof Error ? error.name : 'unknown error'}).${hint}`, false);
 }

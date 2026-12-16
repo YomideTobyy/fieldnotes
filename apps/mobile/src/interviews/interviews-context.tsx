@@ -9,6 +9,7 @@ import { forgetOldRecorded, recordedSummary } from '../participants/recorded-int
 import { uploadParticipants, uploadRecordedInterviews, uploadRecordingFiles } from '../participants/upload-fieldwork';
 import { forgetOldSent, summary, type InterviewSummary } from './interview-store';
 import { uploadQueued } from './upload';
+import { t } from '../i18n';
 
 // The surveys, participants and recorded interviews on this phone, and
 // sending them. Sending happens by itself: after something is finished, when
@@ -98,7 +99,7 @@ export function InterviewsProvider({ children }: { children: ReactNode }) {
           );
         setSendStatus(
           ended
-            ? { kind: 'error', message: 'Your session has ended. Sign in again to send.' }
+            ? { kind: 'error', message: t('survey.yourSessionHasEndedSign') }
             : { kind: 'done', sent: total.sent, rejected: total.rejected },
         );
       } catch (error) {

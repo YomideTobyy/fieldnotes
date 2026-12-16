@@ -24,6 +24,9 @@ const survey: FormDefinition = {
   ],
 };
 
+/** The AI service the fake model stands for; both switches are on unless a test says otherwise. */
+const ai = { provider: 'openai', providerName: 'OpenAI', keyConfigured: true } as const;
+
 function fakeModel(reply: Partial<ThemeModelOutput>) {
   const received: ThemeModelInput[] = [];
   const model: ThemeModel = {
@@ -46,8 +49,9 @@ describe('theme analyses of interviews and whole projects (real Postgres test da
 
   beforeAll(async () => {
     db = new PrismaClient(prismaClientOptions(process.env.DATABASE_URL!));
+    await db.platformSettings.update({ where: { id: 1 }, data: { aiEnabled: true } });
     leadId = (await db.user.create({ data: { email: `lead-${randomUUID()}@example.com`, passwordHash: 'x', name: 'Taiwo Ojo' } })).id;
-    projectId = (await db.project.create({ data: { name: 'Livelihoods' } })).id;
+    projectId = (await db.project.create({ data: { name: 'Livelihoods', aiProvider: 'openai' } })).id;
 
     const guideForm = await db.form.create({ data: { projectId, kind: 'INTERVIEW_GUIDE', title: 'Guide', createdById: leadId } });
     guideFormId = guideForm.id;
@@ -140,7 +144,7 @@ describe('theme analyses of interviews and whole projects (real Postgres test da
     const { model, received } = fakeModel({
       themes: [{ title: 'Came by road', description: 'Overland.', answers: [2, 7], quotes: ['I came by road through Joburg.', 'invented'] }],
     });
-    await themeAnalysisJob({ db, themeModel: model }).run({ analysisId: analysis.id }, context);
+    await themeAnalysisJob({ db, themeModel: model, ai }).run({ analysisId: analysis.id }, context);
 
     expect(received[0]).toMatchObject({ kind: 'interview_question', questionLabel: 'How did you come to Cape Town?' });
     expect(received[0]!.answers).toHaveLength(2);
@@ -152,12 +156,30 @@ describe('theme analyses of interviews and whole projects (real Postgres test da
     ]);
   });
 
+  it('with a switch off, neither kind sends anything', async () => {
+    const { model, received } = fakeModel({});
+    await db.project.update({ where: { id: projectId }, data: { aiProvider: null } });
+    try {
+      for (const scope of [
+        { scope: 'INTERVIEW_QUESTION' as const, target: `${guideFormId}:arrival`, formId: guideFormId, questionId: 'arrival' },
+        { scope: 'PROJECT' as const, target: 'project' },
+      ]) {
+        const analysis = await db.analysis.create({ data: { projectId, ...scope, questionLabel: 'x', requestedById: leadId } });
+        await themeAnalysisJob({ db, themeModel: model, ai }).run({ analysisId: analysis.id }, context);
+        expect((await db.analysis.findUniqueOrThrow({ where: { id: analysis.id } })).status).toBe('FAILED');
+      }
+      expect(received).toEqual([]);
+    } finally {
+      await db.project.update({ where: { id: projectId }, data: { aiProvider: ai.provider } });
+    }
+  });
+
   it('runs a whole-project analysis: participants and responses without one, each linked', async () => {
     const analysis = await db.analysis.create({
       data: { projectId, scope: 'PROJECT', target: 'project', questionLabel: 'Everything in the project', requestedById: leadId },
     });
     const { model, received } = fakeModel({ themes: [{ title: 'Work', description: 'Jobs.', answers: [1, 4], quotes: [] }] });
-    await themeAnalysisJob({ db, themeModel: model }).run({ analysisId: analysis.id }, context);
+    await themeAnalysisJob({ db, themeModel: model, ai }).run({ analysisId: analysis.id }, context);
     expect(received[0]!.kind).toBe('project');
     const row = await db.analysis.findUniqueOrThrow({ where: { id: analysis.id } });
     const theme = analysisResultSchema.parse(row.resultJson).themes[0]!;

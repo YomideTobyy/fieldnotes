@@ -2,9 +2,9 @@ import type { FormSummary, SubmissionPage, ProjectMember } from '@fieldnotes/sha
 import Link from 'next/link';
 import { z } from 'zod';
 import { FormTabs } from '../../../../../components/form-tabs';
-import { when } from '../../../../../lib/format';
 import { CollectInAppNote } from '../../../../../components/collect-in-app-note';
 import { load, requireProject } from '../../../../../lib/server';
+import { getT } from '../../../../../i18n/server';
 
 const PAGE_SIZE = 25;
 
@@ -20,6 +20,7 @@ export default async function SubmissionsPage({
   params: Promise<{ projectId: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  const t = await getT();
   const { projectId } = await params;
   const { user, accessToken, project } = await requireProject(projectId);
   const base = `/projects/${project.id}`;
@@ -53,23 +54,22 @@ export default async function SubmissionsPage({
           <Link href={`${base}/forms/${form.id}`}>&larr; {form.title}</Link>
         </p>
       )}
-      <h1>{form ? `Submissions: ${form.title}` : lead ? 'Submissions' : 'My submissions'}</h1>
+      <h1>{form ? t('submissions.submissionsTitle', { title: form.title }) : lead ? t('submissions.submissions') : t('submissions.mySubmissions')}</h1>
       {form && <FormTabs base={base} formId={form.id} current="submissions" />}
       {lead && !form && <CollectInAppNote base={base} myPrefix={myPrefix} />}
       {!lead && (
         <p className="muted">
-          You are a field worker in this project: you see the interviews you sent. Collect new ones with the FieldNotes
-          mobile app.
+          {t('submissions.youFieldWorkerThisProject')}
         </p>
       )}
 
       {lead && (
       <form method="get" className="toolbar">
         <label htmlFor="formId" className="inline">
-          Form:
+          {t('submissions.form')}
         </label>
         <select id="formId" name="formId" defaultValue={formId ?? ''}>
-          <option value="">All forms</option>
+          <option value="">{t('submissions.allForms')}</option>
           {forms.map((f) => (
             <option key={f.id} value={f.id}>
               {f.title}
@@ -77,36 +77,36 @@ export default async function SubmissionsPage({
           ))}
         </select>
         <button className="button secondary" type="submit">
-          Show
+          {t('submissions.show')}
         </button>
       </form>
       )}
 
       {page.items.length === 0 ? (
-        <p className="muted">{cursor ? 'No more submissions.' : 'No submissions yet.'}</p>
+        <p className="muted">{cursor ? t('submissions.noMoreSubmissions') : t('submissions.noSubmissionsYet')}</p>
       ) : (
         <div className="card">
           <table>
             <thead>
               <tr>
-                <th scope="col">Collected (UTC)</th>
-                <th scope="col">Form</th>
-                <th scope="col">Version</th>
-                <th scope="col">Field worker</th>
+                <th scope="col">{t('submissions.collected')}</th>
+                <th scope="col">{t('submissions.form2')}</th>
+                <th scope="col">{t('submissions.version')}</th>
+                <th scope="col">{t('submissions.fieldWorker')}</th>
                 <th scope="col">
-                  <span className="sr-only">Open</span>
+                  <span className="sr-only">{t('submissions.open')}</span>
                 </th>
               </tr>
             </thead>
             <tbody>
               {page.items.map((s) => (
                 <tr key={s.id}>
-                  <td>{when(s.collectedAt)}</td>
+                  <td>{t.when(s.collectedAt)}</td>
                   <td>{s.formTitle}</td>
                   <td>v{s.version}</td>
                   <td>{s.enumeratorName}</td>
                   <td>
-                    <Link href={`${base}/submissions/${s.id}`}>View</Link>
+                    <Link href={`${base}/submissions/${s.id}`}>{t('submissions.view')}</Link>
                   </td>
                 </tr>
               ))}
@@ -116,10 +116,10 @@ export default async function SubmissionsPage({
       )}
 
       <div className="toolbar">
-        {cursor && <Link href={pageLink(null)}>First page</Link>}
+        {cursor && <Link href={pageLink(null)}>{t('submissions.firstPage')}</Link>}
         {page.nextCursor && (
           <Link className="button secondary" href={pageLink(page.nextCursor)}>
-            Next page
+            {t('submissions.nextPage')}
           </Link>
         )}
       </div>

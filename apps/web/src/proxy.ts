@@ -17,6 +17,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except the login, sign-up and password recovery pages, the auth handlers and Next's own files.
-  matcher: ['/((?!login|signup|reset-password|forgot-password|auth/|_next/static|_next/image|favicon.ico).*)'],
+  // Everything except the login, sign-up, password recovery and email confirmation pages, the auth handlers and Next's own files.
+  matcher: ['/((?!login|signup|reset-password|forgot-password|confirm-email|auth/|_next/static|_next/image|favicon.ico).*)'],
 };

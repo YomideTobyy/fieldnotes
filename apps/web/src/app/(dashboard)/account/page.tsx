@@ -1,49 +1,58 @@
-import { PROJECT_ROLE_LABELS, type PasswordResetAuditEntry, type ProjectSummary } from '@fieldnotes/shared';
+import type { EmailChangeStatus, PasswordResetAuditEntry, ProjectSummary } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { PasswordResetRecord } from '../../../components/password-reset-record';
 import { load, requireUser } from '../../../lib/server';
 import { LeaveProjectButton, NameForm, PasswordForm, SignOutOthersForm } from './account-forms';
+import { EmailChangeForm } from './email-change';
+import { PreferencesForm } from './preferences-form';
+import { getDeviceTimeZone, getPreferences, getT } from '../../../i18n/server';
+import { ROLE } from '../../../i18n/labels';
 
 // Your own account (Phase 9): for everyone who is signed in. Everything here
 // changes only your own account; the API takes "who" from your sign-in.
 
 export default async function AccountPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const t = await getT();
   const { user, accessToken } = await requireUser();
-  const [projects, resets] = await Promise.all([
+  const [projects, resets, emailChange, preferences, deviceTimeZone] = await Promise.all([
     load<ProjectSummary[]>('/projects', accessToken),
     load<PasswordResetAuditEntry[]>('/me/password-resets', accessToken),
+    load<EmailChangeStatus>('/me/email-change', accessToken),
+    getPreferences(),
+    getDeviceTimeZone(),
   ]);
   const left = (await searchParams).left === '1';
 
   return (
     <>
-      <h1>Your account</h1>
+      <h1>{t('account.yourAccount')}</h1>
       <p className="muted">
-        Signed in as <strong>{user.email}</strong>
-        {user.isPlatformOwner ? ' · platform owner (you manage accounts on this server)' : ''}
+        {t.rich('account.signedAsEmailValue', { email: user.email, value: user.isPlatformOwner ? ` ${t('account.platformOwnerYouManageAccounts')}` : '' }, { b: (text) => <strong>{text}</strong> })}
       </p>
       {left && (
         <p className="notice info" role="status">
-          You left the project.
+          {t('account.youLeftProject')}
         </p>
       )}
 
+      <PreferencesForm preferences={preferences} deviceTimeZone={deviceTimeZone} now={new Date().toISOString()} />
       <NameForm name={user.name} />
+      {emailChange.available && <EmailChangeForm email={user.email} pending={emailChange.pending} />}
       <PasswordForm />
       <SignOutOthersForm />
 
       <section className="card" aria-labelledby="projects-heading">
-        <h3 id="projects-heading">Your projects</h3>
+        <h3 id="projects-heading">{t('account.yourProjects')}</h3>
         {projects.length === 0 ? (
-          <p className="muted">You are not in any project.</p>
+          <p className="muted">{t('account.youNotAnyProject')}</p>
         ) : (
           <table>
             <thead>
               <tr>
-                <th scope="col">Project</th>
-                <th scope="col">Your role</th>
+                <th scope="col">{t('account.project')}</th>
+                <th scope="col">{t('account.yourRole')}</th>
                 <th scope="col">
-                  <span className="sr-only">Leave</span>
+                  <span className="sr-only">{t('account.leave')}</span>
                 </th>
               </tr>
             </thead>
@@ -53,7 +62,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
                   <td>
                     <Link href={`/projects/${project.id}`}>{project.name}</Link>
                   </td>
-                  <td>{PROJECT_ROLE_LABELS[project.role]}</td>
+                  <td>{t(ROLE[project.role])}</td>
                   <td>
                     <LeaveProjectButton projectId={project.id} projectName={project.name} />
                   </td>
@@ -63,14 +72,13 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           </table>
         )}
         <p className="muted">
-          A project always keeps at least one research lead: if you are its only one, make someone else research lead
-          on its Team page before you leave.
+          {t('account.projectAlwaysKeepsAtLeast')}
         </p>
       </section>
       <section className="card" aria-labelledby="resets-heading">
-        <h3 id="resets-heading">Password resets of your account</h3>
-        <p className="muted">Every reset of your password by someone else is listed here, with who did it. It can't be removed.</p>
-        <PasswordResetRecord entries={resets} empty="Nobody has reset your password." />
+        <h3 id="resets-heading">{t('account.passwordResetsYourAccount')}</h3>
+        <p className="muted">{t('account.everyResetYourPasswordBy')}</p>
+        <PasswordResetRecord entries={resets} empty={t('account.nobodyHasResetYourPassword')} />
       </section>
     </>
   );

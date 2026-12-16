@@ -14,7 +14,7 @@ let base = '';
 // (Test files can share a process, so the real value is put back afterwards.)
 const realRedisUrl = process.env.REDIS_URL;
 process.env.REDIS_URL = 'redis://127.0.0.1:1';
-const { createUserAndLogin, startApp } = await import('./helpers.js');
+const { createUserAndLogin, startApp, turnOnAi } = await import('./helpers.js');
 
 const definition: FormDefinition = {
   questions: [{ id: 'q', type: 'short_text', label: 'Q', required: true }],
@@ -79,10 +79,13 @@ it('an AI analysis also answers 503 at once and is recorded as FAILED', async ()
     },
   });
 
+  await turnOnAi(app, admin.projectId);
   const started = Date.now();
   const res = await api().post(`${base}/forms/${form.body.id}/analyses`).set(auth).send({ questionId: 'problems' }).expect(503);
   expect(Date.now() - started).toBeLessThan(5_000);
   expect(res.body.message).toMatch(/job queue is unavailable/);
   const rows = await prisma.analysis.findMany({ where: { formId: form.body.id } });
   expect(rows.map((r) => r.status)).toEqual(['FAILED']);
+  // Nothing was sent or paid, so it doesn't use up the project's daily limit (Phase 10).
+  expect((await api().get(`${base}/ai`).set(auth).expect(200)).body.usedToday).toBe(0);
 });

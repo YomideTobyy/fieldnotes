@@ -8,10 +8,10 @@ import { requireLead, services } from '../../../../../../lib/server';
 import { FormTabs } from '../../../../../../components/form-tabs';
 import { FormEditor } from './form-editor';
 import { StartDraftButton } from './start-draft';
-
-const dateTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+import { getT } from '../../../../../../i18n/server';
 
 export default async function FormPage({ params }: { params: Promise<{ projectId: string; id: string }> }) {
+  const t = await getT();
   const { projectId, id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const { accessToken, project } = await requireLead(projectId);
@@ -28,21 +28,21 @@ export default async function FormPage({ params }: { params: Promise<{ projectId
   return (
     <>
       <p>
-        <Link href={`${base}/forms`}>&larr; All forms</Link>
+        <Link href={`${base}/forms`}>{t('forms.allForms')}</Link>
       </p>
       <h1>{form.title}</h1>
       {form.description && <p className="muted">{form.description}</p>}
       <FormTabs base={base} formId={form.id} current="questions" />
 
-      <h2>Versions</h2>
+      <h2>{t('forms.versions')}</h2>
       <div className="card">
         <table>
           <thead>
             <tr>
-              <th scope="col">Version</th>
-              <th scope="col">Status</th>
-              <th scope="col">Questions</th>
-              <th scope="col">Published (UTC)</th>
+              <th scope="col">{t('forms.version')}</th>
+              <th scope="col">{t('forms.status')}</th>
+              <th scope="col">{t('forms.questions')}</th>
+              <th scope="col">{t('forms.published')}</th>
             </tr>
           </thead>
           <tbody>
@@ -50,10 +50,10 @@ export default async function FormPage({ params }: { params: Promise<{ projectId
               <tr key={v.id}>
                 <td>v{v.version}</td>
                 <td>
-                  {v.publishedAt ? <span className="badge live">Published</span> : <span className="badge">Draft</span>}
+                  {v.publishedAt ? <span className="badge live">{t('forms.published')}</span> : <span className="badge">{t('forms.draft')}</span>}
                 </td>
                 <td>{v.schemaJson.questions.length}</td>
-                <td>{v.publishedAt ? dateTime.format(new Date(v.publishedAt)) : '-'}</td>
+                <td>{t.when(v.publishedAt)}</td>
               </tr>
             ))}
           </tbody>
@@ -62,10 +62,9 @@ export default async function FormPage({ params }: { params: Promise<{ projectId
 
       {draft ? (
         <>
-          <h2>{`Draft v${draft.version}`}</h2>
+          <h2>{t('forms.draftVVersion', { version: draft.version })}</h2>
           <p className="muted">
-            Edit the questions, save, then publish. Once published, a version never changes: field workers download it,
-            and later changes go into a new draft.
+            {t('forms.editQuestionsSaveThenPublish')}
           </p>
           <FormEditor projectId={project.id} kind={form.kind} formId={form.id} version={draft.version} initial={draft.schemaJson} versions={form.versions} />
         </>
@@ -73,11 +72,11 @@ export default async function FormPage({ params }: { params: Promise<{ projectId
         <>
           {latestPublished && (
             <>
-              <h2>{`Questions in v${latestPublished.version}`}</h2>
+              <h2>{t('forms.questionsVVersion', { version: latestPublished.version })}</h2>
               <ol className="card question-list">
                 {(latestPublished.schemaJson.questions as Question[]).map((q) => (
                   <li key={q.id}>
-                    {q.label} <span className="muted">{`(${typeLabel(q.type)}${q.required ? ', required' : ''})`}</span>
+                    {q.label} <span className="muted">{`(${typeLabel(q.type, t)}${q.required ? `, ${t('forms.required')}` : ''})`}</span>
                   </li>
                 ))}
               </ol>

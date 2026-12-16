@@ -1,11 +1,12 @@
 import type { ParticipantSummary, ProjectMember } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { CollectInAppNote } from '../../../../../components/collect-in-app-note';
-import { when } from '../../../../../lib/format';
 import { load, requireProject } from '../../../../../lib/server';
+import { getT } from '../../../../../i18n/server';
 
 /** The project's participants (a field worker: the ones they added). */
 export default async function ParticipantsPage({ params }: { params: Promise<{ projectId: string }> }) {
+  const t = await getT();
   const { projectId } = await params;
   const { user, accessToken, project } = await requireProject(projectId);
   const base = `/projects/${project.id}`;
@@ -18,29 +19,29 @@ export default async function ParticipantsPage({ params }: { params: Promise<{ p
 
   return (
     <>
-      <h2>Participants</h2>
+      <h2>{t('participants.participants')}</h2>
       {lead && <CollectInAppNote base={base} myPrefix={myPrefix} />}
       <p className="muted">
         {lead
-          ? 'Everyone taking part in this study, with their consent, surveys and interviews. Field workers add participants in the mobile app; each gets a code from the field worker\'s prefix (set on the Team page).'
-          : 'The participants you added in the mobile app.'}
+          ? t('participants.everyoneTakingPartThisStudy')
+          : t('participants.participantsYouAddedMobileApp')}
       </p>
       {participants.length === 0 ? (
         <p className="muted" data-testid="no-participants">
-          No participants yet.
+          {t('participants.noParticipantsYet')}
         </p>
       ) : (
         <div className="card">
           <table>
             <thead>
               <tr>
-                <th scope="col">Code</th>
-                <th scope="col">Added by</th>
-                <th scope="col">Consent</th>
-                <th scope="col">Recording</th>
-                <th scope="col">Surveys</th>
-                <th scope="col">Interviews</th>
-                <th scope="col">Added (UTC)</th>
+                <th scope="col">{t('participants.code')}</th>
+                <th scope="col">{t('participants.addedBy')}</th>
+                <th scope="col">{t('participants.consent')}</th>
+                <th scope="col">{t('participants.recording')}</th>
+                <th scope="col">{t('participants.surveys')}</th>
+                <th scope="col">{t('participants.interviews')}</th>
+                <th scope="col">{t('participants.added')}</th>
               </tr>
             </thead>
             <tbody>
@@ -51,10 +52,10 @@ export default async function ParticipantsPage({ params }: { params: Promise<{ p
                   </td>
                   <td>{p.createdBy.name}</td>
                   <td>{p.consentDate}</td>
-                  <td>{p.recordingConsent ? 'Agreed' : <span className="muted">No recording</span>}</td>
+                  <td>{p.recordingConsent ? t('participants.agreed') : <span className="muted">{t('participants.noRecording')}</span>}</td>
                   <td>{p.surveyCount}</td>
                   <td>{p.interviewCount}</td>
-                  <td>{when(p.createdAt)}</td>
+                  <td>{t.when(p.createdAt)}</td>
                 </tr>
               ))}
             </tbody>

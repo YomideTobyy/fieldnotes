@@ -253,6 +253,11 @@ export class PasswordResetService {
     const passwordHash = await this.passwords.hash(password);
     const tokenHash = hashResetToken(token);
     await this.prisma.$transaction(async (tx) => {
+      // The account first, then its links: the same order as everything else
+      // that changes a password or an address, so they wait for each other
+      // instead of blocking each other.
+      await tx.$queryRaw`
+        SELECT "id" FROM "User" WHERE "id" = (SELECT "userId" FROM "PasswordResetToken" WHERE "tokenHash" = ${tokenHash}) FOR UPDATE`;
       const pending = await tx.passwordResetToken.findUnique({
         where: { tokenHash },
         select: { userId: true, method: true, createdById: true, projectId: true, usedAt: true, expiresAt: true, user: { select: { isActive: true } } },
@@ -280,6 +285,8 @@ export class PasswordResetService {
       await tx.user.update({ where: { id: link.userId }, data: { passwordHash } });
       await this.sessions.revokeAllForUser(link.userId, 'password_reset', tx);
       await tx.passwordResetToken.deleteMany({ where: { userId: link.userId, usedAt: null } });
+      // An email change still waiting was asked for with the old password (Phase 10).
+      await tx.emailChange.deleteMany({ where: { userId: link.userId, usedAt: null } });
       await tx.passwordResetAudit.create({
         data: {
           event: 'PASSWORD_CHANGED',

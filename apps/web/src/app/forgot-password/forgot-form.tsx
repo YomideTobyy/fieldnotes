@@ -2,8 +2,10 @@
 
 import { useActionState } from 'react';
 import { forgotPasswordAction, type ForgotState } from './actions';
+import { useT } from '../../i18n/client';
 
 export function ForgotForm() {
+  const t = useT();
   const [state, action, pending] = useActionState<ForgotState, FormData>(forgotPasswordAction, null);
   if (state?.ok) {
     return (
@@ -20,11 +22,11 @@ export function ForgotForm() {
           {state.message}
         </p>
       )}
-      <label htmlFor="email">Your email</label>
+      <label htmlFor="email">{t('forgotPassword.yourEmail')}</label>
       <input id="email" name="email" type="email" autoComplete="username" required autoFocus />
       {issue && <p className="field-error">{issue}</p>}
       <button className="button" type="submit" disabled={pending}>
-        {pending ? 'Sending...' : 'Send me a link'}
+        {pending ? t('forgotPassword.sending') : t('forgotPassword.sendMeLink')}
       </button>
     </form>
   );

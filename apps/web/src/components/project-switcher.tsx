@@ -1,7 +1,9 @@
 'use client';
 
-import { PROJECT_ROLE_LABELS, type ProjectSummary } from '@fieldnotes/shared';
+import { type ProjectSummary } from '@fieldnotes/shared';
 import { usePathname, useRouter } from 'next/navigation';
+import { useT } from '../i18n/client';
+import { ROLE } from '../i18n/labels';
 
 /**
  * Switches between the projects this account belongs to. It keeps you in the
@@ -9,6 +11,7 @@ import { usePathname, useRouter } from 'next/navigation';
  * page. Only navigation: each page checks access with the API itself.
  */
 export function ProjectSwitcher({ projects }: { projects: ProjectSummary[] }) {
+  const t = useT();
   const router = useRouter();
   const pathname = usePathname();
   const match = /^\/projects\/([0-9a-f-]{36})(?:\/([a-z-]+))?/.exec(pathname);
@@ -18,9 +21,9 @@ export function ProjectSwitcher({ projects }: { projects: ProjectSummary[] }) {
 
   return (
     <label className="switcher">
-      <span className="sr-only">Project</span>
+      <span className="sr-only">{t('nav.project')}</span>
       <select
-        aria-label="Project"
+        aria-label={t('nav.project')}
         value={current}
         onChange={(event) => {
           const id = event.target.value;
@@ -31,10 +34,10 @@ export function ProjectSwitcher({ projects }: { projects: ProjectSummary[] }) {
           router.push(`/projects/${id}${keep}`);
         }}
       >
-        <option value="">All projects</option>
+        <option value="">{t('nav.allProjects')}</option>
         {projects.map((p) => (
           <option key={p.id} value={p.id}>
-            {`${p.name} (${PROJECT_ROLE_LABELS[p.role]})`}
+            {`${p.name} (${t(ROLE[p.role])})`}
           </option>
         ))}
       </select>

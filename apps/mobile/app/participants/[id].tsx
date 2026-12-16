@@ -8,27 +8,12 @@ import { getVersion, type LocalForm } from '../../src/forms/form-store';
 import { useDb, useForms } from '../../src/forms/forms-context';
 import { startInterview, surveysOf, type Interview } from '../../src/interviews/interview-store';
 import { useInterviews } from '../../src/interviews/interviews-context';
-import { getParticipant, PARTICIPANT_STATUS_TEXT, type Participant } from '../../src/participants/participant-store';
+import { getParticipant, type Participant } from '../../src/participants/participant-store';
 import { listRecordedInterviews, startRecordedInterview, type RecordedInterview } from '../../src/participants/recorded-interview-store';
 import { ProblemBox } from '../../src/ui/field';
 import { usePalette, useStyles } from '../../src/ui/theme';
-
-const SURVEY_STATUS: Record<Interview['status'], string> = {
-  draft: 'not finished',
-  queued: 'waiting to send',
-  sent: 'sent',
-  rejected: 'needs fixing',
-};
-const RECORDED_STATUS: Record<RecordedInterview['status'], string> = {
-  recording: 'in progress',
-  queued: 'waiting to send',
-  sent: 'sent',
-  rejected: 'not accepted by the server',
-};
-
-function shortTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-}
+import { t } from '../../src/i18n';
+import { PARTICIPANT_STATUS, RECORDED_STATUS, SURVEY_STATUS } from '../../src/i18n/labels';
 
 /** One participant: their consent, and the surveys and recorded interviews done with them. */
 export default function ParticipantScreen() {
@@ -99,38 +84,38 @@ export default function ParticipantScreen() {
   return (
     <SafeAreaView style={styles.screen}>
       <ScrollView contentContainerStyle={styles.content}>
-        <Pressable accessibilityRole="link" accessibilityLabel="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
-          <Text style={styles.link}>{'‹ Back'}</Text>
+        <Pressable accessibilityRole="link" accessibilityLabel={t('participant.back')} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
+          <Text style={styles.link}>{t('participant.back2')}</Text>
         </Pressable>
         {!participant ? (
-          <Text style={styles.text}>This participant is not on the phone.</Text>
+          <Text style={styles.text}>{t('participant.thisParticipantNotPhone')}</Text>
         ) : (
           <>
             <Text style={styles.title} accessibilityRole="header" testID="participant-code">
               {participant.code}
             </Text>
             <View style={styles.card}>
-              <Text style={styles.text}>{`Consent given ${participant.consentDate}`}</Text>
+              <Text style={styles.text}>{t('participant.consentGivenConsentdate', { consentDate: t.day(participant.consentDate) })}</Text>
               <Text style={styles.text}>
-                {participant.recordingConsent ? 'Agreed to be audio-recorded' : 'Did not agree to be recorded: notes only'}
+                {participant.recordingConsent ? t('participant.agreedBeAudioRecorded') : t('participant.didNotAgreeBeRecorded')}
               </Text>
               {participant.consentNote ? <Text style={styles.muted}>{participant.consentNote}</Text> : null}
-              <Text style={styles.muted}>{`On the server: ${PARTICIPANT_STATUS_TEXT[participant.status]}`}</Text>
+              <Text style={styles.muted}>{t('participant.serverParticipantstatustext', { participantStatusText: t(PARTICIPANT_STATUS[participant.status]) })}</Text>
             </View>
             {participant.status === 'rejected' && (
               <ProblemBox
                 problem={{
-                  title: 'The server did not accept this participant',
-                  detail: participant.problems.map((p) => p.message).join(' ') || 'Ask your research lead.',
+                  title: t('participant.serverDidNotAcceptThis'),
+                  detail: participant.problems.map((p) => p.message).join(' ') || t('participant.askYourResearchLead'),
                 }}
                 testID="participant-rejected"
               />
             )}
 
             <Text style={styles.sectionTitle} accessibilityRole="header">
-              Fill in a survey
+              {t('participant.fillSurvey')}
             </Text>
-            {surveyForms.length === 0 && <Text style={styles.muted}>No surveys published in this project.</Text>}
+            {surveyForms.length === 0 && <Text style={styles.muted}>{t('participant.noSurveysPublishedThisProject')}</Text>}
             {surveyForms.map((form) => (
               <Pressable
                 key={form.versionId}
@@ -138,17 +123,17 @@ export default function ParticipantScreen() {
                 onPress={() => void startSurvey(form)}
                 disabled={starting !== null}
                 accessibilityRole="button"
-                accessibilityLabel={`Survey: ${form.title}`}
+                accessibilityLabel={t('participant.surveyTitle', { title: form.title })}
               >
                 <Text style={styles.cardTitle}>{form.title}</Text>
-                <Text style={styles.muted}>{`Survey · version ${form.version} · ${form.questionCount} questions`}</Text>
+                <Text style={styles.muted}>{t('participant.surveyVersionVersionQuestioncountQuestions', { version: form.version, questionCount: form.questionCount })}</Text>
               </Pressable>
             ))}
 
             <Text style={styles.sectionTitle} accessibilityRole="header">
-              Start a recorded interview
+              {t('participant.startRecordedInterview')}
             </Text>
-            {guides.length === 0 && <Text style={styles.muted}>No interview guides published in this project.</Text>}
+            {guides.length === 0 && <Text style={styles.muted}>{t('participant.noInterviewGuidesPublishedThis')}</Text>}
             {guides.map((form) => (
               <Pressable
                 key={form.versionId}
@@ -156,31 +141,31 @@ export default function ParticipantScreen() {
                 onPress={() => void startRecorded(form)}
                 disabled={starting !== null}
                 accessibilityRole="button"
-                accessibilityLabel={`Interview: ${form.title}`}
+                accessibilityLabel={t('participant.interviewTitle', { title: form.title })}
               >
                 <Text style={styles.cardTitle}>{form.title}</Text>
-                <Text style={styles.muted}>{`Interview guide · ${form.questionCount} questions`}</Text>
+                <Text style={styles.muted}>{t('participant.interviewGuideQuestioncountQuestions', { questionCount: form.questionCount })}</Text>
               </Pressable>
             ))}
 
             {(surveys.length > 0 || recorded.length > 0) && (
               <Text style={styles.sectionTitle} accessibilityRole="header">
-                Done with this participant
+                {t('participant.doneThisParticipant')}
               </Text>
             )}
             {recorded.map((r) => (
               <Link key={r.id} href={{ pathname: '/recorded/[id]', params: { id: r.id } }} asChild>
-                <Pressable style={styles.card} accessibilityRole="button" accessibilityLabel={`Interview ${r.guideTitle}`} testID="recorded-card">
-                  <Text style={styles.cardTitle}>{`Interview: ${r.guideTitle}`}</Text>
-                  <Text style={styles.muted}>{`${shortTime(r.startedAt)} · ${RECORDED_STATUS[r.status]}`}</Text>
+                <Pressable style={styles.card} accessibilityRole="button" accessibilityLabel={t('participant.interviewGuidetitle', { guideTitle: r.guideTitle })} testID="recorded-card">
+                  <Text style={styles.cardTitle}>{t('participant.interviewGuidetitle2', { guideTitle: r.guideTitle })}</Text>
+                  <Text style={styles.muted}>{`${t.when(r.startedAt)} · ${t(RECORDED_STATUS[r.status])}`}</Text>
                 </Pressable>
               </Link>
             ))}
             {surveys.map((s) => (
               <Link key={s.id} href={{ pathname: '/interviews/[id]', params: { id: s.id } }} asChild>
-                <Pressable style={styles.card} accessibilityRole="button" accessibilityLabel={`Survey ${s.formTitle}`} testID="survey-card">
-                  <Text style={styles.cardTitle}>{`Survey: ${s.formTitle}`}</Text>
-                  <Text style={styles.muted}>{`${shortTime(s.startedAt)} · ${SURVEY_STATUS[s.status]}`}</Text>
+                <Pressable style={styles.card} accessibilityRole="button" accessibilityLabel={t('participant.surveyFormtitle', { formTitle: s.formTitle })} testID="survey-card">
+                  <Text style={styles.cardTitle}>{t('participant.surveyFormtitle2', { formTitle: s.formTitle })}</Text>
+                  <Text style={styles.muted}>{`${t.when(s.startedAt)} · ${t(SURVEY_STATUS[s.status])}`}</Text>
                 </Pressable>
               </Link>
             ))}

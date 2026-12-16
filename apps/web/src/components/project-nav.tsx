@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { useT } from '../i18n/client';
 
 export interface NavItem {
   href: string;
@@ -15,6 +16,7 @@ export interface NavItem {
  * section is marked for screen readers too (aria-current).
  */
 export function ProjectNav({ items }: { items: NavItem[] }) {
+  const t = useT();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
@@ -35,9 +37,9 @@ export function ProjectNav({ items }: { items: NavItem[] }) {
         aria-controls="project-sections"
         onClick={() => setOpen((v) => !v)}
       >
-        <span aria-hidden="true">☰</span> Menu
+        {t.rich('nav.menu', {}, { span: (text) => <span aria-hidden="true">{text}</span> })}
       </button>
-      <nav id="project-sections" aria-label="Project sections">
+      <nav id="project-sections" aria-label={t('nav.projectSections')}>
         {items.map((item) => (
           <Link key={item.href} href={item.href} aria-current={item.href === current ? 'page' : undefined}>
             {item.label}

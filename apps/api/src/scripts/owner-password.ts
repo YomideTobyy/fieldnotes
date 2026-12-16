@@ -72,6 +72,7 @@ export async function setOwnerPassword(db: PrismaClient, ownerId: string, passwo
       data: { revokedAt: new Date(), revokedReason: 'password_reset' },
     });
     await tx.passwordResetToken.deleteMany({ where: { userId: ownerId, usedAt: null } });
+    await tx.emailChange.deleteMany({ where: { userId: ownerId, usedAt: null } });
     await tx.passwordResetAudit.create({
       data: { event: 'PASSWORD_CHANGED', method: 'OWNER_SCRIPT', actorId: null, targetId: ownerId },
     });

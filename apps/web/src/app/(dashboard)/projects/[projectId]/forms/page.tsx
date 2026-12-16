@@ -1,10 +1,13 @@
-import { FORM_KIND_LABELS, type FormSummary } from '@fieldnotes/shared';
+import { type FormSummary } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { loginPageUrl } from '../../../../../lib/auth-flow';
 import { requireLead, services } from '../../../../../lib/server';
+import { getT } from '../../../../../i18n/server';
+import { FORM_KIND } from '../../../../../i18n/labels';
 
 export default async function FormsPage({ params }: { params: Promise<{ projectId: string }> }) {
+  const t = await getT();
   const { projectId } = await params;
   const { accessToken, project } = await requireLead(projectId);
   const base = `/projects/${project.id}`;
@@ -14,22 +17,22 @@ export default async function FormsPage({ params }: { params: Promise<{ projectI
   return (
     <>
       <div className="page-head">
-        <h1>Forms</h1>
+        <h1>{t('forms.forms')}</h1>
         <Link className="button" href={`${base}/forms/new`}>
-          New form
+          {t('forms.newForm')}
         </Link>
       </div>
       {forms.length === 0 ? (
-        <p className="muted">No forms yet. Create the first one.</p>
+        <p className="muted">{t('forms.noFormsYetCreateFirst')}</p>
       ) : (
         <div className="card">
           <table>
             <thead>
               <tr>
-                <th scope="col">Title</th>
-                <th scope="col">Kind</th>
-                <th scope="col">Latest version</th>
-                <th scope="col">Status</th>
+                <th scope="col">{t('forms.title')}</th>
+                <th scope="col">{t('forms.kind')}</th>
+                <th scope="col">{t('forms.latestVersion')}</th>
+                <th scope="col">{t('forms.status')}</th>
               </tr>
             </thead>
             <tbody>
@@ -38,13 +41,13 @@ export default async function FormsPage({ params }: { params: Promise<{ projectI
                   <td>
                     <Link href={`${base}/forms/${form.id}`}>{form.title}</Link>
                   </td>
-                  <td>{FORM_KIND_LABELS[form.kind]}</td>
+                  <td>{t(FORM_KIND[form.kind])}</td>
                   <td>{form.latestVersion ? `v${form.latestVersion.version}` : '-'}</td>
                   <td>
                     {form.latestVersion?.isPublished ? (
-                      <span className="badge live">Published</span>
+                      <span className="badge live">{t('forms.published')}</span>
                     ) : (
-                      <span className="badge">Draft</span>
+                      <span className="badge">{t('forms.draft')}</span>
                     )}
                   </td>
                 </tr>

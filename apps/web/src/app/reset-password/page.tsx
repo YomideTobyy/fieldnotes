@@ -1,19 +1,25 @@
+import type { Metadata } from 'next';
 import { ResetForm } from './reset-form';
+import { getT } from '../../i18n/server';
 
 // Choosing a new password with a one-time link (Phase 9). No sign-in: the
 // link is the credential. It works once; using it signs the person out
 // everywhere.
 
-export const metadata = { title: 'Choose a new password · FieldNotes', referrer: 'no-referrer' };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: `${t('resetPassword.chooseNewPassword')} · FieldNotes`, referrer: 'no-referrer' };
+}
 
-export default function ResetPasswordPage() {
+export default async function ResetPasswordPage() {
+  const t = await getT();
   return (
     <main className="login">
       <div className="card">
-        <h1>Choose a new password</h1>
+        <h1>{t('resetPassword.chooseNewPassword')}</h1>
         <ResetForm />
         <p className="muted">
-          <a href="/login">Back to sign in</a>
+          <a href="/login">{t('resetPassword.backSign')}</a>
         </p>
       </div>
     </main>

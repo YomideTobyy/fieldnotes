@@ -11,6 +11,7 @@ import { addParticipant, nextParticipantCode } from '../../../src/participants/p
 import { missingPrefixHelp } from '../../../src/participants/prefix-help';
 import { Check, Field, ProblemBox } from '../../../src/ui/field';
 import { usePalette, useStyles } from '../../../src/ui/theme';
+import { t } from '../../../src/i18n';
 
 /**
  * Adding a participant. Consent comes first: there is no way to add one (and
@@ -51,7 +52,7 @@ export default function NewParticipant() {
   async function save() {
     if (state.status !== 'signed_in' || !project?.participantPrefix) return;
     if (!consented) {
-      setProblem('Tick the consent box first: nothing can be collected without consent.');
+      setProblem(t('newParticipant.tickConsentBoxFirstNothing'));
       return;
     }
     setSaving(true);
@@ -80,53 +81,53 @@ export default function NewParticipant() {
   return (
     <SafeAreaView style={styles.screen}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Pressable accessibilityRole="link" accessibilityLabel="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
-          <Text style={styles.link}>{'‹ Participants'}</Text>
+        <Pressable accessibilityRole="link" accessibilityLabel={t('newParticipant.back')} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
+          <Text style={styles.link}>{t('newParticipant.participants')}</Text>
         </Pressable>
         <Text style={styles.title} accessibilityRole="header">
-          New participant
+          {t('newParticipant.newParticipant')}
         </Text>
         {!project?.participantPrefix ? (
           <Text style={styles.text} testID="no-prefix">
-            {project ? missingPrefixHelp(project.name, project.role) : 'This project is not on the phone any more.'}
+            {project ? missingPrefixHelp(project.name, project.role) : t('newParticipant.thisProjectNotPhoneAny')}
           </Text>
         ) : (
           <>
             <Text style={styles.muted}>{project.name}</Text>
             <View style={styles.card}>
-              <Text style={styles.muted}>Their code (no names are stored)</Text>
+              <Text style={styles.muted}>{t('newParticipant.theirCodeNoNamesStored')}</Text>
               <Text style={styles.title} testID="new-code">
                 {code ?? '...'}
               </Text>
             </View>
 
-            <Text style={styles.sectionTitle}>Consent</Text>
-            <Check label="The participant has given informed consent" checked={consented} onChange={setConsented} />
+            <Text style={styles.sectionTitle}>{t('newParticipant.consent')}</Text>
+            <Check label={t('newParticipant.participantHasGivenInformedConsent')} checked={consented} onChange={setConsented} />
             <Field
-              label="Date consent was given (YYYY-MM-DD)"
+              label={t('newParticipant.dateConsentWasGivenYyyy')}
               value={consentDate}
               onChangeText={setConsentDate}
               autoCapitalize="none"
               autoCorrect={false}
               inputMode="numeric"
             />
-            <Check label="They agreed to be audio-recorded" checked={recordingConsent} onChange={setRecordingConsent} />
+            <Check label={t('newParticipant.theyAgreedBeAudioRecorded')} checked={recordingConsent} onChange={setRecordingConsent} />
             <Field
-              label="How consent was given (optional)"
+              label={t('newParticipant.howConsentWasGivenOptional')}
               value={note}
               onChangeText={setNote}
-              placeholder="For example: signed form, verbal on tape"
+              placeholder={t('newParticipant.exampleSignedFormVerbalTape')}
             />
-            {problem && <ProblemBox problem={{ title: "Can't add this participant yet", detail: problem }} testID="participant-problem" />}
+            {problem && <ProblemBox problem={{ title: t('newParticipant.canTAddThisParticipant'), detail: problem }} testID="participant-problem" />}
             <Pressable
               style={styles.button}
               onPress={() => void save()}
               disabled={saving || !code}
               accessibilityRole="button"
-              accessibilityLabel="Save participant"
+              accessibilityLabel={t('newParticipant.saveParticipant')}
               accessibilityState={{ busy: saving, disabled: saving || !code }}
             >
-              {saving ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>Save participant</Text>}
+              {saving ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>{t('newParticipant.saveParticipant')}</Text>}
             </Pressable>
           </>
         )}

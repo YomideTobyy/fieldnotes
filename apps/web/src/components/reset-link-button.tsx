@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { useT } from '../i18n/client';
 
 export type ResetLinkResult = { ok: true; url: string; expiresAt: string } | { ok: false; message: string };
 
@@ -10,12 +11,13 @@ export type ResetLinkResult = { ok: true; url: string; expiresAt: string } | { o
  * for 24 hours; making a new one stops the old one.
  */
 export function ResetLinkButton({ who, run }: { who: string; run: () => Promise<ResetLinkResult> }) {
+  const t = useT();
   const [pending, startTransition] = useTransition();
   const [result, setResult] = useState<ResetLinkResult | null>(null);
   const [copied, setCopied] = useState(false);
 
   const make = () => {
-    if (!window.confirm(`Make a one-time link for ${who} to choose a new password? It is recorded that you made it, and ${who} will see that.`)) {
+    if (!window.confirm(t('team.makeOneTimeLinkWho', { who }))) {
       return;
     }
     setCopied(false);
@@ -25,7 +27,7 @@ export function ResetLinkButton({ who, run }: { who: string; run: () => Promise<
   return (
     <div className="reset-link">
       <button className="button secondary" type="button" onClick={make} disabled={pending}>
-        {pending ? 'Making a link...' : 'Reset link'}
+        {pending ? t('team.makingLink') : t('team.resetLink')}
       </button>
       {result && !result.ok && (
         <p className="notice error inline-notice" role="alert">
@@ -34,7 +36,7 @@ export function ResetLinkButton({ who, run }: { who: string; run: () => Promise<
       )}
       {result?.ok && (
         <div className="notice info" role="status" data-testid="reset-link">
-          <label htmlFor={`link-${who}`}>{`Password reset link for ${who}`}</label>
+          <label htmlFor={`link-${who}`}>{t('team.passwordResetLinkWho', { who })}</label>
           <div className="with-button">
             <input id={`link-${who}`} className="mono" readOnly value={result.url} onFocus={(e) => e.currentTarget.select()} />
             <button
@@ -42,11 +44,11 @@ export function ResetLinkButton({ who, run }: { who: string; run: () => Promise<
               type="button"
               onClick={() => void navigator.clipboard?.writeText(result.url).then(() => setCopied(true))}
             >
-              {copied ? 'Copied' : 'Copy'}
+              {copied ? t('team.copied') : t('team.copy')}
             </button>
           </div>
           <p className="muted">
-            {`Shown only now. Send it to ${who} yourself (for example by WhatsApp). It works once, until ${new Date(result.expiresAt).toLocaleString()}. Opening it, they choose a new password, and they are signed out everywhere.`}
+            {t('team.shownOnlyNowSendWho', { who, value: t.when(result.expiresAt) })}
           </p>
         </div>
       )}

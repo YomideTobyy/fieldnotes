@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ApiClient } from './api';
 import { loginPageUrl } from './auth-flow';
 import type { SessionStore } from './session-store';
+import { english, type T } from '../i18n/translate';
 
 // Interview recordings in the dashboard (Phase 6): playing one, downloading
 // one, or downloading all of an interview's as a zip. The browser never calls
@@ -11,7 +12,7 @@ import type { SessionStore } from './session-store';
 // both ways, so the player can jump to any point. The API decides who may
 // listen (the project's research leads, and the interviewer).
 
-type Deps = { api: ApiClient; store: SessionStore };
+type Deps = { api: ApiClient; store: SessionStore; t?: T };
 
 const plain = (status: number, text: string) =>
   new Response(text, { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
@@ -67,11 +68,11 @@ export async function proxyRecordingAudio(
   range: string | null,
   downloadName: string | null = null,
 ): Promise<Response> {
-  if (!isId(projectId) || !isId(recordingId)) return plain(404, 'Recording not found.');
+  if (!isId(projectId) || !isId(recordingId)) return plain(404, (deps.t ?? english)('downloads.recordingNotFound'));
   return proxy(deps, sessionId, `/projects/${projectId}/recordings/${recordingId}/audio`, {
     range,
     downloadName,
-    refusal: 'This recording cannot be played.',
+    refusal: (deps.t ?? english)('downloads.recordingRefused'),
     passOn: ['content-length', 'content-range', 'accept-ranges'],
   });
 }
@@ -83,9 +84,9 @@ export async function proxyInterviewZip(
   projectId: string,
   interviewId: string,
 ): Promise<Response> {
-  if (!isId(projectId) || !isId(interviewId)) return plain(404, 'Interview not found.');
+  if (!isId(projectId) || !isId(interviewId)) return plain(404, (deps.t ?? english)('downloads.interviewNotFound'));
   return proxy(deps, sessionId, `/projects/${projectId}/interviews/${interviewId}/recordings.zip`, {
-    refusal: 'The recordings of this interview cannot be downloaded.',
+    refusal: (deps.t ?? english)('downloads.recordingsRefused'),
     passOn: ['content-disposition'],
   });
 }
@@ -97,9 +98,9 @@ export async function proxyTranscriptText(
   projectId: string,
   interviewId: string,
 ): Promise<Response> {
-  if (!isId(projectId) || !isId(interviewId)) return plain(404, 'Interview not found.');
+  if (!isId(projectId) || !isId(interviewId)) return plain(404, (deps.t ?? english)('downloads.interviewNotFound'));
   return proxy(deps, sessionId, `/projects/${projectId}/interviews/${interviewId}/transcript.txt`, {
-    refusal: 'This transcript cannot be downloaded.',
+    refusal: (deps.t ?? english)('downloads.transcriptRefused'),
     passOn: ['content-disposition'],
   });
 }

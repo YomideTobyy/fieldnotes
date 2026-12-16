@@ -3,12 +3,14 @@ import { ConfigService } from '@nestjs/config';
 import {
   CSV_EXPORT_JOB,
   DEFAULT_JOB_OPTIONS,
+  EMAIL_CHANGE_JOB,
   EMAIL_JOB_OPTIONS,
   PASSWORD_RESET_EMAIL_JOB,
   QUEUES,
   TEST_EMAIL_JOB,
   THEME_ANALYSIS_JOB,
   type CsvExportJob,
+  type EmailChangeJob,
   type PasswordResetEmailJob,
   type TestEmailJob,
   type ThemeAnalysisJob,
@@ -82,6 +84,12 @@ export class JobQueues implements OnModuleDestroy {
   addTestEmail(userId: string): Promise<void> {
     const data: TestEmailJob = { userId };
     return this.addWithin(this.email.add(TEST_EMAIL_JOB, data, EMAIL_JOB_OPTIONS));
+  }
+
+  /** Phase 10: one of the emails of an email change. Only the change's id goes in the job. */
+  addEmailChange(changeId: string, email: EmailChangeJob['email']): Promise<void> {
+    const data: EmailChangeJob = { changeId, email };
+    return this.addWithin(this.email.add(EMAIL_CHANGE_JOB, data, EMAIL_JOB_OPTIONS));
   }
 
   /**

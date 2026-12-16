@@ -1,22 +1,23 @@
 import { requireUser } from '../../../../lib/server';
 import { NewProjectForm } from './new-project-form';
+import { getT } from '../../../../i18n/server';
 
 export default async function NewProjectPage() {
+  const t = await getT();
   const { user } = await requireUser();
   return (
     <>
-      <h1>Create a project</h1>
+      <h1>{t('projects.createProject2')}</h1>
       {user.canCreateProjects ? (
         <>
           <p className="muted">
-            A project holds one study: its forms, its team and its data, kept apart from every other project on this
-            server. You become its research lead.
+            {t('projects.projectHoldsOneStudyIts')}
           </p>
           <NewProjectForm />
         </>
       ) : (
         <p className="notice info" role="status">
-          Starting new projects is turned off on this server. Ask the person who runs it, or join a project with its code.
+          {t('projects.startingNewProjectsTurnedOff')}
         </p>
       )}
     </>

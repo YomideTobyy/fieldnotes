@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resetLinkUrl, resetTokenSchema, tokenFromResetHash } from './auth';
+import { resetLinkUrl, resetTokenSchema, tokenFromResetHash } from './auth.js';
 
 const token = 'A'.repeat(20) + '-_' + 'b9'.repeat(10) + 'z';
 

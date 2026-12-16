@@ -1,6 +1,14 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { ChangePasswordInput, PublicUser, SignedOutElsewhere } from '@fieldnotes/shared';
+import {
+  DEFAULT_PREFERENCES,
+  readPreferences,
+  type ChangePasswordInput,
+  type Preferences,
+  type PublicUser,
+  type SignedOutElsewhere,
+  type UpdatePreferencesInput,
+} from '@fieldnotes/shared';
 import { RateLimiter } from '../auth/rate-limiter.service.js';
 import { SessionsService } from '../auth/sessions.service.js';
 import type { Env } from '../config/env.js';
@@ -36,6 +44,21 @@ export class MeService {
       select: publicUserSelect,
     });
     return toPublicUser(updated);
+  }
+
+  /** How you like things shown (Phase 10): shared by the dashboard and the app. No row yet: the defaults. */
+  async preferences(userId: string): Promise<Preferences> {
+    const row = await this.prisma.userPreferences.findUnique({ where: { userId } });
+    return row ? readPreferences(row) : { ...DEFAULT_PREFERENCES };
+  }
+
+  async updatePreferences(userId: string, changes: UpdatePreferencesInput): Promise<Preferences> {
+    const row = await this.prisma.userPreferences.upsert({
+      where: { userId },
+      create: { userId, ...changes },
+      update: changes,
+    });
+    return readPreferences(row);
   }
 
   /**
@@ -80,6 +103,8 @@ export class MeService {
       const signedOut = await this.sessions.revokeOthersForUser(user.id, sessionId, 'password_changed', tx);
       // Reset links made for this account before stop working (Phase 9 review).
       await tx.passwordResetToken.deleteMany({ where: { userId: user.id, usedAt: null } });
+      // And so does an email change still waiting: whoever asked for it knew the old password (Phase 10).
+      await tx.emailChange.deleteMany({ where: { userId: user.id, usedAt: null } });
       return { signedOut };
     });
   }

@@ -1,7 +1,6 @@
-import { formatJoinCode, PROJECT_ROLE_LABELS, type ProjectMember } from '@fieldnotes/shared';
+import { formatJoinCode, type ProjectMember } from '@fieldnotes/shared';
 import { ActionButton } from '../../../../../components/action-button';
 import { ResetLinkButton } from '../../../../../components/reset-link-button';
-import { when } from '../../../../../lib/format';
 import { webEnv } from '../../../../../lib/env';
 import { load, requireLead } from '../../../../../lib/server';
 import { PrefixForm } from './prefix-form';
@@ -12,9 +11,12 @@ import {
   setMemberRoleAction,
   turnOffJoinCodeAction,
 } from '../../actions';
+import { getT } from '../../../../../i18n/server';
+import { ROLE } from '../../../../../i18n/labels';
 
 /** A project's people, and the join code field workers use to join it (research leads only). */
 export default async function TeamPage({ params }: { params: Promise<{ projectId: string }> }) {
+  const t = await getT();
   const { projectId } = await params;
   const { user, accessToken, project } = await requireLead(projectId);
   const members = await load<ProjectMember[]>(`/projects/${project.id}/members`, accessToken);
@@ -23,47 +25,45 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
 
   return (
     <>
-      <h2>Team</h2>
+      <h2>{t('team.team')}</h2>
       <section className="card" aria-labelledby="join-code-heading">
-        <h3 id="join-code-heading">Join code</h3>
+        <h3 id="join-code-heading">{t('team.joinCode')}</h3>
         {project.joinCode ? (
           <>
-            <p>Field workers type this code in the mobile app (Join a project) to join this project:</p>
+            <p>{t('team.fieldWorkersTypeThisCode')}</p>
             <p className="join-code" data-testid="join-code">
               {formatJoinCode(project.joinCode)}
             </p>
             {publicApiUrl && (
               <p data-testid="server-address">
-                {'In the app’s "Server address" box they type: '}
+                {`${t('team.appSServerAddressBox')} `}
                 <strong className="code">{publicApiUrl}</strong>
               </p>
             )}
             <p className="muted">
-              Share it with your field team only: anyone with the code can join as a field worker. A new code stops the
-              old one from working; people who already joined stay.{' '}
-              {project.joinCodeCreatedAt && `Made ${when(project.joinCodeCreatedAt)} (UTC).`}
+              {t('team.shareYourFieldTeamOnly')}
+              {project.joinCodeCreatedAt && ` ${t('team.joinCodeMade', { when: t.when(project.joinCodeCreatedAt) })}`}
             </p>
             <ActionButton
-              label="New code"
-              busyLabel="Making a new code..."
-              confirmText="Make a new code? The current one stops working at once."
+              label={t('team.newCode')}
+              busyLabel={t('team.makingNewCode')}
+              confirmText={t('team.makeNewCodeCurrentOne')}
               run={replaceJoinCodeAction.bind(null, project.id)}
             />{' '}
             <ActionButton
-              label="Turn off joining"
-              busyLabel="Turning off..."
+              label={t('team.turnOffJoining')}
+              busyLabel={t('team.turningOff')}
               secondary
-              confirmText="Turn off joining by code? Nobody can join this project until you turn it on again."
+              confirmText={t('team.turnOffJoiningByCode')}
               run={turnOffJoinCodeAction.bind(null, project.id)}
             />
           </>
         ) : (
           <>
             <p className="muted" data-testid="join-code-off">
-              Joining by code is off. Turn it on to get a code your field team can use to join this project in the mobile
-              app.
+              {t('team.joiningByCodeOffTurn')}
             </p>
-            <ActionButton label="Turn on joining" busyLabel="Turning on..." run={replaceJoinCodeAction.bind(null, project.id)} />
+            <ActionButton label={t('team.turnJoining')} busyLabel={t('team.turning')} run={replaceJoinCodeAction.bind(null, project.id)} />
           </>
         )}
       </section>
@@ -72,13 +72,13 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
         <table>
           <thead>
             <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Email</th>
-              <th scope="col">Role</th>
-              <th scope="col">Participant prefix</th>
-              <th scope="col">Joined (UTC)</th>
+              <th scope="col">{t('team.name')}</th>
+              <th scope="col">{t('team.email')}</th>
+              <th scope="col">{t('team.role')}</th>
+              <th scope="col">{t('team.participantPrefix')}</th>
+              <th scope="col">{t('team.joined')}</th>
               <th scope="col">
-                <span className="sr-only">Change</span>
+                <span className="sr-only">{t('team.change')}</span>
               </th>
             </tr>
           </thead>
@@ -89,36 +89,36 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
                 <tr key={m.userId} data-testid="member-row">
                   <td>
                     {m.name}
-                    {m.userId === user.id && <span className="muted"> (you)</span>}
-                    {!m.isActive && <span className="badge failed"> deactivated</span>}
+                    {m.userId === user.id && <span className="muted">{' '}{t('team.you')}</span>}
+                    {!m.isActive && <span className="badge failed">{' '}{t('team.deactivated')}</span>}
                   </td>
                   <td>{m.email}</td>
-                  <td>{PROJECT_ROLE_LABELS[m.role]}</td>
+                  <td>{t(ROLE[m.role])}</td>
                   <td>
                     <PrefixForm projectId={project.id} userId={m.userId} name={m.name} prefix={m.participantPrefix} />
                   </td>
-                  <td>{when(m.joinedAt)}</td>
+                  <td>{t.when(m.joinedAt)}</td>
                   <td className="actions">
                     {lastLead ? (
-                      <span className="muted">The only research lead</span>
+                      <span className="muted">{t('team.onlyResearchLead')}</span>
                     ) : (
                       <>
                         <ActionButton
-                          label={m.role === 'OWNER' ? 'Make field worker' : 'Make research lead'}
-                          busyLabel="Changing..."
+                          label={m.role === 'OWNER' ? t('team.makeFieldWorker') : t('team.makeResearchLead')}
+                          busyLabel={t('team.changing')}
                           secondary
                           confirmText={
                             m.role === 'OWNER'
-                              ? `Make ${m.name} a field worker? They can no longer manage this project.`
-                              : `Make ${m.name} a research lead? They can manage forms, people and all submissions.`
+                              ? t('team.makeNameFieldWorkerThey', { name: m.name })
+                              : t('team.makeNameResearchLeadThey', { name: m.name })
                           }
                           run={setMemberRoleAction.bind(null, project.id, m.userId, m.role === 'OWNER' ? 'COLLECTOR' : 'OWNER')}
                         />{' '}
                         <ActionButton
-                          label="Remove"
-                          busyLabel="Removing..."
+                          label={t('team.remove')}
+                          busyLabel={t('team.removing')}
                           secondary
-                          confirmText={`Remove ${m.name} from ${project.name}? They lose access at once (their submissions stay). If joining by code is on, the code is replaced so they can't rejoin with it: share the new one with your team.`}
+                          confirmText={t('team.removeNameFromName2They', { name: m.name, name2: project.name })}
                           run={removeMemberAction.bind(null, project.id, m.userId)}
                         />
                         {m.role === 'COLLECTOR' && m.isActive && m.userId !== user.id && (
@@ -134,15 +134,10 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
         </table>
       </div>
       <p className="muted">
-        Research leads manage forms, people and the join code, and see every submission. Field workers collect
-        interviews with the mobile app and see only their own. A participant prefix (e.g. TO) lets someone add
-        participants in the app, numbered TO-001, TO-002...: give each person collecting data their own.
+        {t('team.researchLeadsManageFormsPeople')}
       </p>
       <p className="muted">
-        Forgotten password? <strong>Reset link</strong> makes a one-time link for a field worker to choose a new
-        password; you send it to them yourself. It works only for people whose every project you lead, and never for
-        research leads: they can use email recovery ("Forgot password?") if this server has it. The platform owner
-        can't make links or set passwords; with email on, they can only have the reset email sent to the person.
+        {t.rich('team.forgottenPasswordResetLinkMakes', {}, { b: (text) => <strong>{text}</strong> })}
       </p>
     </>
   );

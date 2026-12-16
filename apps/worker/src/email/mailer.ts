@@ -7,6 +7,18 @@ export interface Mailer {
 }
 
 /**
+ * What went wrong, without the mail server's own words: those often repeat the
+ * recipient's address ("550 <name@example.com> unknown"), and this ends up in
+ * the log and in Redis. The codes are enough to find the problem.
+ */
+export function describeMailError(error: unknown): string {
+  const { code, responseCode } = (error ?? {}) as { code?: unknown; responseCode?: unknown };
+  const parts = [typeof code === 'string' && /^[A-Z_]{2,40}$/.test(code) ? code : null, typeof responseCode === 'number' ? `SMTP ${responseCode}` : null];
+  const known = parts.filter((part) => part !== null).join(', ');
+  return `The email could not be sent (${known || 'unknown reason'}). Check the SMTP_ settings and the mail service.`;
+}
+
+/**
  * The real mailer, over SMTP (nodemailer). Port 465 uses TLS from the start;
  * any other port must upgrade to TLS (STARTTLS) in production, so passwords
  * and reset links never travel unencrypted.
@@ -25,7 +37,9 @@ export function smtpMailer(settings: EmailSettings, production: boolean): Mailer
   });
   return {
     async send({ to, subject, text }) {
-      await transport.sendMail({ from: settings.from, to, subject, text });
+      await transport.sendMail({ from: settings.from, to, subject, text }).catch((error: unknown) => {
+        throw new Error(describeMailError(error));
+      });
     },
   };
 }

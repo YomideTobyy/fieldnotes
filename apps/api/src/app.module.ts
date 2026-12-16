@@ -3,8 +3,10 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER } from '@nestjs/core';
 import { AdminModule } from './admin/admin.module.js';
+import { AiModule } from './ai/ai.module.js';
 import { AnalysesModule } from './analyses/analyses.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { EmailChangeModule } from './email-change/email-change.module.js';
 import { ExportsModule } from './exports/exports.module.js';
 import { MalformedJsonFilter } from './common/malformed-json.filter.js';
 import { TooManyRequestsFilter } from './common/too-many-requests.filter.js';
@@ -41,7 +43,9 @@ import { UsersModule } from './users/users.module.js';
     ParticipantsModule,
     MeModule,
     PasswordResetModule,
+    EmailChangeModule,
     AdminModule,
+    AiModule,
     FormsModule,
     SyncModule,
     SubmissionsModule,

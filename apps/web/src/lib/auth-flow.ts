@@ -1,6 +1,7 @@
 import { loginSchema, registerSchema } from '@fieldnotes/shared';
 import { ApiUnavailableError, type ApiClient } from './api';
 import type { SessionStore } from './session-store';
+import { english, type Key, type T } from '../i18n/translate';
 
 // Signing in and out, as plain functions (the route handlers in app/auth are
 // thin wrappers), so they can be tested without running Next.js.
@@ -18,19 +19,19 @@ export function sessionCookieOptions(secure: boolean) {
 
 /** What the login page says for each error code (only these are ever shown). */
 export const LOGIN_ERRORS = {
-  invalid: 'Wrong email or password.',
+  invalid: 'login.wrongEmailOrPassword',
   // Creating an account (the sign-up page shows these):
-  email_taken: 'An account with this email already exists. Sign in instead.',
-  details: 'Check the details: a valid email, your name, and a password of at least 8 characters.',
-  rate_limited: 'Too many attempts. Please wait a few minutes and try again.',
-  unavailable: 'The FieldNotes server is not reachable. Please try again shortly.',
-  expired: 'Your session has ended. Please sign in again.',
-  signed_out: 'You have signed out.',
-} as const;
+  email_taken: 'login.emailTaken',
+  details: 'login.checkDetails',
+  rate_limited: 'login.tooManyAttempts',
+  unavailable: 'login.serverNotReachable',
+  expired: 'login.sessionEnded',
+  signed_out: 'login.signedOut',
+} as const satisfies Record<string, Key>;
 export type LoginError = keyof typeof LOGIN_ERRORS;
 
-export function loginMessage(code: unknown): string | null {
-  return typeof code === 'string' && Object.hasOwn(LOGIN_ERRORS, code) ? LOGIN_ERRORS[code as LoginError] : null;
+export function loginMessage(code: unknown, t: T = english): string | null {
+  return typeof code === 'string' && Object.hasOwn(LOGIN_ERRORS, code) ? t(LOGIN_ERRORS[code as LoginError]) : null;
 }
 
 /**

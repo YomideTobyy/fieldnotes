@@ -15,8 +15,9 @@
   color-scheme: light;
 }
 
+/* The theme is a preference (<html data-theme>): "system" follows the device. Keep both dark lists the same. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #141816;
     --surface: #1c211e;
     --text: #e7ebe8;
@@ -32,6 +33,30 @@
   }
 }
 
+:root[data-theme='dark'] {
+  --bg: #141816;
+  --surface: #1c211e;
+  --text: #e7ebe8;
+  --muted: #9aa69f;
+  --border: #2f3632;
+  --accent: #6fbf95;
+  --accent-text: #0f1a14;
+  --danger-bg: #3a1d1d;
+  --danger-text: #f3b5b5;
+  --info-bg: #1d3328;
+  --info-text: #b8e0c9;
+  color-scheme: dark;
+}
+
+/* Text size is a preference too: every size below is in rem, so this scales them all. */
+:root[data-text-size='large'] {
+  font-size: 115%;
+}
+
+:root[data-text-size='extra_large'] {
+  font-size: 130%;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -40,7 +65,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font: 1rem/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 a {
@@ -779,4 +804,14 @@ fieldset.kind label {
 }
 .reset-link input {
   min-width: 18rem;
+}
+
+/* Sections that stay closed until opened (Accounts page). */
+details.card > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+details.card[open] > summary {
+  margin-bottom: 0.75rem;
 }

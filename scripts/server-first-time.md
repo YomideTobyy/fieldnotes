@@ -267,6 +267,31 @@ the end prints `Password recovery by email: on` or `OFF`.
 Phase 9g needs nothing extra: `PLATFORM_OWNER_EMAIL` is already required. A
 reset link you (the platform owner) made before updating stops working.
 
+### Updating to Phase 10 (preferences, email change, AI switches)
+
+No new setting is needed. Run the normal update:
+
+```bash
+cd /opt/fieldnotes
+./scripts/deploy.sh
+```
+
+It backs up, applies one migration (it only adds tables) and restarts.
+
+**AI themes are off afterwards, for every project**, even with a key in
+`.env.production`. To use them:
+
+1. You (platform owner): **Accounts**, open **AI themes**, press **Turn on AI
+   themes**. If the button is grey, no key is set: the page names the setting.
+   The same section has the daily limit (5 analyses per project in 24 hours).
+2. Each project's research lead: the project's **Settings**, **AI themes**:
+   read and tick the confirmation about consent and ethics, then turn it on.
+   Who did it, and when, is kept for every project member to see.
+
+If you change your own email address on the Account page, also change
+`PLATFORM_OWNER_EMAIL` in `.env.production` to the new one and run
+`./scripts/deploy.sh` again. Otherwise the script below looks for the old one.
+
 ## If you forget your own password (platform owner)
 
 Nobody can reset the platform owner's password from the dashboard, so there

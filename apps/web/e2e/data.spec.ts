@@ -54,5 +54,7 @@ test('submissions, a CSV export, and the AI preview', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Preview: Notes' })).toBeVisible();
   await expect(page.getByTestId('redacted').first()).toHaveText('The tap is far, call [PHONE]');
   await expect(page.getByText('Removed in these answers: 1 phone number.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Run the analysis' })).toBeVisible();
+  // AI themes are off on a new server (settings.spec.ts turns them on and off).
+  await expect(page.getByRole('button', { name: 'Run the analysis' })).toBeDisabled();
+  await expect(page.getByTestId('ai-blocked')).toContainText('turned off on this server');
 });

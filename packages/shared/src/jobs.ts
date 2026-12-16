@@ -96,6 +96,21 @@ export const TEST_EMAIL_JOB = 'test-email';
 export const testEmailJobSchema = z.strictObject({ userId: z.uuid() });
 export type TestEmailJob = z.infer<typeof testEmailJobSchema>;
 
+/**
+ * Phase 10: the emails of an email change. The job names the change only (the
+ * addresses are read from the database, the link's token is made in the
+ * worker), and each email is its own job, so a retry never repeats another.
+ *   confirm: the link, to the NEW address;
+ *   notice:  "someone asked to change the address", to the OLD address;
+ *   changed: "the address was changed", to the OLD address.
+ */
+export const EMAIL_CHANGE_JOB = 'email-change';
+export const emailChangeJobSchema = z.strictObject({
+  changeId: z.uuid(),
+  email: z.enum(['link', 'changed']),
+});
+export type EmailChangeJob = z.infer<typeof emailChangeJobSchema>;
+
 /** Email jobs: retried twice; finished ones are not kept. */
 export const EMAIL_JOB_OPTIONS = {
   attempts: 3,

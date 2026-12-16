@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { PrismaClient, prismaClientOptions } from '@fieldnotes/db';
 import { tokenFromResetHash } from '@fieldnotes/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Mailer } from '../src/email/mailer.js';
+import { describeMailError, type Mailer } from '../src/email/mailer.js';
 import { validateWorkerEnv } from '../src/env.js';
 import type { JobContext } from '../src/job-handler.js';
 import { passwordResetEmailJob, testEmailJob } from '../src/jobs/email.js';
@@ -101,6 +101,32 @@ describe('password recovery emails (worker)', () => {
     expect(await passwordResetEmailJob(deps()).run({ userId: randomUUID() }, context)).toEqual({ sent: false });
     expect(sent).toEqual([]);
     expect(await db.passwordResetToken.count({ where: { userId: off.id } })).toBe(0);
+  });
+
+  // Phase 10 review: otherwise a working link could reach the address just left behind.
+  it('an address that changes at the same moment: the link goes to the new one', async () => {
+    const user = await account();
+    const moved = `moved-${randomUUID().slice(0, 8)}@example.com`;
+    sent.length = 0;
+    let running!: Promise<unknown>;
+    await db.$transaction(async (tx) => {
+      // The change has the account's lock and isn't finished yet.
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${user.id}::uuid FOR UPDATE`;
+      await tx.user.update({ where: { id: user.id }, data: { email: moved } });
+      running = passwordResetEmailJob(deps()).run({ userId: user.id }, context);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await tx.passwordResetToken.deleteMany({ where: { userId: user.id } });
+    });
+    await running;
+    expect(sent.map((m) => m.to)).toEqual([moved]);
+  });
+
+  it("a mail server's error is described without its text, which often repeats the address", () => {
+    const refused = Object.assign(new Error('550 5.1.1 <someone@example.com> unknown'), { code: 'EENVELOPE', responseCode: 550, response: '550 <someone@example.com>' });
+    expect(describeMailError(refused)).toMatch(/\(EENVELOPE, SMTP 550\)/);
+    expect(describeMailError(refused)).not.toContain('someone');
+    expect(describeMailError(new Error('someone@example.com'))).toMatch(/unknown reason/);
+    expect(describeMailError(null)).toMatch(/unknown reason/);
   });
 
   it('a failed send is retried (the job throws), and the test email goes to the owner', async () => {

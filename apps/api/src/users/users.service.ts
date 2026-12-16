@@ -119,6 +119,8 @@ export class UsersService {
       await this.sessions.revokeAllForUser(id, 'user_deactivated', tx);
       // Waiting reset links stop working too, also after a later reactivation.
       await tx.passwordResetToken.deleteMany({ where: { userId: id, usedAt: null } });
+      // ...and so does a waiting email change.
+      await tx.emailChange.deleteMany({ where: { userId: id, usedAt: null } });
       return toPublicUser(user);
     });
   }

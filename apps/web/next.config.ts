@@ -12,6 +12,10 @@ if (existsSync(rootEnv)) {
   process.loadEnvFile(rootEnv);
 }
 
+// No usage data for Vercel either (Phase 10: private by default): Next.js
+// reads this after loading this file. The Docker image sets it as well.
+process.env.NEXT_TELEMETRY_DISABLED ??= '1';
+
 const config: NextConfig = {
   reactStrictMode: true,
   // The Docker image (Dockerfile) sets NEXT_OUTPUT_STANDALONE=1: Next.js then

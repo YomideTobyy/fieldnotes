@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ApiClient } from './api';
 import { loginPageUrl } from './auth-flow';
 import type { SessionStore } from './session-store';
+import { english, type T } from '../i18n/translate';
 
 // Downloading an export through the web server: the browser never calls the
 // API, so this checks the session, asks the API for the file with the
@@ -19,13 +20,13 @@ function plain(status: number, text: string) {
 }
 
 export async function proxyExportDownload(
-  deps: { api: ApiClient; store: SessionStore },
+  deps: { api: ApiClient; store: SessionStore; t?: T },
   sessionId: string | undefined,
   projectId: string,
   exportId: string,
 ): Promise<Response> {
   if (!z.uuid().safeParse(exportId).success || !z.uuid().safeParse(projectId).success) {
-    return plain(404, 'Export not found.');
+    return plain(404, (deps.t ?? english)('downloads.exportNotFound'));
   }
   if (!sessionId) return loginRedirect('expired');
   const token = await deps.store.accessToken(sessionId);
@@ -39,7 +40,7 @@ export async function proxyExportDownload(
   if (!upstream.ok) {
     // 404, 409 (not ready / failed), 410 (expired): pass on the API's message.
     const body = (await upstream.json().catch(() => null)) as { message?: unknown } | null;
-    const message = typeof body?.message === 'string' ? body.message : 'This export cannot be downloaded.';
+    const message = typeof body?.message === 'string' ? body.message : (deps.t ?? english)('downloads.exportRefused');
     return plain(upstream.status >= 500 ? 502 : upstream.status, message);
   }
 

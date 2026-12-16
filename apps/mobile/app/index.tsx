@@ -1,4 +1,3 @@
-import { PROJECT_ROLE_LABELS } from '@fieldnotes/shared';
 import { Link, Redirect } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
@@ -8,59 +7,56 @@ import { useForms, type FormsStatus } from '../src/forms/forms-context';
 import { KEEP_SENT_DAYS, type Interview } from '../src/interviews/interview-store';
 import { useInterviews, type FieldworkSummary, type SendStatus } from '../src/interviews/interviews-context';
 import { usePalette, useStyles } from '../src/ui/theme';
-
-/** "24 Nov, 10:32" in the phone's own time zone. */
-function shortTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-}
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+import { t } from '../src/i18n';
+import { ROLE } from '../src/i18n/labels';
 
 function formsText(status: FormsStatus, syncedAt: string | null): string {
-  const since = syncedAt ? `Forms downloaded ${shortTime(syncedAt)}.` : 'No forms downloaded yet.';
+  const since = syncedAt ? t('home.formsDownloadedSyncedat', { syncedAt: t.when(syncedAt) }) : t('home.noFormsDownloadedYet');
   switch (status.kind) {
     case 'updating':
-      return 'Checking for new forms...';
+      return t('home.checkingNewForms');
     case 'updated':
       return status.added === 0
-        ? `Up to date (checked ${syncedAt ? shortTime(syncedAt) : 'now'}).`
-        : `${plural(status.added, 'new form version', 'new form versions')} downloaded.`;
+        ? syncedAt
+          ? t('home.upToDateSince', { when: t.when(syncedAt) })
+          : t('home.upToDateNow')
+        : t('home.newFormsDownloaded', { count: status.added });
     case 'offline':
-      return `Offline: can't reach the server. ${since} They work without a connection.`;
+      return t('home.offlineCanTReachServer', { since });
     case 'error':
-      return `Couldn't check for new forms (${status.message}). ${since}`;
+      return t('home.couldnTCheckNewForms', { message: status.message, since });
     default:
       return since;
   }
 }
 
 function sendText(queued: number, status: SendStatus): string {
-  const waiting = plural(queued, 'finished interview', 'finished interviews');
-  if (status.kind === 'sending') return queued > 0 ? `Sending ${waiting}...` : 'Sending...';
+  const waiting = t('labels.finishedInterviews', { count: queued });
+  if (status.kind === 'sending') return queued > 0 ? t('home.sendingWaiting', { waiting }) : t('home.sending');
   if (queued === 0) {
     return status.kind === 'done' && status.sent > 0
-      ? `All sent: ${plural(status.sent, 'interview', 'interviews')} just now.`
-      : 'Nothing waiting to send.';
+      ? t('home.allSentSentJustNow', { sent: t('labels.interviews', { count: status.sent }) })
+      : t('home.nothingWaitingSend');
   }
   switch (status.kind) {
     case 'offline':
-      return `${waiting} waiting to send. Offline: they are safe on this phone and will be sent when there's a connection.`;
+      return t('home.waitingWaitingSendOfflineThey', { waiting });
     case 'error':
-      return `${waiting} waiting to send. Couldn't send: ${status.message}`;
+      return t('home.waitingWaitingSendCouldnT', { waiting, message: status.message });
     default:
-      return `${waiting} waiting to send.`;
+      return t('home.waitingWaitingSend', { waiting });
   }
 }
 
 /** Participants, recorded interviews and audio waiting to send (Phase 6), or null when none. */
 function fieldworkText(f: FieldworkSummary): string | null {
   const parts = [
-    f.participantsWaiting > 0 ? plural(f.participantsWaiting, 'participant', 'participants') : null,
-    f.waiting > 0 ? plural(f.waiting, 'recorded interview', 'recorded interviews') : null,
-    f.audioWaiting > 0 ? plural(f.audioWaiting, 'audio recording', 'audio recordings') : null,
+    f.participantsWaiting > 0 ? t('labels.participants', { count: f.participantsWaiting }) : null,
+    f.waiting > 0 ? t('labels.recordedInterviews', { count: f.waiting }) : null,
+    f.audioWaiting > 0 ? t('labels.audioRecordings', { count: f.audioWaiting }) : null,
   ].filter(Boolean);
   if (parts.length === 0) return null;
-  return `Also waiting to send: ${parts.join(', ')}.`;
+  return t('home.alsoWaitingSendValue', { value: parts.join(', ') });
 }
 
 /** Home: interviews in progress and waiting to send, the forms, and who is signed in. */
@@ -107,20 +103,20 @@ export default function Home() {
         refreshControl={<RefreshControl refreshing={false} onRefresh={() => void refresh()} />}
       >
         <Text style={styles.title} accessibilityRole="header">
-          {`Hello, ${state.user.name}`}
+          {t('home.helloUsername', { userName: state.user.name })}
         </Text>
 
         {interviews.lastFinished && (
           <View style={styles.note} testID="finished-note">
             <Text style={styles.noteText}>
-              {`Interview finished: ${interviews.lastFinished}. It is saved on this phone and sent automatically.`}
+              {t('home.interviewFinishedLastfinishedSavedThis', { lastFinished: interviews.lastFinished })}
             </Text>
           </View>
         )}
 
         {/* Sending */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Sending</Text>
+          <Text style={styles.cardTitle}>{t('home.sending2')}</Text>
           <Text
             style={problemStatus(interviews.sendStatus.kind) && interviews.queued > 0 ? styles.warning : styles.muted}
             testID="send-status"
@@ -133,14 +129,14 @@ export default function Home() {
             </Text>
           )}
           {fieldwork.inProgress > 0 && (
-            <Text style={styles.muted}>{`${plural(fieldwork.inProgress, 'recorded interview', 'recorded interviews')} not finished (open the participant to continue).`}</Text>
+            <Text style={styles.muted}>{t('home.recordedNotFinished', { count: fieldwork.inProgress })}</Text>
           )}
           {fieldwork.rejected > 0 && (
-            <Text style={styles.warning}>{`${plural(fieldwork.rejected, 'recorded interview was', 'recorded interviews were')} not accepted by the server: ask your research lead.`}</Text>
+            <Text style={styles.warning}>{t('home.recordedRejected', { count: fieldwork.rejected })}</Text>
           )}
           {interviews.sent > 0 && (
             <Text style={styles.muted} testID="sent-count">
-              {`Sent from this phone (last ${KEEP_SENT_DAYS} days): ${interviews.sent}`}
+              {t('home.sentFromThisPhoneLast', { KEEP_SENT_DAYS, sent: interviews.sent })}
             </Text>
           )}
           {(interviews.queued > 0 || fieldworkWaiting) && (
@@ -149,33 +145,31 @@ export default function Home() {
               onPress={() => void interviews.sendNow()}
               disabled={sending}
               accessibilityRole="button"
-              accessibilityLabel="Send now"
+              accessibilityLabel={t('home.sendNow')}
               accessibilityState={{ busy: sending, disabled: sending }}
             >
-              {sending ? <ActivityIndicator color={palette.accent} /> : <Text style={styles.secondaryButtonText}>Send now</Text>}
+              {sending ? <ActivityIndicator color={palette.accent} /> : <Text style={styles.secondaryButtonText}>{t('home.sendNow')}</Text>}
             </Pressable>
           )}
         </View>
 
         {interviews.otherAccounts > 0 && (
           <Text style={styles.muted}>
-            {`${plural(interviews.otherAccounts, 'interview', 'interviews')} from another account on this phone ${
-              interviews.otherAccounts === 1 ? 'is' : 'are'
-            } waiting: they are sent when that account signs in again.`}
+            {t('home.otheraccountsFromAnotherAccountThis', { count: interviews.otherAccounts })}
           </Text>
         )}
 
         <InterviewList
-          title="Needs fixing"
-          hint="The server did not accept these. Open one to see why."
+          title={t('home.needsFixing')}
+          hint={t('home.serverDidNotAcceptThese')}
           items={interviews.rejected}
           testID="rejected-interview"
         />
-        <InterviewList title="Not finished" hint="Tap one to continue." items={interviews.drafts} testID="draft-interview" />
+        <InterviewList title={t('home.notFinished')} hint={t('home.tapOneContinue')} items={interviews.drafts} testID="draft-interview" />
 
         {/* Forms */}
         <Text style={styles.sectionTitle} accessibilityRole="header">
-          Start an interview
+          {t('home.startInterview')}
         </Text>
         <Text style={problemStatus(formsStatus.kind) ? styles.warning : styles.muted} testID="forms-status">
           {formsText(formsStatus, syncedAt)}
@@ -183,13 +177,12 @@ export default function Home() {
         {projects.length === 0 && !updating && (
           <View style={styles.note} testID="no-projects">
             <Text style={styles.noteText}>
-              You are not in any project yet. Ask your research lead for the project's join code, then tap "Join a
-              project".
+              {t('home.youNotAnyProjectYet')}
             </Text>
           </View>
         )}
         {projects.length > 0 && forms.length === 0 && !updating && (
-          <Text style={styles.muted}>No published forms in your projects yet. Connect, then tap "Update forms".</Text>
+          <Text style={styles.muted}>{t('home.noPublishedFormsYourProjects')}</Text>
         )}
         {/* Each project, with its forms (one account can be in several). */}
         {/* With a participant prefix, surveys and interviews are done with a
@@ -202,31 +195,31 @@ export default function Home() {
           return (
             <View key={project.id} style={{ gap: 8 }} testID="project-section">
               <Text style={styles.label} accessibilityRole="header" testID="project-heading">
-                {`${project.name} · ${PROJECT_ROLE_LABELS[project.role]}`}
+                {`${project.name} · ${t(ROLE[project.role])}`}
               </Text>
               <Link href={{ pathname: '/projects/[projectId]', params: { projectId: project.id } }} asChild>
                 <Pressable
                   style={withParticipants ? styles.button : styles.secondaryButton}
                   accessibilityRole="link"
-                  accessibilityLabel={`Participants in ${project.name}`}
+                  accessibilityLabel={t('home.participantsName', { name: project.name })}
                   testID="participants-link"
                 >
                   <Text style={withParticipants ? styles.buttonText : styles.secondaryButtonText}>
-                    {withParticipants ? 'Participants: surveys and interviews' : 'Participants'}
+                    {withParticipants ? t('home.participantsSurveysInterviews') : t('home.participants')}
                   </Text>
                 </Pressable>
               </Link>
               {withParticipants ? (
-                <Text style={styles.muted}>{`Add a participant (with their consent), then fill in surveys and record interviews with them. Your codes: ${project.participantPrefix}-001, ${project.participantPrefix}-002...`}</Text>
+                <Text style={styles.muted}>{t('home.addParticipantTheirConsentThen', { participantPrefix: project.participantPrefix })}</Text>
               ) : (
                 <>
-                  {surveys.length === 0 && <Text style={styles.muted}>No published surveys yet.</Text>}
+                  {surveys.length === 0 && <Text style={styles.muted}>{t('home.noPublishedSurveysYet')}</Text>}
                   {surveys.map((form) => (
                 <Link key={form.formId} href={{ pathname: '/forms/[versionId]', params: { versionId: form.versionId } }} asChild>
                   <Pressable style={styles.card} accessibilityRole="button" accessibilityLabel={form.title} testID="form-card">
                     <Text style={styles.cardTitle}>{form.title}</Text>
                     <Text style={styles.muted}>
-                      {`Version ${form.version} · ${plural(form.questionCount, 'question', 'questions')}`}
+                      {t('home.versionVersionQuestioncount', { version: form.version, questionCount: t('labels.questions', { count: form.questionCount }) })}
                     </Text>
                   </Pressable>
                 </Link>
@@ -237,13 +230,13 @@ export default function Home() {
           );
         })}
         <Link href="/join" asChild>
-          <Pressable style={styles.secondaryButton} accessibilityRole="link" accessibilityLabel="Join a project">
-            <Text style={styles.secondaryButtonText}>Join a project</Text>
+          <Pressable style={styles.secondaryButton} accessibilityRole="link" accessibilityLabel={t('home.joinProject')}>
+            <Text style={styles.secondaryButtonText}>{t('home.joinProject')}</Text>
           </Pressable>
         </Link>
         <Link href="/account" asChild>
-          <Pressable style={styles.secondaryButton} accessibilityRole="link" accessibilityLabel="Your account" testID="account-link">
-            <Text style={styles.secondaryButtonText}>Your account (name, password, devices)</Text>
+          <Pressable style={styles.secondaryButton} accessibilityRole="link" accessibilityLabel={t('home.yourAccount')} testID="account-link">
+            <Text style={styles.secondaryButtonText}>{t('home.yourAccountNamePasswordDevices')}</Text>
           </Pressable>
         </Link>
         <Pressable
@@ -251,39 +244,39 @@ export default function Home() {
           onPress={() => void update()}
           disabled={updating}
           accessibilityRole="button"
-          accessibilityLabel="Update forms"
+          accessibilityLabel={t('home.updateForms')}
           accessibilityState={{ busy: updating, disabled: updating }}
         >
-          {updating ? <ActivityIndicator color={palette.accent} /> : <Text style={styles.secondaryButtonText}>Update forms</Text>}
+          {updating ? <ActivityIndicator color={palette.accent} /> : <Text style={styles.secondaryButtonText}>{t('home.updateForms')}</Text>}
         </Pressable>
 
         {/* Account */}
         <View style={[styles.card, { marginTop: 24 }]}>
-          <Text style={styles.text} testID="signed-in-as">{`Signed in as ${state.user.email}`}</Text>
-          <Text style={styles.muted}>{`Server: ${state.serverUrl}`}</Text>
+          <Text style={styles.text} testID="signed-in-as">{t('home.signedAsEmail', { email: state.user.email })}</Text>
+          <Text style={styles.muted}>{t('home.serverServerurl', { serverUrl: state.serverUrl })}</Text>
         </View>
         {confirmSignOut ? (
           <View style={styles.errorBox} testID="confirm-sign-out">
-            <Text style={styles.errorTitle}>{`${plural(unsent, 'interview is', 'interviews are')} not sent yet`}</Text>
+            <Text style={styles.errorTitle}>{t('home.notSentYet', { count: unsent })}</Text>
             <Text style={styles.errorText}>
-              {`They stay on this phone and are sent when you sign in again as ${state.user.email}.`}
+              {t('home.theyStayThisPhoneSent', { email: state.user.email })}
             </Text>
             <View style={styles.row}>
               <Pressable
                 style={[styles.secondaryButton, { flexGrow: 1 }]}
                 onPress={() => void session.signOut()}
                 accessibilityRole="button"
-                accessibilityLabel="Sign out anyway"
+                accessibilityLabel={t('home.signOutAnyway')}
               >
-                <Text style={styles.secondaryButtonText}>Sign out anyway</Text>
+                <Text style={styles.secondaryButtonText}>{t('home.signOutAnyway')}</Text>
               </Pressable>
               <Pressable
                 style={[styles.button, { flexGrow: 1 }]}
                 onPress={() => setConfirmSignOut(false)}
                 accessibilityRole="button"
-                accessibilityLabel="Stay signed in"
+                accessibilityLabel={t('home.staySigned')}
               >
-                <Text style={styles.buttonText}>Stay signed in</Text>
+                <Text style={styles.buttonText}>{t('home.staySigned')}</Text>
               </Pressable>
             </View>
           </View>
@@ -292,9 +285,9 @@ export default function Home() {
             style={styles.secondaryButton}
             onPress={() => (unsent > 0 ? setConfirmSignOut(true) : void session.signOut())}
             accessibilityRole="button"
-            accessibilityLabel="Sign out"
+            accessibilityLabel={t('home.signOut')}
           >
-            <Text style={styles.secondaryButtonText}>Sign out</Text>
+            <Text style={styles.secondaryButtonText}>{t('home.signOut')}</Text>
           </Pressable>
         )}
       </ScrollView>
@@ -317,7 +310,7 @@ function InterviewList({ title, hint, items, testID }: { title: string; hint: st
             <Text style={styles.cardTitle}>{item.formTitle}</Text>
             {item.projectName ? <Text style={styles.muted}>{item.projectName}</Text> : null}
             <Text style={styles.muted}>
-              {`${plural(Object.values(item.answers).filter((v) => v !== null && v !== '' && !(Array.isArray(v) && v.length === 0)).length, 'answer', 'answers')} · last changed ${shortTime(item.updatedAt)}`}
+              {t('home.lengthLastChangedUpdatedat', { answers: t('labels.answers', { count: Object.values(item.answers).filter((v) => v !== null && v !== '' && !(Array.isArray(v) && v.length === 0)).length }), updatedAt: t.when(item.updatedAt) })}
             </Text>
           </Pressable>
         </Link>

@@ -95,6 +95,62 @@ export function passwordResetEmail(input: {
   };
 }
 
+/**
+ * The three emails of an email change (Phase 10). Like the reset email, they
+ * carry no text anyone else can choose: no names, and neither address. (The
+ * new one is typed by whoever asked, and could itself be a message; and if it
+ * was mistyped, a stranger should learn nothing about the account.)
+ */
+export function emailChangeConfirmEmail(input: { link: string; minutes: number }): { subject: string; text: string } {
+  return {
+    subject: 'Confirm your new FieldNotes email address',
+    text: [
+      'Hello,',
+      '',
+      'Someone (hopefully you) asked to use this email address for their FieldNotes account.',
+      '',
+      `To confirm it, open this link within ${input.minutes} minutes and type your FieldNotes password. It works once:`,
+      input.link,
+      '',
+      "Never forward this link. If you didn't ask for this, ignore this email: nothing changes.",
+      '',
+      'FieldNotes',
+    ].join('\n'),
+  };
+}
+
+export function emailChangeNoticeEmail(): { subject: string; text: string } {
+  return {
+    subject: 'Someone asked to change your FieldNotes email address',
+    text: [
+      'Hello,',
+      '',
+      'Someone who knows the password of your FieldNotes account asked to change its email address. Nothing has changed yet: the new address has to be confirmed first.',
+      '',
+      'If this was you, there is nothing to do here.',
+      "If it wasn't you, somebody knows your password. Act now: sign in to FieldNotes and change your password on your Account page, or use \"Forgot password?\" on the sign-in page (it still works with this address). Either way this change is cancelled and everyone else is signed out.",
+      '',
+      'FieldNotes',
+    ].join('\n'),
+  };
+}
+
+export function emailChangedEmail(): { subject: string; text: string } {
+  return {
+    subject: 'Your FieldNotes email address was changed',
+    text: [
+      'Hello,',
+      '',
+      'The email address of your FieldNotes account was changed, so this address no longer signs in to it. Other sign-ins were ended.',
+      '',
+      'If this was you, there is nothing to do.',
+      "If it wasn't you, contact the person who runs your FieldNotes server straight away and ask them to deactivate the account, and tell your research lead.",
+      '',
+      'FieldNotes',
+    ].join('\n'),
+  };
+}
+
 /** The platform owner's test email ("Send test email" on the Accounts page). */
 export function testEmail(input: { name: string }): { subject: string; text: string } {
   return {

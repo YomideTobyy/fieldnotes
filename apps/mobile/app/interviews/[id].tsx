@@ -19,6 +19,7 @@ import {
 import { useInterviews } from '../../src/interviews/interviews-context';
 import { QuestionInput } from '../../src/interviews/question-input';
 import { usePalette, useStyles } from '../../src/ui/theme';
+import { t } from '../../src/i18n';
 
 /** How long after the last change the draft is saved (and always on leaving). */
 const SAVE_DELAY_MS = 300;
@@ -130,20 +131,20 @@ export default function InterviewScreen() {
       <ScrollView ref={scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Pressable
           accessibilityRole="link"
-          accessibilityLabel="Back to home"
+          accessibilityLabel={t('survey.backHome')}
           onPress={async () => {
             await flush(); // saved (and listed) before leaving
             back();
           }}
         >
-          <Text style={styles.link}>{'‹ Home'}</Text>
+          <Text style={styles.link}>{t('survey.home')}</Text>
         </Pressable>
 
         {!interview || !definition ? (
           <Text style={styles.text}>
             {interview
-              ? 'The form for this interview is not on the phone any more.'
-              : 'This interview is not on the phone any more.'}
+              ? t('survey.formThisInterviewNotPhone')
+              : t('survey.thisInterviewNotPhoneAny')}
           </Text>
         ) : (
           <>
@@ -152,26 +153,28 @@ export default function InterviewScreen() {
             </Text>
             <Text style={styles.muted}>
               {editable
-                ? 'Saved on this phone as you go. You can leave and continue later.'
+                ? t('survey.savedThisPhoneAsYou')
                 : interview.status === 'queued'
-                  ? 'Finished. It will be sent when there is a connection.'
-                  : `Sent${interview.sentAt ? ` ${new Date(interview.sentAt).toLocaleString()}` : ''}.`}
+                  ? t('survey.finishedWillBeSentWhen')
+                  : interview.sentAt
+                    ? t('survey.sentAt', { when: t.when(interview.sentAt) })
+                    : t('survey.sent')}
             </Text>
 
             {interview.status === 'rejected' && interview.problems.length > 0 && (
               <View style={styles.errorBox} accessibilityRole="alert" testID="server-problems">
-                <Text style={styles.errorTitle}>The server did not accept this interview</Text>
+                <Text style={styles.errorTitle}>{t('survey.serverDidNotAcceptThis')}</Text>
                 {interview.problems.map((p, index) => (
                   <Text key={index} style={styles.errorText}>{`• ${p.message}`}</Text>
                 ))}
-                <Text style={styles.errorText}>Fix it below and finish again.</Text>
+                <Text style={styles.errorText}>{t('survey.fixBelowFinishAgain')}</Text>
               </View>
             )}
 
             {errors && errors.length > 0 && (
               <View style={styles.errorBox} accessibilityRole="alert" testID="finish-problems">
                 <Text style={styles.errorTitle}>
-                  {errors.length === 1 ? '1 answer needs attention' : `${errors.length} answers need attention`}
+                  {t('survey.answersNeedAttention', { count: errors.length })}
                 </Text>
                 {errors
                   .filter((e) => e.questionId === null)
@@ -215,42 +218,42 @@ export default function InterviewScreen() {
 
             {editable && (
               <>
-                <Text style={styles.muted}>* required</Text>
+                <Text style={styles.muted}>{t('survey.required')}</Text>
                 <Pressable
                   style={styles.button}
                   onPress={finish}
                   disabled={busy}
                   accessibilityRole="button"
-                  accessibilityLabel="Finish interview"
+                  accessibilityLabel={t('survey.finishInterview')}
                   accessibilityState={{ busy, disabled: busy }}
                 >
                   {busy ? (
                     <ActivityIndicator color={palette.accentText} />
                   ) : (
-                    <Text style={styles.buttonText}>Finish interview</Text>
+                    <Text style={styles.buttonText}>{t('survey.finishInterview')}</Text>
                   )}
                 </Pressable>
 
                 {confirmDelete ? (
                   <View style={styles.errorBox} testID="confirm-delete">
-                    <Text style={styles.errorTitle}>Delete this interview?</Text>
-                    <Text style={styles.errorText}>Its answers are removed from this phone. This can't be undone.</Text>
+                    <Text style={styles.errorTitle}>{t('survey.deleteThisInterview')}</Text>
+                    <Text style={styles.errorText}>{t('survey.itsAnswersRemovedFromThis')}</Text>
                     <View style={styles.row}>
                       <Pressable
                         style={[styles.button, { flexGrow: 1, backgroundColor: palette.danger }]}
                         onPress={remove}
                         accessibilityRole="button"
-                        accessibilityLabel="Yes, delete it"
+                        accessibilityLabel={t('survey.yesDelete')}
                       >
-                        <Text style={[styles.buttonText, { color: palette.dangerBg }]}>Yes, delete it</Text>
+                        <Text style={[styles.buttonText, { color: palette.dangerBg }]}>{t('survey.yesDelete')}</Text>
                       </Pressable>
                       <Pressable
                         style={[styles.secondaryButton, { flexGrow: 1 }]}
                         onPress={() => setConfirmDelete(false)}
                         accessibilityRole="button"
-                        accessibilityLabel="Keep it"
+                        accessibilityLabel={t('survey.keep')}
                       >
-                        <Text style={styles.secondaryButtonText}>Keep it</Text>
+                        <Text style={styles.secondaryButtonText}>{t('survey.keep')}</Text>
                       </Pressable>
                     </View>
                   </View>
@@ -258,9 +261,9 @@ export default function InterviewScreen() {
                   <Pressable
                     onPress={() => setConfirmDelete(true)}
                     accessibilityRole="button"
-                    accessibilityLabel="Delete interview"
+                    accessibilityLabel={t('survey.deleteInterview')}
                   >
-                    <Text style={[styles.link, { color: palette.danger, textAlign: 'center' }]}>Delete interview</Text>
+                    <Text style={[styles.link, { color: palette.danger, textAlign: 'center' }]}>{t('survey.deleteInterview')}</Text>
                   </Pressable>
                 )}
               </>

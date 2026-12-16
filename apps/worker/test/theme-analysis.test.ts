@@ -3,11 +3,11 @@ import { prepareAnalysisInput, PrismaClient, prismaClientOptions } from '@fieldn
 import { analysisResultSchema, QUEUES, THEME_ANALYSIS_JOB, type FormDefinition } from '@fieldnotes/shared';
 import { Queue, UnrecoverableError } from 'bullmq';
 import type { Redis } from 'ioredis';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ThemeModelError, type ThemeModel, type ThemeModelInput, type ThemeModelOutput } from '../src/ai/theme-model.js';
 import type { JobContext } from '../src/job-handler.js';
 import { buildHandlers } from '../src/jobs/index.js';
-import { checkedResult, themeAnalysisJob } from '../src/jobs/theme-analysis.js';
+import { checkedResult, themeAnalysisJob, type ThemeAnalysisDeps } from '../src/jobs/theme-analysis.js';
 import { silentLogger } from '../src/logger.js';
 import { startWorkers, type RunningWorkers } from '../src/worker.js';
 import { connectRedis, deleteKeys, redisUrl, settled, testPrefix } from './redis.js';
@@ -20,6 +20,9 @@ const definition: FormDefinition = {
     { id: 'size', type: 'number', label: 'Household size', required: true },
   ],
 };
+
+/** The AI service the fake model stands for; both switches are on unless a test says otherwise. */
+const ai = { provider: 'openai', providerName: 'OpenAI', keyConfigured: true } as const;
 
 /** A fake AI model: remembers what it was sent, answers what the test says. */
 function fakeModel(reply: (input: ThemeModelInput) => Partial<ThemeModelOutput> | Error) {
@@ -50,7 +53,7 @@ describe('theme analysis jobs (real Postgres test database)', () => {
 
   /** A published form whose submissions answer `problems` with these texts. */
   async function formWith(answers: { problems: string | number | string[] | undefined; respondent?: string; contact?: string }[]) {
-    const form = await db.form.create({ data: { title: 'Water survey', createdById: adminId, projectId: (await db.project.create({ data: { name: 'Test project' } })).id } });
+    const form = await db.form.create({ data: { title: 'Water survey', createdById: adminId, projectId: (await db.project.create({ data: { name: 'Test project', aiProvider: 'openai' } })).id } });
     const version = await db.formVersion.create({
       data: { formId: form.id, version: 1, schemaJson: definition, publishedAt: new Date() },
     });
@@ -76,6 +79,7 @@ describe('theme analysis jobs (real Postgres test database)', () => {
 
   beforeAll(async () => {
     db = new PrismaClient(prismaClientOptions(process.env.DATABASE_URL!));
+    await db.platformSettings.update({ where: { id: 1 }, data: { aiEnabled: true } });
     adminId = (await db.user.create({
       data: { email: `admin-${randomUUID()}@example.com`, passwordHash: 'x', name: 'Ada Lovelace' },
     })).id;
@@ -109,7 +113,7 @@ describe('theme analysis jobs (real Postgres test database)', () => {
       ],
     }));
 
-    await themeAnalysisJob({ db, themeModel: model }).run({ analysisId: analysis.id }, context(1, 3));
+    await themeAnalysisJob({ db, themeModel: model, ai }).run({ analysisId: analysis.id }, context(1, 3));
 
     // What left the server: no names, phone numbers or emails; placeholders instead.
     expect(received).toHaveLength(1);
@@ -153,7 +157,7 @@ describe('theme analysis jobs (real Postgres test database)', () => {
     const formId = await formWith([{ problems: 'Too far' }]);
     const analysis = await newAnalysis(formId);
     const { model, received } = fakeModel(() => ({}));
-    const job = themeAnalysisJob({ db, themeModel: model });
+    const job = themeAnalysisJob({ db, themeModel: model, ai });
     await job.run({ analysisId: analysis.id }, context(1, 3));
     expect(await job.run({ analysisId: analysis.id }, context(1, 3))).toEqual({ skipped: 'SUCCEEDED' });
     expect(received).toHaveLength(1);
@@ -163,7 +167,7 @@ describe('theme analysis jobs (real Postgres test database)', () => {
     it('an AI error that retrying cannot fix fails at once (no paid retries)', async () => {
       const analysis = await newAnalysis(await formWith([{ problems: 'Too far' }]));
       const { model } = fakeModel(() => new ThemeModelError('The AI model declined to analyse these answers.', false));
-      const run = themeAnalysisJob({ db, themeModel: model }).run({ analysisId: analysis.id }, context(1, 3));
+      const run = themeAnalysisJob({ db, themeModel: model, ai }).run({ analysisId: analysis.id }, context(1, 3));
       await expect(run).rejects.toThrow(UnrecoverableError);
       expect(await db.analysis.findUniqueOrThrow({ where: { id: analysis.id } })).toMatchObject({
         status: 'FAILED',
@@ -174,7 +178,7 @@ describe('theme analysis jobs (real Postgres test database)', () => {
     it('a temporary AI error waits for a retry; the last try gives up', async () => {
       const analysis = await newAnalysis(await formWith([{ problems: 'Too far' }]));
       const { model } = fakeModel(() => new ThemeModelError('The AI service is busy (rate limit); will retry.', true));
-      const job = themeAnalysisJob({ db, themeModel: model });
+      const job = themeAnalysisJob({ db, themeModel: model, ai });
 
       await expect(job.run({ analysisId: analysis.id }, context(1, 3))).rejects.toThrow('busy');
       let row = await db.analysis.findUniqueOrThrow({ where: { id: analysis.id } });
@@ -188,7 +192,7 @@ describe('theme analysis jobs (real Postgres test database)', () => {
 
     it('no answers, or a question that cannot be analysed, fail at once without calling the model', async () => {
       const { model, received } = fakeModel(() => ({}));
-      const job = themeAnalysisJob({ db, themeModel: model });
+      const job = themeAnalysisJob({ db, themeModel: model, ai });
 
       const empty = await newAnalysis(await formWith([{ problems: '   ' }, { problems: 42 }, { problems: undefined }]));
       await expect(job.run({ analysisId: empty.id }, context(1, 3))).rejects.toThrow('There are no answers to analyse.');
@@ -209,12 +213,105 @@ describe('theme analysis jobs (real Postgres test database)', () => {
       const analysis = await newAnalysis(await formWith([{ problems: 'x' }]));
       await db.analysis.update({ where: { id: analysis.id }, data: { status: 'RUNNING' } });
       const { model } = fakeModel(() => ({}));
-      await themeAnalysisJob({ db, themeModel: model }).onFailed!(
+      await themeAnalysisJob({ db, themeModel: model, ai }).onFailed!(
         { analysisId: analysis.id },
         new Error('job stalled more than allowable limit'),
         silentLogger,
       );
       expect((await db.analysis.findUniqueOrThrow({ where: { id: analysis.id } })).status).toBe('FAILED');
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Phase 10: the API checked the switches when the analysis was asked for; the
+  // worker checks them again, because the job may have waited since.
+  describe('the AI switches, checked again before sending', () => {
+    const platform = (aiEnabled: boolean) => db.platformSettings.update({ where: { id: 1 }, data: { aiEnabled } });
+    afterEach(async () => void (await platform(true)));
+
+    async function refused(analysisId: string, service: ThemeAnalysisDeps['ai'] = ai) {
+      const { model, received } = fakeModel(() => ({}));
+      await themeAnalysisJob({ db, themeModel: model, ai: service }).run({ analysisId }, context(1, 3));
+      expect(received, 'something was sent to the AI service').toEqual([]);
+      const row = await db.analysis.findUniqueOrThrow({ where: { id: analysisId } });
+      // Never started, so it doesn't count against the daily limit.
+      expect(row).toMatchObject({ status: 'FAILED', startedAt: null, resultJson: null });
+      return row.error;
+    }
+
+    it('sends nothing when the platform owner has turned AI off meanwhile', async () => {
+      const analysis = await newAnalysis(await formWith([{ problems: 'Too far' }]));
+      await platform(false);
+      expect(await refused(analysis.id)).toMatch(/turned off on this server by the platform owner/);
+    });
+
+    it('sends nothing when a research lead has turned AI off for the project meanwhile', async () => {
+      const analysis = await newAnalysis(await formWith([{ problems: 'Too far' }]));
+      await db.project.update({ where: { id: analysis.projectId }, data: { aiProvider: null } });
+      expect(await refused(analysis.id)).toMatch(/turned off for this project/);
+    });
+
+    it('sends nothing to a service the project did not confirm, or without a key', async () => {
+      const analysis = await newAnalysis(await formWith([{ problems: 'Too far' }]));
+      expect(await refused(analysis.id, { provider: 'anthropic', providerName: 'Anthropic', keyConfigured: true })).toMatch(/now uses Anthropic/);
+      const other = await newAnalysis(await formWith([{ problems: 'Too far' }]));
+      expect(await refused(other.id, { ...ai, keyConfigured: false })).toMatch(/no AI key/);
+    });
+
+    it('counts a missing settings row as off', async () => {
+      const analysis = await newAnalysis(await formWith([{ problems: 'Too far' }]));
+      await db.platformSettings.delete({ where: { id: 1 } });
+      try {
+        expect(await refused(analysis.id)).toMatch(/turned off on this server/);
+      } finally {
+        await db.platformSettings.create({ data: { id: 1, aiEnabled: true } });
+      }
+    });
+
+    it('switched off while the answers are being collected: still nothing is sent', async () => {
+      const analysis = await newAnalysis(await formWith([{ problems: 'Too far' }]));
+      // Turns the project off right after the snapshot transaction (between the two checks).
+      const spied = new Proxy(db, {
+        get(target, property) {
+          if (property !== '$transaction') return Reflect.get(target, property) as unknown;
+          return async (...args: unknown[]) => {
+            const result = await (target.$transaction as unknown as (...a: unknown[]) => Promise<unknown>)(...args);
+            await target.project.update({ where: { id: analysis.projectId }, data: { aiProvider: null } });
+            return result;
+          };
+        },
+      });
+      const { model, received } = fakeModel(() => ({}));
+      const run = themeAnalysisJob({ db: spied, themeModel: model, ai }).run({ analysisId: analysis.id }, context(1, 3));
+      await expect(run).rejects.toThrow(/turned off for this project/);
+      expect(received).toEqual([]);
+      expect((await db.analysis.findUniqueOrThrow({ where: { id: analysis.id } })).status).toBe('FAILED');
+    });
+
+    it('switched off between two tries: the retry sends nothing', async () => {
+      const analysis = await newAnalysis(await formWith([{ problems: 'Too far' }]));
+      let calls = 0;
+      const busy = fakeModel(() => {
+        calls += 1;
+        throw new ThemeModelError('busy', true);
+      });
+      const job = themeAnalysisJob({ db, themeModel: busy.model, ai });
+      await expect(job.run({ analysisId: analysis.id }, context(1, 3))).rejects.toThrow('busy');
+      expect(calls).toBe(1);
+      await platform(false);
+      await job.run({ analysisId: analysis.id }, context(2, 3));
+      expect(calls).toBe(1);
+      const row = await db.analysis.findUniqueOrThrow({ where: { id: analysis.id } });
+      expect(row).toMatchObject({ status: 'FAILED', error: expect.stringMatching(/turned off on this server/) });
+    });
+
+    it('a finished result stays as it is after AI is turned off', async () => {
+      const analysis = await newAnalysis(await formWith([{ problems: 'Too far' }]));
+      const { model } = fakeModel(() => ({ summary: 'Kept' }));
+      await themeAnalysisJob({ db, themeModel: model, ai }).run({ analysisId: analysis.id }, context(1, 3));
+      await platform(false);
+      await themeAnalysisJob({ db, themeModel: model, ai }).run({ analysisId: analysis.id }, context(1, 3));
+      expect(await db.analysis.findUniqueOrThrow({ where: { id: analysis.id } })).toMatchObject({ status: 'SUCCEEDED', error: null });
     });
   });
 
@@ -266,7 +363,7 @@ describe('theme analysis jobs (real Postgres test database)', () => {
         connection,
         prefix,
         concurrency: 1,
-        handlers: buildHandlers({ db, exportsDir: '.', retentionDays: 7, themeModel: model }),
+        handlers: buildHandlers({ db, exportsDir: '.', retentionDays: 7, themeModel: model, ai }),
         log: silentLogger,
       });
       const analysis = await newAnalysis(await formWith([{ problems: 'Too far' }]));

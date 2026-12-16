@@ -2,8 +2,8 @@ import { formatAnswer, type FormDetail, type Question, type SubmissionView, type
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
-import { when } from '../../../../../../lib/format';
 import { load, requireProject } from '../../../../../../lib/server';
+import { getT } from '../../../../../../i18n/server';
 
 /**
  * One interview: every answer next to its question, as worded in the version
@@ -12,6 +12,7 @@ import { load, requireProject } from '../../../../../../lib/server';
  * leads), so their page uses the published versions their phone downloads.
  */
 export default async function SubmissionPage({ params }: { params: Promise<{ projectId: string; id: string }> }) {
+  const t = await getT();
   const { projectId, id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const { accessToken, project } = await requireProject(projectId);
@@ -30,37 +31,40 @@ export default async function SubmissionPage({ params }: { params: Promise<{ pro
 
   const shown = (question: Question) => {
     if (!Object.hasOwn(submission.answers, question.id)) return null;
-    const value = formatAnswer(question, submission.answers[question.id]);
+    const raw = submission.answers[question.id];
+    if (question.type === 'yes_no' && typeof raw === 'boolean') return t(raw ? 'labels.yes' : 'labels.no');
+    if (question.type === 'date' && typeof raw === 'string') return t.day(raw);
+    const value = formatAnswer(question, raw);
     return value === '' ? null : String(value);
   };
 
   return (
     <>
       <p>
-        <Link href={`${base}/submissions?formId=${submission.formId}`}>&larr; Submissions: {submission.formTitle}</Link>
+        <Link href={`${base}/submissions?formId=${submission.formId}`}>{t('submissions.submissionsFormtitle', { formTitle: submission.formTitle })}</Link>
       </p>
-      <h1>Submission</h1>
+      <h1>{t('submissions.submission')}</h1>
       <dl className="facts card">
-        <dt>Form</dt>
+        <dt>{t('submissions.form2')}</dt>
         <dd>{`${submission.formTitle} (v${submission.version})`}</dd>
-        <dt>Field worker</dt>
+        <dt>{t('submissions.fieldWorker')}</dt>
         <dd>{submission.enumeratorName}</dd>
-        <dt>Collected (UTC)</dt>
-        <dd>{when(submission.collectedAt)}</dd>
-        <dt>Received (UTC)</dt>
-        <dd>{when(submission.receivedAt)}</dd>
-        <dt>Id</dt>
+        <dt>{t('submissions.collected')}</dt>
+        <dd>{t.when(submission.collectedAt)}</dd>
+        <dt>{t('submissions.received')}</dt>
+        <dd>{t.when(submission.receivedAt)}</dd>
+        <dt>{t('submissions.id')}</dt>
         <dd className="mono">{submission.id}</dd>
       </dl>
 
-      <h2>Answers</h2>
+      <h2>{t('submissions.answers')}</h2>
       <dl className="answers card">
         {questions.map((q) => {
           const value = shown(q);
           return (
             <div key={q.id}>
               <dt>{q.label}</dt>
-              <dd className={value === null ? 'muted' : undefined}>{value ?? 'No answer'}</dd>
+              <dd className={value === null ? 'muted' : undefined}>{value ?? t('submissions.noAnswer')}</dd>
             </div>
           );
         })}

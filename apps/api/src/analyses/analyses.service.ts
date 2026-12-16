@@ -25,6 +25,7 @@ import {
   type RedactionPreview,
   type ThemePreview,
 } from '@fieldnotes/shared';
+import { AiService, lockProject } from '../ai/ai.service.js';
 import { isUniqueViolation } from '../common/database-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { JobQueues } from '../queues/job-queues.js';
@@ -64,6 +65,7 @@ export class AnalysesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly queues: JobQueues,
+    private readonly ai: AiService,
   ) {}
 
   /**
@@ -134,30 +136,37 @@ export class AnalysesService {
     });
   }
 
-  /** Creates the analysis and queues it, or returns the one in progress for the same target. */
+  /**
+   * Creates the analysis and queues it, or returns the one in progress for the
+   * same target. Every kind of analysis starts here, so this is where the AI
+   * switches and the daily limit are enforced (Phase 10), with the project
+   * locked: switching off and parallel requests take turns with this.
+   */
   private async start(
     projectId: string,
     requestedById: string,
     what: { scope: 'SURVEY_QUESTION' | 'INTERVIEW_QUESTION' | 'PROJECT'; target: string; formId: string | null; questionId: string | null; questionLabel: string },
   ): Promise<{ created: boolean; view: AnalysisView }> {
-    let row: ViewRow;
-    try {
-      row = await this.prisma.analysis.create({ data: { projectId, requestedById, ...what }, select: viewSelect });
-    } catch (error) {
-      // One analysis in progress per target (a unique index), which also
-      // settles two requests arriving at the same moment.
-      if (!isUniqueViolation(error, 'Analysis_one_in_progress_per_target')) {
+    const { row, created } = await this.prisma
+      .$transaction(async (tx) => {
+        await lockProject(tx, projectId);
+        await this.ai.assertSwitchedOn(tx, projectId);
+        const inProgress = await tx.analysis.findFirst({
+          where: { projectId, target: what.target, status: { in: ['QUEUED', 'RUNNING'] } },
+          select: viewSelect,
+        });
+        if (inProgress) return { row: inProgress, created: false };
+        await this.ai.assertWithinDailyLimit(tx, projectId);
+        return { row: await tx.analysis.create({ data: { projectId, requestedById, ...what }, select: viewSelect }), created: true };
+      })
+      .catch((error: unknown) => {
+        // The database has the last word: one in progress per target (a unique index).
+        if (isUniqueViolation(error, 'Analysis_one_in_progress_per_target')) {
+          throw new ConflictException('An analysis of this was started just now. Reload the page.');
+        }
         throw error;
-      }
-      const inProgress = await this.prisma.analysis.findFirst({
-        where: { projectId, target: what.target, status: { in: ['QUEUED', 'RUNNING'] } },
-        select: viewSelect,
       });
-      if (!inProgress) {
-        throw new ConflictException('An analysis of this just finished. Please request again.');
-      }
-      return { created: false, view: (await this.toViews(projectId, [inProgress]))[0]! };
-    }
+    if (!created) return { created, view: (await this.toViews(projectId, [row]))[0]! };
 
     try {
       await this.queues.addThemeAnalysis(row.id);

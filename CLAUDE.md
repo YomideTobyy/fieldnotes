@@ -120,7 +120,7 @@ Phase 6 complete: participants, consent, surveys and recorded interviews
   interviews -> audio. Without a prefix, anonymous surveys work as before.
 - Migration 20261124210000_participants_interviews (adds only).
 - Transcription deferred (user's decision).
-- After Phase 6: pnpm seed:demo (demo project, DW prefix); recordings download
+- After Phase 6: pnpm seed:demo (demo project, DW prefix; see Phase 10); recordings download
   named DW-001_<date>_interview-N_Q2-followup-1_take-1.m4a (shared rules,
   API zip per interview); app takes have UUID v7 ids (take order); app
   playback pause/skip.
@@ -197,4 +197,28 @@ Phase 9 complete: lead onboarding, account settings, password recovery
   only). Isolation test covers the owner's own routes. Reset emails carry
   no name (the owner can rename accounts) and say who asked; the owner's view
   of a lead's link says only "a research lead". Mutation checks: 91/91.
-- No Phase 10 is planned: ask the user.
+Phase 10 complete: preferences, email change, AI switches (README "Preferences,
+email change and the AI switches (Phase 10)"). Migration 20261216120000.
+- UserPreferences per account, shared by web and app (GET/PATCH
+  /me/preferences): language, time zone (null = the device's), dates, theme,
+  text size. Show dates with t.when / t.day, never toLocaleString or "UTC".
+- All interface text is in apps/web/src/i18n/en.json and
+  apps/mobile/src/i18n/en.json (core: packages/shared/src/i18n.ts); tests
+  refuse text written into JSX and unused messages. English only: never add a
+  machine translation. README "Adding a language".
+- Email change (/me/email-change, public /auth/confirm-email): only while SMTP
+  is on; current password to ask AND on the link's page; link to the new
+  address, notice to the old (first); other sessions and reset links end. Not
+  within 7 days of a lead's reset link. The worker reads an address to send a
+  reset link to only under the account's row lock. No undo link (accepted risk,
+  README: ask the user before building one).
+- AI themes are OFF until the platform owner (PATCH /admin/ai, needs a key)
+  AND a research lead (PUT /projects/:id/ai, confirms aiConsentStatement) turn
+  them on. ProjectAiRecord is append-only, visible to all members. Checked in
+  the API (project row locked) and in the worker (before claiming and right
+  before sending). Daily limit per project (PlatformSettings.aiDailyLimit, 5).
+  Any new route that starts an analysis must go through AiService.
+- pnpm seed:demo makes "DEMO (made-up data): livelihoods study" with made-up
+  people (apps/api/src/scripts/demo-data.ts). README "Recording a demo safely".
+- pnpm smoke uses a made-up AI key and a dead address; never start an analysis.
+- No Phase 11 is planned: ask the user.

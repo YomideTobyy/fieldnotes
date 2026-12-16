@@ -6,6 +6,7 @@ import { forgotPassword, type ForgotOutcome } from '../src/auth/forgot';
 import { useServerAddress } from '../src/config/use-server-address';
 import { Field, ProblemBox } from '../src/ui/field';
 import { usePalette, useStyles } from '../src/ui/theme';
+import { t } from '../src/i18n';
 
 /**
  * "Forgot password?" (Phase 9). If the server sends email, a one-hour link
@@ -36,11 +37,11 @@ export default function ForgotPassword() {
     <SafeAreaView style={styles.screen}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Pressable onPress={back} accessibilityRole="button" accessibilityLabel="Back">
-            <Text style={styles.link}>‹ Back</Text>
+          <Pressable onPress={back} accessibilityRole="button" accessibilityLabel={t('forgotPassword.back')}>
+            <Text style={styles.link}>{t('forgotPassword.back2')}</Text>
           </Pressable>
           <Text style={styles.title} accessibilityRole="header">
-            Forgot your password?
+            {t('forgotPassword.forgotYourPassword')}
           </Text>
 
           {outcome?.kind === 'problem' && <ProblemBox problem={outcome} testID="forgot-problem" />}
@@ -52,17 +53,17 @@ export default function ForgotPassword() {
             <>
               <Field
                 id="server"
-                label="Server address"
+                label={t('forgotPassword.serverAddress')}
                 value={server}
                 onChangeText={setServer}
-                placeholder="e.g. 192.168.1.20:3000"
+                placeholder={t('forgotPassword.eG1921681')}
                 autoCapitalize="none"
                 autoCorrect={false}
                 keyboardType="url"
               />
               <Field
                 id="email"
-                label="Your email"
+                label={t('forgotPassword.yourEmail')}
                 value={email}
                 onChangeText={setEmail}
                 autoCapitalize="none"
@@ -72,8 +73,8 @@ export default function ForgotPassword() {
                 textContentType="username"
                 onSubmitEditing={submit}
               />
-              <Pressable style={styles.button} onPress={submit} disabled={busy} accessibilityRole="button" accessibilityLabel="Send me a link">
-                {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>Send me a link</Text>}
+              <Pressable style={styles.button} onPress={submit} disabled={busy} accessibilityRole="button" accessibilityLabel={t('forgotPassword.sendMeLink')}>
+                {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>{t('forgotPassword.sendMeLink')}</Text>}
               </Pressable>
             </>
           )}

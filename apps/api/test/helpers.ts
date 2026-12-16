@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { ProjectRole } from '@fieldnotes/shared';
 import request from 'supertest';
+import { AiService } from '../src/ai/ai.service.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/configure-app.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -103,4 +104,24 @@ export async function createUserAndLogin(
   const id = await projectId;
   await addMember(app, id, account.id, role === 'ADMIN' || role === 'OWNER' ? 'OWNER' : 'COLLECTOR');
   return { ...account, projectId: id };
+}
+
+/** A server set up for an AI service, as AiService sees it (there is never a key in it). */
+export const TEST_AI = {
+  provider: 'openai',
+  providerName: 'OpenAI',
+  model: 'gpt-test',
+  keyConfigured: true,
+  keyVariable: 'OPENAI_API_KEY',
+} as const;
+
+/**
+ * Turns AI themes on for the server and these projects (Phase 10: both are off
+ * by default), directly in the database, with the highest daily limit.
+ */
+export async function turnOnAi(app: NestExpressApplication, ...projectIds: string[]) {
+  const prisma = app.get(PrismaService);
+  app.get(AiService).config = { ...TEST_AI };
+  await prisma.platformSettings.update({ where: { id: 1 }, data: { aiEnabled: true, aiDailyLimit: 100 } });
+  await prisma.project.updateMany({ where: { id: { in: projectIds } }, data: { aiProvider: 'openai' } });
 }

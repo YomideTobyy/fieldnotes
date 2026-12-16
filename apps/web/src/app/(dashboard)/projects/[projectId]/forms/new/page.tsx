@@ -1,14 +1,16 @@
 import { requireLead } from '../../../../../../lib/server';
 import { NewFormForm } from './new-form';
+import { getT } from '../../../../../../i18n/server';
 
 export default async function NewFormPage({ params }: { params: Promise<{ projectId: string }> }) {
+  const t = await getT();
   const { projectId } = await params;
   const { project } = await requireLead(projectId);
   return (
     <>
-      <h1>New form</h1>
+      <h1>{t('forms.newForm')}</h1>
       <p className="muted">
-        Give the form a title. Next you add its questions; field workers get it once you publish it.
+        {t('forms.giveFormTitleNextYou')}
       </p>
       <NewFormForm projectId={project.id} />
     </>

@@ -12,7 +12,7 @@ import { Queue } from 'bullmq';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { createUserAndLogin, startApp, type TestAccount } from './helpers.js';
+import { createUserAndLogin, startApp, turnOnAi, type TestAccount } from './helpers.js';
 
 /** This file's project: every project route starts with it. */
 let base = '';
@@ -59,6 +59,7 @@ describe('AI theme analyses (e2e)', () => {
     prisma = app.get(PrismaService);
     admin = await createUserAndLogin(app, 'ADMIN');
     base = `/projects/${admin.projectId}`;
+    await turnOnAi(app, admin.projectId);
     enumerator = await createUserAndLogin(app, 'ENUMERATOR');
     queue = new Queue(QUEUES.analysis, { connection: { url: process.env.REDIS_URL! }, prefix: process.env.QUEUE_PREFIX });
   });

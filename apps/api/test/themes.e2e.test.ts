@@ -13,7 +13,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { RateLimiter } from '../src/auth/rate-limiter.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { addMember, createAccount, createProject, startApp, type TestAccount } from './helpers.js';
+import { addMember, createAccount, createProject, startApp, turnOnAi, type TestAccount } from './helpers.js';
 
 // Phase 7: themes of one interview question (across its interviews) and of
 // everything in a project. Starting them and previewing what they would send;
@@ -61,6 +61,7 @@ describe('theme analyses of interviews and projects (e2e)', () => {
     worker = await createAccount(app, 'Taiwo Ojo');
     projectId = await createProject(app, lead, 'Livelihoods');
     base = `/projects/${projectId}`;
+    await turnOnAi(app, projectId);
     await addMember(app, projectId, worker.id, 'COLLECTOR');
     await api().patch(`${base}/members/${worker.id}`).set(as(lead)).send({ participantPrefix: 'TO' }).expect(200);
     const g = await published(lead, projectId, 'Guide', guide, 'INTERVIEW_GUIDE');

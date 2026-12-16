@@ -1,3 +1,5 @@
+import { t } from '../i18n';
+
 // The phone's own database (SQLite). The app's storage code only uses this
 // small interface: on the phone it is expo-sqlite's database; in tests,
 // Node's built-in SQLite (see test-db.ts). So the same SQL runs in both.
@@ -156,7 +158,7 @@ export async function migrate(db: SqlDb): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const current = row?.user_version ?? 0;
   if (current > SCHEMA_VERSION) {
-    throw new Error('This database was made by a newer version of the app.');
+    throw new Error(t('errors.newerDatabase'));
   }
   for (let next = current + 1; next <= SCHEMA_VERSION; next += 1) {
     await db.withTransactionAsync(async () => {

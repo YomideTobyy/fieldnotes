@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { normalizeServerUrl, OfflineError, type AccountDetails, type ApiClient } from '../api/client';
 import { runAccountCall, type AccountOutcome } from './account';
 import type { KeyValueStore } from './storage';
+import { t } from '../i18n';
 
 // The phone's session: who is signed in, to which server, and their tokens.
 //
@@ -61,35 +62,35 @@ export type SignInResult =
  * both name the server that was tried.
  */
 export function signInMessage(result: Exclude<SignInResult, { ok: true }>): { title: string; detail: string } {
-  const at = result.serverUrl ? ` at ${result.serverUrl}` : '';
+  const at = result.serverUrl ? ` ${t('signIn.atServerurl', { serverUrl: result.serverUrl })}` : '';
   switch (result.error) {
     case 'bad_address':
-      return { title: 'Check the server address', detail: 'Enter it like 192.168.1.20:3000.' };
+      return { title: t('signIn.checkServerAddress'), detail: t('signIn.enterLike1921681') };
     case 'offline':
       return {
-        title: "Can't reach the server",
-        detail: `Nothing answered${at}. Check the address, that the server is running, and that this phone is on the same Wi-Fi as it (or has a connection).`,
+        title: t('signIn.canTReachServer'),
+        detail: t('signIn.nothingAnsweredAtCheckAddress', { at }),
       };
     case 'invalid':
       return {
-        title: 'Wrong email or password',
-        detail: `The server${at} answered, but didn't accept this email and password.`,
+        title: t('signIn.wrongEmailPassword'),
+        detail: t('signIn.serverAtAnsweredButDidn', { at }),
       };
     case 'rate_limited':
-      return { title: 'Too many attempts', detail: 'Please wait a few minutes and try again.' };
+      return { title: t('signIn.tooManyAttempts'), detail: t('signIn.pleaseWaitFewMinutesTry') };
     case 'not_allowed':
-      return { title: 'Not allowed', detail: 'This account cannot collect interviews.' };
+      return { title: t('signIn.notAllowed'), detail: t('signIn.thisAccountCannotCollectInterviews') };
     case 'details':
-      return { title: 'Check your details', detail: result.message ?? 'Some details are missing or not valid.' };
+      return { title: t('signIn.checkYourDetails'), detail: result.message ?? t('signIn.someDetailsMissingNotValid') };
     case 'email_taken':
       return {
-        title: 'This email already has an account',
-        detail: `Sign in with it instead (on the sign-in screen), or use another email.`,
+        title: t('signIn.thisEmailAlreadyHasAccount'),
+        detail: t('signIn.signInsteadSignScreenUse'),
       };
     case 'server':
       return {
-        title: 'The server refused the sign-in',
-        detail: result.message ?? `The server${at} could not sign you in. Please try again later.`,
+        title: t('signIn.serverRefusedSign'),
+        detail: result.message ?? t('signIn.serverAtCouldNotSign', { at }),
       };
   }
 }
@@ -243,7 +244,7 @@ export function createSession(deps: {
       const parsed = registerSchema.safeParse(details);
       if (!parsed.success) {
         const issue = parsed.error.issues[0]!;
-        const field = { name: 'Name', email: 'Email', password: 'Password' }[String(issue.path[0])];
+        const field = { name: t('signIn.name'), email: t('signIn.email'), password: t('signIn.password') }[String(issue.path[0])];
         return { ok: false, error: 'details', serverUrl, message: field ? `${field}: ${issue.message}` : issue.message };
       }
       let result;
@@ -268,24 +269,24 @@ export function createSession(deps: {
     async joinProject(code) {
       const parsed = joinProjectSchema.safeParse({ code });
       if (!parsed.success) {
-        return { ok: false, title: 'Type the code', detail: 'Enter the join code your research lead gave you, e.g. K7MP-Q2XR.' };
+        return { ok: false, title: t('signIn.typeCode'), detail: t('signIn.enterJoinCodeYourResearch') };
       }
       let result;
       try {
         result = await session.authorized((api, token) => api.joinProject(token, parsed.data.code));
       } catch (error) {
         if (error instanceof OfflineError) {
-          return { ok: false, title: "Can't reach the server", detail: 'Joining a project needs a connection, once. Try again when you have one.' };
+          return { ok: false, title: t('signIn.canTReachServer'), detail: t('signIn.joiningProjectNeedsConnectionOnce') };
         }
-        return { ok: false, title: 'Something went wrong', detail: (error as Error).message };
+        return { ok: false, title: t('signIn.somethingWentWrong'), detail: (error as Error).message };
       }
       if (result === null) {
-        return { ok: false, title: 'Signed out', detail: 'Your session has ended. Please sign in again.' };
+        return { ok: false, title: t('signIn.signedOut'), detail: t('signIn.yourSessionHasEndedPlease') };
       }
       if ('refused' in result) {
         return result.refused === 'rate_limited'
-          ? { ok: false, title: 'Too many attempts', detail: 'Please wait a few minutes and try again.' }
-          : { ok: false, title: 'No project has this code', detail: "Check the code with your research lead. Codes can be replaced, so it may have changed." };
+          ? { ok: false, title: t('signIn.tooManyAttempts'), detail: t('signIn.pleaseWaitFewMinutesTry') }
+          : { ok: false, title: t('signIn.noProjectHasThisCode'), detail: t('signIn.checkCodeYourResearchLead') };
       }
       return { ok: true, project: result };
     },
@@ -293,11 +294,11 @@ export function createSession(deps: {
     async rename(name) {
       const parsed = updateMeSchema.safeParse({ name });
       if (!parsed.success) {
-        return { ok: false, title: parsed.error.issues[0]!.message, detail: 'Please type your name.', field: 'name' };
+        return { ok: false, title: parsed.error.issues[0]!.message, detail: t('signIn.pleaseTypeYourName'), field: 'name' };
       }
       const result = await runAccountCall(
         () => session.authorized((api, token) => api.renameMe(token, parsed.data.name)),
-        'Changing your name',
+        t('signIn.changingYourName'),
       );
       if (!result.ok) return result;
       if (stored) {

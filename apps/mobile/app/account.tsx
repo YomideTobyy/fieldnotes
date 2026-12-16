@@ -1,4 +1,3 @@
-import { PROJECT_ROLE_LABELS } from '@fieldnotes/shared';
 import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
@@ -7,14 +6,18 @@ import { changePassword, leaveProject, signedOutText, signOutOthers } from '../s
 import { useSession, useSessionState } from '../src/auth/session-context';
 import { useForms } from '../src/forms/forms-context';
 import { useInterviews } from '../src/interviews/interviews-context';
+import { EmailChangeCard } from '../src/auth/email-change-card';
+import { PreferencesCard } from '../src/preferences/preferences-card';
 import { Field, ProblemBox, type Problem } from '../src/ui/field';
 import { useStyles } from '../src/ui/theme';
+import { t } from '../src/i18n';
+import { ROLE } from '../src/i18n/labels';
 
 type Note = { kind: 'done'; text: string } | { kind: 'problem'; problem: Problem } | null;
 
 /**
- * Your account (Phase 9): your name, your password, signing out other
- * devices, and leaving a project. Each needs a connection.
+ * Your account (Phase 9): your preferences, your name, email address and
+ * password, signing out other devices, and leaving a project. Each needs a connection.
  */
 export default function Account() {
   const session = useSession();
@@ -60,7 +63,7 @@ export default function Account() {
   const saveName = () =>
     run(async () => {
       const result = await session.rename(name);
-      setNameNote(result.ok ? { kind: 'done', text: 'Saved.' } : { kind: 'problem', problem: result });
+      setNameNote(result.ok ? { kind: 'done', text: t('account.saved') } : { kind: 'problem', problem: result });
     });
 
   const savePassword = () =>
@@ -70,7 +73,7 @@ export default function Account() {
         setCurrent('');
         setNext('');
         setRepeat('');
-        setPasswordNote({ kind: 'done', text: `Password changed. ${signedOutText(result.value.signedOut)} This phone stays signed in.` });
+        setPasswordNote({ kind: 'done', text: t('account.passwordChangedSignedoutThisPhone', { signedOut: signedOutText(result.value.signedOut) }) });
       } else {
         setPasswordNote({ kind: 'problem', problem: result });
       }
@@ -87,7 +90,7 @@ export default function Account() {
       const result = await leaveProject(session, projectId);
       setLeaving(null);
       if (result.ok) {
-        setLeaveNote({ kind: 'done', text: 'You left the project.' });
+        setLeaveNote({ kind: 'done', text: t('account.youLeftProject') });
         await update(); // the project and its forms go from this phone
       } else {
         setLeaveNote({ kind: 'problem', problem: result });
@@ -108,83 +111,86 @@ export default function Account() {
     <SafeAreaView style={styles.screen}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Pressable onPress={back} accessibilityRole="button" accessibilityLabel="Back">
-            <Text style={styles.link}>‹ Back</Text>
+          <Pressable onPress={back} accessibilityRole="button" accessibilityLabel={t('account.back')}>
+            <Text style={styles.link}>{t('account.back2')}</Text>
           </Pressable>
           <Text style={styles.title} accessibilityRole="header">
-            Your account
+            {t('account.yourAccount')}
           </Text>
           <Text style={styles.muted}>{state.status === 'signed_in' ? state.user.email : ''}</Text>
 
+          <PreferencesCard />
+
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Your name</Text>
-            <Field label="Name" value={name} onChangeText={setName} autoComplete="name" maxLength={100} testID="account-name" />
+            <Text style={styles.cardTitle}>{t('account.yourName')}</Text>
+            <Field label={t('account.name')} value={name} onChangeText={setName} autoComplete="name" maxLength={100} testID="account-name" />
             <Outcome note={nameNote} testID="name-outcome" />
-            <Pressable style={styles.button} onPress={() => void saveName()} disabled={busy} accessibilityRole="button" accessibilityLabel="Save name">
-              <Text style={styles.buttonText}>Save name</Text>
+            <Pressable style={styles.button} onPress={() => void saveName()} disabled={busy} accessibilityRole="button" accessibilityLabel={t('account.saveName')}>
+              <Text style={styles.buttonText}>{t('account.saveName')}</Text>
             </Pressable>
           </View>
 
+          <EmailChangeCard />
+
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Change your password</Text>
-            <Text style={styles.muted}>At least 8 characters. Your other sign-ins end; this phone stays signed in.</Text>
-            <Field label="Current password" value={current} onChangeText={setCurrent} secureTextEntry autoComplete="current-password" testID="current-password" />
-            <Field label="New password" value={next} onChangeText={setNext} secureTextEntry autoComplete="new-password" testID="new-password" />
-            <Field label="New password again" value={repeat} onChangeText={setRepeat} secureTextEntry autoComplete="new-password" testID="repeat-password" />
+            <Text style={styles.cardTitle}>{t('account.changeYourPassword')}</Text>
+            <Text style={styles.muted}>{t('account.atLeast8CharactersYour')}</Text>
+            <Field label={t('account.currentPassword')} value={current} onChangeText={setCurrent} secureTextEntry autoComplete="current-password" testID="current-password" />
+            <Field label={t('account.newPassword')} value={next} onChangeText={setNext} secureTextEntry autoComplete="new-password" testID="new-password" />
+            <Field label={t('account.newPasswordAgain')} value={repeat} onChangeText={setRepeat} secureTextEntry autoComplete="new-password" testID="repeat-password" />
             <Outcome note={passwordNote} testID="password-outcome" />
-            <Pressable style={styles.button} onPress={() => void savePassword()} disabled={busy} accessibilityRole="button" accessibilityLabel="Change password">
-              <Text style={styles.buttonText}>Change password</Text>
+            <Pressable style={styles.button} onPress={() => void savePassword()} disabled={busy} accessibilityRole="button" accessibilityLabel={t('account.changePassword')}>
+              <Text style={styles.buttonText}>{t('account.changePassword')}</Text>
             </Pressable>
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Other devices</Text>
+            <Text style={styles.cardTitle}>{t('account.otherDevices')}</Text>
             <Text style={styles.muted}>
-              Ends every sign-in of yours except this phone (another phone, the dashboard on a computer).
+              {t('account.endsEverySignYoursExcept')}
             </Text>
             <Outcome note={devicesNote} testID="devices-outcome" />
-            <Pressable style={styles.secondaryButton} onPress={() => void endOthers()} disabled={busy} accessibilityRole="button" accessibilityLabel="Sign out of all other devices">
-              <Text style={styles.secondaryButtonText}>Sign out of all other devices</Text>
+            <Pressable style={styles.secondaryButton} onPress={() => void endOthers()} disabled={busy} accessibilityRole="button" accessibilityLabel={t('account.signOutAllOtherDevices')}>
+              <Text style={styles.secondaryButtonText}>{t('account.signOutAllOtherDevices')}</Text>
             </Pressable>
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Your projects</Text>
+            <Text style={styles.cardTitle}>{t('account.yourProjects')}</Text>
             <Outcome note={leaveNote} testID="leave-outcome" />
-            {projects.length === 0 && <Text style={styles.muted}>You are not in any project.</Text>}
+            {projects.length === 0 && <Text style={styles.muted}>{t('account.youNotAnyProject')}</Text>}
             {projects.map((project) => (
               <View key={project.id} style={{ gap: 6 }} testID="account-project">
-                <Text style={styles.text}>{`${project.name} · ${PROJECT_ROLE_LABELS[project.role]}`}</Text>
+                <Text style={styles.text}>{`${project.name} · ${t(ROLE[project.role])}`}</Text>
                 {leaving === project.id ? (
                   unsent > 0 ? (
                     <View style={styles.note}>
                       <Text style={styles.noteText}>
-                        Send your work first: this phone still has work that is not sent. After leaving, work for this
-                        project can no longer be sent. Go back to the home screen and tap "Send now".
+                        {t('account.sendYourWorkFirstThis')}
                       </Text>
-                      <Pressable style={styles.secondaryButton} onPress={() => setLeaving(null)} accessibilityRole="button" accessibilityLabel="Cancel">
-                        <Text style={styles.secondaryButtonText}>Cancel</Text>
+                      <Pressable style={styles.secondaryButton} onPress={() => setLeaving(null)} accessibilityRole="button" accessibilityLabel={t('account.cancel')}>
+                        <Text style={styles.secondaryButtonText}>{t('account.cancel')}</Text>
                       </Pressable>
                     </View>
                   ) : (
                     <View style={{ flexDirection: 'row', gap: 8 }}>
-                      <Pressable style={[styles.button, { flexGrow: 1 }]} onPress={() => void leave(project.id)} disabled={busy} accessibilityRole="button" accessibilityLabel={`Yes, leave ${project.name}`}>
-                        <Text style={styles.buttonText}>Yes, leave</Text>
+                      <Pressable style={[styles.button, { flexGrow: 1 }]} onPress={() => void leave(project.id)} disabled={busy} accessibilityRole="button" accessibilityLabel={t('account.yesLeaveName', { name: project.name })}>
+                        <Text style={styles.buttonText}>{t('account.yesLeave')}</Text>
                       </Pressable>
-                      <Pressable style={[styles.secondaryButton, { flexGrow: 1 }]} onPress={() => setLeaving(null)} accessibilityRole="button" accessibilityLabel="Stay">
-                        <Text style={styles.secondaryButtonText}>Stay</Text>
+                      <Pressable style={[styles.secondaryButton, { flexGrow: 1 }]} onPress={() => setLeaving(null)} accessibilityRole="button" accessibilityLabel={t('account.stay')}>
+                        <Text style={styles.secondaryButtonText}>{t('account.stay')}</Text>
                       </Pressable>
                     </View>
                   )
                 ) : (
-                  <Pressable style={styles.secondaryButton} onPress={() => setLeaving(project.id)} accessibilityRole="button" accessibilityLabel={`Leave ${project.name}`}>
-                    <Text style={styles.secondaryButtonText}>Leave this project</Text>
+                  <Pressable style={styles.secondaryButton} onPress={() => setLeaving(project.id)} accessibilityRole="button" accessibilityLabel={t('account.leaveName', { name: project.name })}>
+                    <Text style={styles.secondaryButtonText}>{t('account.leaveThisProject')}</Text>
                   </Pressable>
                 )}
               </View>
             ))}
             <Text style={styles.muted}>
-              A project always keeps at least one research lead. What you already sent stays in the project.
+              {t('account.projectAlwaysKeepsAtLeast')}
             </Text>
           </View>
         </ScrollView>

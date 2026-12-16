@@ -10,16 +10,8 @@ import { useDb } from '../../src/forms/forms-context';
 import { startInterview } from '../../src/interviews/interview-store';
 import { useInterviews } from '../../src/interviews/interviews-context';
 import { usePalette, useStyles } from '../../src/ui/theme';
-
-const TYPE_LABELS: Record<Question['type'], string> = {
-  short_text: 'Short text',
-  long_text: 'Long text',
-  number: 'Number',
-  single_choice: 'One choice',
-  multiple_choice: 'Several choices',
-  date: 'Date',
-  yes_no: 'Yes / no',
-};
+import { t } from '../../src/i18n';
+import { QUESTION_TYPE } from '../../src/i18n/labels';
 
 /** One form, read from the phone (works offline): start an interview, or look through its questions. */
 export default function FormScreen() {
@@ -61,25 +53,25 @@ export default function FormScreen() {
         {/* Back to the existing forms screen (not a new copy of it on top). */}
         <Pressable
           accessibilityRole="link"
-          accessibilityLabel="Back to forms"
+          accessibilityLabel={t('form.backForms')}
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
         >
-          <Text style={styles.link}>{'‹ Forms'}</Text>
+          <Text style={styles.link}>{t('form.forms')}</Text>
         </Pressable>
         {form === null ? (
-          <Text style={styles.text}>This form is not on the phone any more. Go back and update the forms.</Text>
+          <Text style={styles.text}>{t('form.thisFormNotPhoneAny')}</Text>
         ) : (
           <>
             <Text style={styles.title} accessibilityRole="header">
               {form.title}
             </Text>
             {form.projectName ? (
-              <Text style={styles.muted} testID="form-project">{`Project: ${form.projectName}`}</Text>
+              <Text style={styles.muted} testID="form-project">{t('form.projectProjectname', { projectName: form.projectName })}</Text>
             ) : null}
-            <Text style={styles.muted}>{`Version ${form.version} · saved on this phone, works offline`}</Text>
+            <Text style={styles.muted}>{t('form.versionVersionSavedThisPhone', { version: form.version })}</Text>
             {form.kind === 'INTERVIEW_GUIDE' ? (
               <View style={styles.note}>
-                <Text style={styles.noteText}>This is an interview guide: start a recorded interview from a participant.</Text>
+                <Text style={styles.noteText}>{t('form.thisInterviewGuideStartRecorded')}</Text>
               </View>
             ) : (
             <Pressable
@@ -87,17 +79,17 @@ export default function FormScreen() {
               onPress={start}
               disabled={starting}
               accessibilityRole="button"
-              accessibilityLabel="Start interview"
+              accessibilityLabel={t('form.startInterview')}
               accessibilityState={{ busy: starting, disabled: starting }}
             >
-              {starting ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>Start interview</Text>}
+              {starting ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>{t('form.startInterview')}</Text>}
             </Pressable>
             )}
-            <Text style={styles.sectionTitle}>Questions</Text>
+            <Text style={styles.sectionTitle}>{t('form.questions')}</Text>
             {(form.definition.questions as Question[]).map((q, index) => (
               <View key={q.id} style={styles.card} testID="question-preview">
                 <Text style={styles.cardTitle}>{`${index + 1}. ${q.label}`}</Text>
-                <Text style={styles.muted}>{`${TYPE_LABELS[q.type]}${q.required ? ' · required' : ''}`}</Text>
+                <Text style={styles.muted}>{`${t(QUESTION_TYPE[q.type])}${q.required ? ` ${t('form.required')}` : ''}`}</Text>
               </View>
             ))}
           </>

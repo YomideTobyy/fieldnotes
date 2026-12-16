@@ -1,4 +1,6 @@
-import { STATUS_LABELS, type Status } from '../lib/format';
+import { STATUS } from '../i18n/labels';
+import { getT } from '../i18n/server';
+import type { Status } from '../lib/format';
 
 const tone: Record<Status, string> = {
   QUEUED: 'badge',
@@ -8,6 +10,7 @@ const tone: Record<Status, string> = {
   EXPIRED: 'badge',
 };
 
-export function StatusBadge({ status }: { status: Status }) {
-  return <span className={tone[status]}>{STATUS_LABELS[status]}</span>;
+export async function StatusBadge({ status }: { status: Status }) {
+  const t = await getT();
+  return <span className={tone[status]}>{t(STATUS[status])}</span>;
 }

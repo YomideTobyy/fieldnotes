@@ -1,12 +1,16 @@
 import {
   authResponseSchema,
+  emailChangeStatusSchema,
   projectSummarySchema,
   publicUserSchema,
+  readPreferences,
   recoveryOptionsSchema,
   syncFormsResponseSchema,
   syncParticipantsResponseSchema,
   syncSubmissionsResponseSchema,
   type AuthResponse,
+  type EmailChangeStatus,
+  type Preferences,
   type ProjectSummary,
   type PublicUser,
   type RecoveryOptions,
@@ -14,7 +18,9 @@ import {
   type SyncFormsResponse,
   type SyncParticipant,
   type SyncSubmissionsResponseParsed,
+  type UpdatePreferencesInput,
 } from '@fieldnotes/shared';
+import { t } from '../i18n';
 
 // Talking to the FieldNotes API from the phone. Plain functions over fetch,
 // so they can be tested without a phone (tests pass a fake fetch).
@@ -27,7 +33,7 @@ export type Fetch = typeof fetch;
  */
 export class OfflineError extends Error {
   constructor(serverUrl: string, cause: unknown) {
-    super(`Can't reach the server at ${serverUrl}.`, { cause });
+    super(t('errors.cantReachServer', { serverUrl }), { cause });
     this.name = 'OfflineError';
   }
 }
@@ -98,6 +104,16 @@ export interface ApiClient {
   changePassword(accessToken: string, currentPassword: string, newPassword: string): Promise<AccountReply<SignedOutElsewhere> | null>;
   /** POST /me/sign-out-others: every sign-in of yours except this phone's ends. */
   signOutOthers(accessToken: string): Promise<AccountReply<SignedOutElsewhere> | null>;
+  /** GET /me/preferences (Phase 10): how this person likes things to look. */
+  preferences(accessToken: string): Promise<AccountReply<Preferences> | null>;
+  /** PATCH /me/preferences: only what changes. */
+  savePreferences(accessToken: string, changes: UpdatePreferencesInput): Promise<AccountReply<Preferences> | null>;
+  /** GET /me/email-change: whether this server can change email addresses, and a change that is waiting. */
+  emailChange(accessToken: string): Promise<AccountReply<EmailChangeStatus> | null>;
+  /** POST /me/email-change: sends the link to the new address. */
+  requestEmailChange(accessToken: string, newEmail: string, currentPassword: string): Promise<AccountReply<EmailChangeStatus> | null>;
+  /** DELETE /me/email-change. */
+  cancelEmailChange(accessToken: string): Promise<AccountReply<null> | null>;
   /** POST /projects/:id/leave. */
   leaveProject(accessToken: string, projectId: string): Promise<AccountReply<null> | null>;
   /** GET /auth/recovery-options (Phase 9): can this server email reset links? */
@@ -152,12 +168,12 @@ export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, tim
 
   async function messageOf(res: Response): Promise<string> {
     const body = (await res.json().catch(() => null)) as { message?: unknown } | null;
-    return typeof body?.message === 'string' ? body.message : `The server answered ${res.status}.`;
+    return typeof body?.message === 'string' ? body.message : t('errors.serverAnsweredStatus', { status: res.status });
   }
 
   /** A change to your own account: done, refused (with the server's reason), or null when the token is not accepted. */
   async function account<T>(
-    method: 'POST' | 'PATCH',
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     accessToken: string,
     body: unknown,
@@ -180,7 +196,7 @@ export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, tim
     const message =
       typeof json?.message === 'string' && json.message !== 'Validation failed'
         ? json.message
-        : (issues[0]?.message ?? `The server answered ${res.status}.`);
+        : (issues[0]?.message ?? t('errors.serverAnsweredStatus', { status: res.status }));
     return { ok: false, status: res.status, message, issues };
   }
 
@@ -194,6 +210,12 @@ export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, tim
     changePassword: (token, currentPassword, newPassword) =>
       account('POST', '/me/password', token, { currentPassword, newPassword }, signedOut),
     signOutOthers: (token) => account('POST', '/me/sign-out-others', token, undefined, signedOut),
+    preferences: (token) => account('GET', '/me/preferences', token, undefined, readPreferences),
+    savePreferences: (token, changes) => account('PATCH', '/me/preferences', token, changes, readPreferences),
+    emailChange: (token) => account('GET', '/me/email-change', token, undefined, (json) => emailChangeStatusSchema.parse(json)),
+    requestEmailChange: (token, newEmail, currentPassword) =>
+      account('POST', '/me/email-change', token, { newEmail, currentPassword }, (json) => emailChangeStatusSchema.parse(json)),
+    cancelEmailChange: (token) => account('DELETE', '/me/email-change', token, undefined, () => null),
     leaveProject: (token, projectId) =>
       account('POST', `/projects/${encodeURIComponent(projectId)}/leave`, token, undefined, () => null),
     async recoveryOptions() {

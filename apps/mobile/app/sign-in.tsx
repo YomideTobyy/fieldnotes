@@ -7,6 +7,7 @@ import { signInMessage } from '../src/auth/session';
 import { useServerAddress } from '../src/config/use-server-address';
 import { Field, ProblemBox, type Problem } from '../src/ui/field';
 import { usePalette, useStyles } from '../src/ui/theme';
+import { t } from '../src/i18n';
 
 export default function SignIn() {
   const session = useSession();
@@ -18,7 +19,7 @@ export default function SignIn() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<Problem | null>(
     state.status === 'signed_out' && state.reason === 'ended'
-      ? { title: 'Signed out', detail: 'Your session has ended. Please sign in again.' }
+      ? { title: t('signIn.signedOut'), detail: t('signIn.yourSessionHasEndedPlease') }
       : null,
   );
   const [busy, setBusy] = useState(false);
@@ -38,25 +39,25 @@ export default function SignIn() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Text style={styles.title} accessibilityRole="header">
-            FieldNotes
+            {t('signIn.fieldnotes')}
           </Text>
-          <Text style={styles.muted}>Sign in once with a connection. After that, the app works offline.</Text>
+          <Text style={styles.muted}>{t('signIn.signOnceConnectionAfterThat')}</Text>
 
           {error && <ProblemBox problem={error} testID="sign-in-error" />}
 
           <Field
             id="server"
-            label="Server address"
+            label={t('signIn.serverAddress')}
             value={server}
             onChangeText={setServer}
-            placeholder="e.g. 192.168.1.20:3000"
+            placeholder={t('signIn.eG1921681')}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
           />
           <Field
             id="email"
-            label="Email"
+            label={t('signIn.email')}
             value={email}
             onChangeText={setEmail}
             autoCapitalize="none"
@@ -67,7 +68,7 @@ export default function SignIn() {
           />
           <Field
             id="password"
-            label="Password"
+            label={t('signIn.password')}
             value={password}
             onChangeText={setPassword}
             secureTextEntry
@@ -82,22 +83,22 @@ export default function SignIn() {
             onPress={submit}
             disabled={busy}
             accessibilityRole="button"
-            accessibilityLabel="Sign in"
+            accessibilityLabel={t('signIn.sign')}
             accessibilityState={{ busy, disabled: busy }}
           >
-            {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>Sign in</Text>}
+            {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>{t('signIn.sign')}</Text>}
           </Pressable>
 
           <Link href="/forgot-password" asChild>
             <Pressable accessibilityRole="link">
-              <Text style={styles.link}>Forgot password?</Text>
+              <Text style={styles.link}>{t('signIn.forgotPassword')}</Text>
             </Pressable>
           </Link>
 
-          <Text style={[styles.muted, { marginTop: 16 }]}>New here? Create an account, then join your project with the code from your research lead.</Text>
+          <Text style={[styles.muted, { marginTop: 16 }]}>{t('signIn.newHereCreateAccountThen')}</Text>
           <Link href="/sign-up" asChild>
-            <Pressable style={styles.secondaryButton} accessibilityRole="link" accessibilityLabel="Create an account">
-              <Text style={styles.secondaryButtonText}>Create an account</Text>
+            <Pressable style={styles.secondaryButton} accessibilityRole="link" accessibilityLabel={t('signIn.createAccount')}>
+              <Text style={styles.secondaryButtonText}>{t('signIn.createAccount')}</Text>
             </Pressable>
           </Link>
         </ScrollView>

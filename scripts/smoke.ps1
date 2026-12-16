@@ -218,6 +218,13 @@ try {
   # Only the platform owner may start projects (the default, set here so a .env saying otherwise can't change the test).
   Set-TempEnv 'LEAD_SIGNUP' 'closed'
   Set-TempEnv 'PLATFORM_OWNER_EMAIL' ''
+  # AI themes (Phase 10): a made-up key and an address where nothing answers,
+  # so the switches can be tried while nothing can reach an AI service, whatever .env says.
+  $fakeAiKey = 'smoke-not-a-real-key-' + [guid]::NewGuid().ToString('N')
+  Set-TempEnv 'AI_PROVIDER' 'openai'
+  Set-TempEnv 'AI_MODEL' 'smoke-model'
+  Set-TempEnv 'OPENAI_API_KEY' $fakeAiKey
+  Set-TempEnv 'OPENAI_BASE_URL' 'http://127.0.0.1:9'
 
   if (-not $SkipBuild) {
     Write-Host 'Setup: building (pnpm build)...'
@@ -335,6 +342,33 @@ try {
       $script:stepNote = 'Password recovery by email: OFF (no SMTP settings; research leads make reset links instead)'
     }
     $true
+  }
+
+  # Phase 10: an address can only change through a link sent to the new one, so only while email is on.
+  Step 'Changing an email address: offered only while the server can send email, and never without the password' {
+    $status = Invoke-Api GET '/me/email-change' $null $admin.accessToken
+    $ok = Expect $status 200; if ($ok -ne $true) { return $ok }
+    if ($status.Json.available -ne $script:emailOn) { return "email is $($script:emailOn), but: $($status.Text)" }
+    $try = Invoke-Api POST '/me/email-change' @{ newEmail = 'smoke.other@example.com'; currentPassword = 'not-the-password-1' } $admin.accessToken
+    $expected = if ($script:emailOn) { 400 } else { 409 }
+    if ($try.Status -ne $expected) { return "asking for a change gave HTTP $($try.Status), expected $expected" }
+    $fake = Invoke-Api POST '/auth/confirm-email/check' @{ token = ('A' * 43) }
+    if ($fake.Status -ne 200 -or $fake.Json.valid -ne $false) { return "a made-up link: $($fake.Text)" }
+    $me = Invoke-Api GET '/me' $null $admin.accessToken
+    if ($me.Json.email -ne $adminEmail) { return "the address changed to $($me.Json.email)" }
+    $script:stepNote = if ($script:emailOn) { 'offered (email is on)' } else { 'not offered (email is off)' }
+    $true
+  }
+
+  Step 'Preferences: each account has its own; a made-up time zone is refused' {
+    $set = Invoke-Api PATCH '/me/preferences' @{ timeZone = 'Africa/Johannesburg'; dateFormat = 'dmy' } $admin.accessToken
+    $ok = Expect $set 200; if ($ok -ne $true) { return $ok }
+    $bad = Invoke-Api PATCH '/me/preferences' @{ timeZone = 'Mars/Olympus' } $admin.accessToken
+    if ($bad.Status -ne 400) { return "a made-up time zone got HTTP $($bad.Status)" }
+    $get = Invoke-Api GET '/me/preferences' $null $admin.accessToken
+    if ($get.Json.timeZone -ne 'Africa/Johannesburg' -or $get.Json.dateFormat -ne 'dmy' -or $get.Json.theme -ne 'system') { return "saved: $($get.Text)" }
+    $back = Invoke-Api PATCH '/me/preferences' @{ timeZone = $null; dateFormat = 'text' } $admin.accessToken
+    Expect $back 200
   }
 
   Step 'Start project A (its creator becomes its research lead)' {
@@ -837,7 +871,7 @@ try {
   }
 
   if (-not $SkipBrowser) {
-    Step 'Web: in a real browser (Playwright + Edge): forms, data and users' {
+    Step 'Web: in a real browser (Playwright + Edge): forms, data, users, preferences and the AI switches' {
       Set-TempEnv 'E2E_BASE_URL' $script:webUrl
       Set-TempEnv 'E2E_ADMIN_EMAIL' $adminEmail
       Set-TempEnv 'E2E_ADMIN_PASSWORD' $adminPassword
@@ -853,7 +887,7 @@ try {
         return "the browser test failed (see $browserLog): $tail"
       }
       # A skipped test also exits 0: make sure both really ran.
-      if (-not (Select-String -Path $browserLog -Pattern '\b6 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
+      if (-not (Select-String -Path $browserLog -Pattern '\b8 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
         return "the browser tests did not all run (see $browserLog)"
       }
       $true
@@ -861,7 +895,7 @@ try {
   }
 
   if (-not $SkipBrowser) {
-    Step 'Mobile app (web build, in a real browser): sign in, create an account, interviews offline, participants with consent, a recorded interview' {
+    Step 'Mobile app (web build, in a real browser): sign in, create an account, interviews offline, participants with consent, a recorded interview, preferences' {
       # The dashboard's browser test turns sign-up off at its end: on again, with a fresh code.
       $code = Invoke-Api POST "$P/join-code" $null $admin.accessToken
       $ok = Expect $code 200; if ($ok -ne $true) { return "could not turn on joining: $ok" }
@@ -880,7 +914,7 @@ try {
         $tail = (Get-Content $mobileTestLog -Tail 15) -join ' | '
         return "the mobile browser test failed (see $mobileTestLog): $tail"
       }
-      if (-not (Select-String -Path $mobileTestLog -Pattern '\b3 passed\b' -Quiet) -or (Select-String -Path $mobileTestLog -Pattern '\bskipped\b' -Quiet)) {
+      if (-not (Select-String -Path $mobileTestLog -Pattern '\b4 passed\b' -Quiet) -or (Select-String -Path $mobileTestLog -Pattern '\bskipped\b' -Quiet)) {
         return "the mobile browser tests did not all run (see $mobileTestLog)"
       }
       $true
@@ -978,6 +1012,68 @@ try {
     $after = (Invoke-Api GET "$P/analyses?limit=100" $null $admin.accessToken).Json
     if (@($after).Count -ne @($before).Count) { return 'a preview started an analysis' }
     $script:stepNote = "interview question: $($question.Json.documentsAvailable) interview(s); whole project: $($project.Json.documentsAvailable) item(s), $($project.Json.characters) characters"
+    $true
+  }
+
+  # Phase 10: both switches, enforced by the API. No analysis is started: every
+  # attempt below is refused, and the key in use is a made-up one.
+  Step 'AI switches: off by default, and a new analysis is refused until the platform owner AND a research lead turn them on' {
+    $count = { @((Invoke-Api GET "$P/analyses?limit=100" $null $admin.accessToken).Json).Count }
+    $before = & $count
+    $platform = Invoke-Api GET '/admin/ai' $null $admin.accessToken
+    $ok = Expect $platform 200; if ($ok -ne $true) { return $ok }
+    if ($platform.Json.enabled -ne $false -or $platform.Json.keyConfigured -ne $true) { return "at the start: $($platform.Text)" }
+    if ($platform.Text -match [regex]::Escape($fakeAiKey)) { return 'the AI key is in the answer' }
+    $analyse = { Invoke-Api POST "$P/forms/$formId/analyses" @{ questionId = 'notes' } $admin.accessToken }
+    $refused = & $analyse
+    if ($refused.Status -ne 403 -or $refused.Text -notmatch 'turned off on this server') { return "with everything off: $($refused.Status) $($refused.Text)" }
+    # Only the platform owner has the server's switch; only this project's leads have the project's.
+    $notOwner = Invoke-Api PATCH '/admin/ai' @{ enabled = $true } $leadB.accessToken
+    if ($notOwner.Status -ne 403) { return "lead B turning on the server's switch: HTTP $($notOwner.Status)" }
+    $confirm = @{ enabled = $true; provider = 'openai'; confirmed = $true }
+    $tooEarly = Invoke-Api PUT "$P/ai" $confirm $admin.accessToken
+    if ($tooEarly.Status -ne 409) { return "the project's switch before the server's: HTTP $($tooEarly.Status)" }
+    $on = Invoke-Api PATCH '/admin/ai' @{ enabled = $true } $admin.accessToken
+    $ok = Expect $on 200; if ($ok -ne $true) { return "the server's switch: $ok" }
+    $refused = & $analyse
+    if ($refused.Status -ne 403 -or $refused.Text -notmatch 'off for this project') { return "with only the server's switch on: $($refused.Status) $($refused.Text)" }
+    $byWorker = Invoke-Api PUT "$P/ai" $confirm $recorder.accessToken
+    if ($byWorker.Status -ne 403) { return "a field worker turning it on: HTTP $($byWorker.Status)" }
+    $byLeadB = Invoke-Api PUT "$P/ai" $confirm $leadB.accessToken
+    if ($byLeadB.Status -ne 404) { return "lead B turning it on for project A: HTTP $($byLeadB.Status)" }
+    $noTick = Invoke-Api PUT "$P/ai" @{ enabled = $true; provider = 'openai' } $admin.accessToken
+    if ($noTick.Status -ne 400) { return "without the confirmation: HTTP $($noTick.Status)" }
+    $on = Invoke-Api PUT "$P/ai" $confirm $admin.accessToken
+    $ok = Expect $on 200; if ($ok -ne $true) { return "the project's switch: $ok" }
+    if ($null -ne $on.Json.block) { return "still blocked: $($on.Text)" }
+    # The record: who, when, which service, and the words; a field worker sees it too.
+    $seen = Invoke-Api GET "$P/ai" $null $recorder.accessToken
+    $ok = Expect $seen 200; if ($ok -ne $true) { return "the record for a field worker: $ok" }
+    $newest = @($seen.Json.record)[0]
+    if ($newest.by.name -ne 'Smoke Admin' -or $newest.providerName -ne 'OpenAI' -or $newest.statement -notmatch 'My consent forms and ethics approval allow this') { return "the record: $($seen.Text)" }
+    # The server's switch alone stops every project again.
+    $off = Invoke-Api PATCH '/admin/ai' @{ enabled = $false } $admin.accessToken
+    $ok = Expect $off 200; if ($ok -ne $true) { return "turning the server's switch off: $ok" }
+    $refused = & $analyse
+    if ($refused.Status -ne 403) { return "after turning it off: HTTP $($refused.Status)" }
+    $projectOff = Invoke-Api PUT "$P/ai" @{ enabled = $false } $admin.accessToken
+    $ok = Expect $projectOff 200; if ($ok -ne $true) { return "turning the project's switch off: $ok" }
+    if ((& $count) -ne $before) { return 'an analysis was started' }
+    $script:stepNote = "$(@($projectOff.Json.record).Count) entries in the project's record"
+    $true
+  }
+
+  Step 'Web: the Accounts page shows the email and AI panels, never a key; Settings shows the record' {
+    if (-not $webCookie) { return 'no signed-in session (the sign-in step failed)' }
+    $users = Invoke-Web GET '/users' -Cookie $webCookie
+    if ($users.Status -ne 200 -or $users.Text -notmatch 'data-testid="email-panel"' -or $users.Text -notmatch 'data-testid="ai-panel"' -or $users.Text -notmatch 'smoke-model') { return "the Accounts page: HTTP $($users.Status)" }
+    $settings = Invoke-Web GET "/projects/$projectA/settings" -Cookie $webCookie
+    if ($settings.Status -ne 200 -or $settings.Text -notmatch 'data-testid="ai-record"') { return "the Settings page: HTTP $($settings.Status)" }
+    $ai = Invoke-Web GET "/projects/$projectA/ai" -Cookie $webCookie
+    if ($ai.Status -ne 200) { return "the AI use page: HTTP $($ai.Status)" }
+    foreach ($page in @($users, $settings, $ai)) { if ($page.Text -match [regex]::Escape($fakeAiKey)) { return 'the AI key is in a page' } }
+    $logs = @(Get-ChildItem $logDir -Filter '*.log' | Select-String -SimpleMatch $fakeAiKey -List)
+    if ($logs.Count -gt 0) { return "the AI key is in a log: $($logs[0].Path)" }
     $true
   }
 

@@ -5,7 +5,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { RateLimiter } from '../src/auth/rate-limiter.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { addMember, createAccount, createProject, startApp, type TestAccount } from './helpers.js';
+import { addMember, createAccount, createProject, startApp, turnOnAi, type TestAccount } from './helpers.js';
 
 // Project isolation: the most important property of a server shared by many
 // research projects. Two projects, A and B, each with a research lead (OWNER)
@@ -80,6 +80,7 @@ describe('project isolation (e2e)', () => {
       transcripts: await prisma.transcript.findMany({ where: { interview: { participant: { projectId: projectB } } } }),
       members: await prisma.projectMember.findMany({ where: { projectId: projectB }, orderBy: { userId: 'asc' } }),
       project: await prisma.project.findUnique({ where: { id: projectB } }),
+      aiRecord: await prisma.projectAiRecord.count({ where: { projectId: projectB } }),
     });
   }
 
@@ -94,6 +95,7 @@ describe('project isolation (e2e)', () => {
     projectB = await createProject(app, ownerB, 'Project B');
     await addMember(app, projectA, workerA.id, 'COLLECTOR');
     await addMember(app, projectB, workerB.id, 'COLLECTOR');
+    await turnOnAi(app, projectA, projectB);
 
     // B: a published form with a draft version 2, a submission, an export,
     // an analysis, and a join code.
@@ -205,6 +207,10 @@ describe('project isolation (e2e)', () => {
     ['post', '/analyses/interview-question', { formId: b.guideFormId, questionId: 'story' }],
     ['get', '/theme-preview'],
     ['post', '/analyses/project'],
+    // Phase 10: the project's AI switch and its record.
+    ['get', '/ai'],
+    ['put', '/ai', { enabled: false }],
+    ['put', '/ai', { enabled: true, provider: 'openai', confirmed: true }],
   ];
 
   describe("through B's own URL, every route answers 404 to A's people (as if B did not exist)", () => {
@@ -362,6 +368,10 @@ describe('project isolation (e2e)', () => {
         ['get', '/exports'],
         ['get', '/analyses'],
         ['get', `/forms/${formA}/questions/notes/redaction-preview`],
+        ['post', `/forms/${formA}/analyses`, { questionId: 'notes' }],
+        ['post', '/analyses/project'],
+        ['put', '/ai', { enabled: false }],
+        ['put', '/ai', { enabled: true, provider: 'openai', confirmed: true }],
       ];
       for (const [method, path, body] of leadOnly) {
         const res = await api()[method as 'post'](`${base}${path}`).set(as(workerA)).send(body ?? {});
@@ -418,6 +428,9 @@ describe('project isolation (e2e)', () => {
         `/users/${workerB.id}/password-resets`,
         `/users/${ownerB.id}/password-resets`,
         '/me',
+        '/me/preferences',
+        '/me/email-change',
+        '/admin/ai',
         '/me/password-resets',
         '/projects',
         '/sync/forms',

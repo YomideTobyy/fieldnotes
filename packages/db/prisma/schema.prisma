@@ -55,6 +55,28 @@ model User {
   resetTokensMade    PasswordResetToken[] @relation("ResetTokensMade")
   passwordResetsDone PasswordResetAudit[] @relation("PasswordResetsDone")
   passwordResets     PasswordResetAudit[] @relation("PasswordResets")
+
+  // Phase 10: display preferences, email changes, and AI consent given for projects.
+  preferences  UserPreferences?
+  emailChanges EmailChange[]
+  aiRecords    ProjectAiRecord[]
+  aiSettings   PlatformSettings[]
+}
+
+// Phase 10: how one person likes FieldNotes to look, on the dashboard and in
+// the app. No row: the defaults. The allowed values are checked by the API
+// (packages/shared/src/preferences.ts), and read leniently.
+model UserPreferences {
+  userId     String   @id @db.Uuid
+  // An IANA name ("Africa/Johannesburg"); null: the time zone of the device.
+  timeZone   String?
+  dateFormat String   @default("text")
+  theme      String   @default("system")
+  textSize   String   @default("normal")
+  language   String   @default("en")
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 // One research project. Everything (forms and through them versions,
@@ -69,11 +91,16 @@ model Project {
   // null: joining by code is off. Unique across projects: a code names its project.
   joinCode          String?   @unique
   joinCodeCreatedAt DateTime? @db.Timestamptz(3)
+  // Phase 10, the project's AI switch. null (the default): off. Otherwise on,
+  // and this is the AI service a research lead confirmed the project's
+  // answers may be sent to ("openai"): for any other service it counts as off.
+  aiProvider        String?
 
   members      ProjectMember[]
   forms        Form[]
   participants Participant[]
   analyses     Analysis[]
+  aiRecords    ProjectAiRecord[]
 }
 
 // Who belongs to a project, and as what. One row per (project, user).
@@ -453,4 +480,66 @@ model PasswordResetAudit {
   target User  @relation("PasswordResets", fields: [targetId], references: [id], onDelete: Restrict)
 
   @@index([targetId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 10: email change, AI switches
+// ---------------------------------------------------------------------------
+
+// A request to change an account's email address. The address only changes
+// when the link sent to the NEW address is opened and the password given.
+// Only a SHA-256 hash of the link's token is stored, and the worker makes the
+// token (null until then), so neither the API nor Redis ever holds it.
+model EmailChange {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @db.Uuid
+  oldEmail  String
+  newEmail  String
+  tokenHash String?   @unique
+  // The sign-in it was asked from: that one stays when the others end.
+  sessionId String    @db.Uuid
+  // When the notice reached the old address: the link is only sent after it.
+  noticeSentAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// Settings of the whole server, changed by the platform owner on the Accounts
+// page. Exactly one row (a database CHECK: id = 1), made by the migration.
+model PlatformSettings {
+  id           Int      @id @default(1)
+  // The AI switch for the whole server. Off until the platform owner turns it on.
+  aiEnabled    Boolean  @default(false)
+  // How many AI analyses each project may start in any 24 hours (each one costs money).
+  aiDailyLimit Int      @default(5)
+  updatedById  String?  @db.Uuid
+  updatedAt    DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
+// The record of a project's AI switch: who turned it on or off, when, for
+// which AI service, and the words they confirmed. Append-only (a database
+// trigger refuses updates and deletes); every project member can see it.
+model ProjectAiRecord {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  projectId String   @db.Uuid
+  userId    String   @db.Uuid
+  // Their name at that moment: renaming the account later doesn't change the record.
+  userName  String
+  enabled   Boolean
+  provider  String
+  // What the research lead confirmed, word for word (null when turned off).
+  statement String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([projectId, createdAt])
 }

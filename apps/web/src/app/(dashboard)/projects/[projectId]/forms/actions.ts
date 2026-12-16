@@ -5,6 +5,7 @@ import { loginPageUrl } from '../../../../../lib/auth-flow';
 import * as commands from '../../../../../lib/form-commands';
 import type { CommandResult } from '../../../../../lib/form-commands';
 import { requireUser, services } from '../../../../../lib/server';
+import { getT } from '../../../../../i18n/server';
 
 // Server actions: functions the form builder's pages call, which run on the
 // web server. Next.js turns each into a POST endpoint (and checks the request
@@ -23,29 +24,33 @@ export type FormState = { message: string; issues: { path: string; message: stri
 
 /** The "New form" page's form (used with useActionState, bound to the project). */
 export async function createFormAction(projectId: string, _previous: FormState, formData: FormData): Promise<FormState> {
+  const t = await getT();
   const { accessToken } = await requireUser();
   const result = settle(
     await commands.createForm(services().api, accessToken, projectId, {
       title: formData.get('title'),
       description: formData.get('description'),
       kind: formData.get('kind'),
-    }),
+    }, t),
   );
   if (result.ok) redirect(`/projects/${projectId}/forms/${result.formId}`);
   return 'message' in result ? { message: result.message, issues: result.issues } : null;
 }
 
 export async function saveDraftAction(projectId: string, formId: string, version: number, definition: unknown) {
+  const t = await getT();
   const { accessToken } = await requireUser();
-  return settle(await commands.saveDraft(services().api, accessToken, projectId, formId, version, definition));
+  return settle(await commands.saveDraft(services().api, accessToken, projectId, formId, version, definition, t));
 }
 
 export async function publishAction(projectId: string, formId: string, version: number) {
+  const t = await getT();
   const { accessToken } = await requireUser();
-  return settle(await commands.publish(services().api, accessToken, projectId, formId, version));
+  return settle(await commands.publish(services().api, accessToken, projectId, formId, version, t));
 }
 
 export async function startDraftAction(projectId: string, formId: string) {
+  const t = await getT();
   const { accessToken } = await requireUser();
-  return settle(await commands.startDraft(services().api, accessToken, projectId, formId));
+  return settle(await commands.startDraft(services().api, accessToken, projectId, formId, t));
 }
