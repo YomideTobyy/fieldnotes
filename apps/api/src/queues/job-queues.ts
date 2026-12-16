@@ -9,6 +9,7 @@ import {
   QUEUES,
   TEST_EMAIL_JOB,
   THEME_ANALYSIS_JOB,
+  UNDO_EMAIL_JOB_OPTIONS,
   type CsvExportJob,
   type EmailChangeJob,
   type PasswordResetEmailJob,
@@ -89,7 +90,7 @@ export class JobQueues implements OnModuleDestroy {
   /** Phase 10: one of the emails of an email change. Only the change's id goes in the job. */
   addEmailChange(changeId: string, email: EmailChangeJob['email']): Promise<void> {
     const data: EmailChangeJob = { changeId, email };
-    return this.addWithin(this.email.add(EMAIL_CHANGE_JOB, data, EMAIL_JOB_OPTIONS));
+    return this.addWithin(this.email.add(EMAIL_CHANGE_JOB, data, email === 'changed' ? UNDO_EMAIL_JOB_OPTIONS : EMAIL_JOB_OPTIONS));
   }
 
   /**

@@ -44,7 +44,7 @@ export function EmailChangeCard() {
     setBusy(true);
     const result = await cancelEmailChange(session);
     setBusy(false);
-    if (result.ok) setStatus({ available: true, pending: null });
+    if (result.ok) setStatus({ ...status, pending: null });
     setNote(result.ok ? { text: t('emailChange.cancelled') } : result);
   };
 

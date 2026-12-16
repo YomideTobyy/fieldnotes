@@ -292,6 +292,22 @@ If you change your own email address on the Account page, also change
 `PLATFORM_OWNER_EMAIL` in `.env.production` to the new one and run
 `./scripts/deploy.sh` again. Otherwise the script below looks for the old one.
 
+### Updating to the undo link for email changes
+
+No new setting is needed. The normal update does everything (one migration,
+which only adds things):
+
+```bash
+cd /opt/fieldnotes
+./scripts/deploy.sh
+```
+
+After someone changes their email address, the old address now gets a link that
+undoes it for 3 days. If someone tells you their account was taken: press
+**Deactivate** on the Accounts page, let them use that link, and only then
+press **Reactivate**. If **you** undo a change of your own address, check that
+`PLATFORM_OWNER_EMAIL` in `.env.production` names the address you have again.
+
 ## If you forget your own password (platform owner)
 
 Nobody can reset the platform owner's password from the dashboard, so there

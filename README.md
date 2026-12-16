@@ -217,6 +217,10 @@ Everything inside a project starts with `/projects/:projectId`. If you aren't a 
 | `POST /users/:id/send-reset-email` | platform owner | 202: the worker emails the normal 1-hour reset link to the account's **own** address; nothing about the link comes back; recorded; 409 while email is off; not yourself |
 | `GET /users/:id/password-resets` | platform owner | that account's reset record, without project names |
 | `POST /projects/:projectId/members/:userId/reset-link` | research leads | 201 + a one-time token (24 h) for a field worker whose every project you lead |
+| `GET /me/email-change`, `POST`, `DELETE` | signed in | your email change: whether it is possible, one that is waiting, until when the last one can be undone; ask for one (current password); cancel it |
+| `POST /me/email-change/lock`, `GET /me/email-change/history` | signed in | "Lock this change now" (409 if there is nothing to lock); when your address was changed, locked or changed back |
+| `POST /auth/confirm-email`, `/check`, `/lock` | whoever holds the link sent to the new address | confirm the change (link and password), see if the link works, lock the change right afterwards |
+| `POST /auth/undo-email-change`, `/check` | whoever holds the link sent to the previous address | undo the change within 3 days (once), see if the link works |
 | `GET /me/password-resets` | signed in | your own reset record (who, when, how, through which project) |
 | `GET /admin/ping` | platform owner | `{ "status": "ok", "message": "pong" }` |
 | `POST /projects/:projectId/forms` | research leads | 201 + the form, with an empty draft version 1 |
@@ -345,6 +349,10 @@ pnpm db:deploy
 ```
 
 **AI themes are off after the upgrade, everywhere**, even if you used them before: the platform owner turns them on under **Accounts > AI themes**, then a research lead of each project under **Settings > AI themes**. Earlier results stay readable. On the server, `./scripts/deploy.sh` does everything; no new setting is needed.
+
+### Upgrading to the undo link for email changes (after Phase 10)
+
+One migration, `20261217090000_undo_email_change`: one new table and a few empty columns; nothing that exists is changed. Back up first, then run the same three commands as above. No new setting. An address changed *before* this upgrade has no undo link.
 
 ### Recording a demo safely
 
@@ -1056,6 +1064,18 @@ The user decided the platform owner must have **no way to obtain, see, set or us
 - **Only while email is on**, and only for yourself: there is no route to change anyone else's address, for the platform owner either.
 - **If the platform owner changes their own address**, `PLATFORM_OWNER_EMAIL` in the server's `.env.production` must be changed too (the page says so); otherwise `scripts/reset-owner-password.sh` looks for the old address.
 
+**Undoing an email change** (added after the Phase 10 review)
+- **Why:** someone who knows your password could move your account to *their* address, and then nobody could give it back. Now the "your address was changed" email to the **previous** address carries a link that undoes the change, for **3 days**, once. The email says first that you can ignore it if the change was yours.
+- **What undoing does:** the previous address is back, **every** sign-in ends, waiting reset links stop working (also links the account itself had made for others, as a research lead), and the password is replaced by one nobody knows. A normal reset link is then emailed to the previous address, and only a link sent by email can set the new password: a research lead's link is refused until then (the platform owner's recovery script on the server still works for their own account). The address that had been new gets an email saying it was undone.
+- **The link needs no password,** because whoever took the account may have changed it. Opening the link only shows a page; nothing happens until the button is pressed, since some mail programs open links by themselves.
+- **"Lock this change now"** switches the link off at once. It is on the page that confirms the new address, and on the dashboard's Account page for as long as the link works. Use it if the change was yours and other people can read the old mailbox. The previous address gets an email saying that the link is off.
+- **Three things that keep the undo possible:** nobody else can take the previous address meanwhile (signing up with it gets the usual "already exists"); a second change has to wait until the first is locked or 3 days old; and the address only changes if the email about it could be queued. That email is retried for about 4 hours, and after that every hour until the 3 days are over.
+- **It says nothing to strangers:** a link that is unknown, used, locked or too old always gets the same answer. Only a hash of the link is stored, the worker makes it, and attempts are limited per address (20 uses and 60 checks per 15 minutes).
+- **The history** on the Account page shows when your address was changed, locked or changed back. It is append-only, like the reset record, and contains no addresses.
+- **What it does not solve:** the lock button works for whoever is signed in at the new address, so a thief who knows about it can press it straight away, and then only deactivating the account helps. The first notice ("someone asked to change it"), sent *before* anything changes, remains the best moment to act, and says so.
+- **For the platform owner, when someone says their account was taken:** press **Deactivate**. That stops the thief, who can't lock the change any more, while the undo link keeps working. Reactivate only **after** the person has used the link: until then the account still has the thief's address. Then they use "Forgot password?".
+- **Independent security review of this change** (a separate reviewer, read only). No High findings. *Medium, fixed:* the lock button of a page left open still worked after the account was deactivated; reset links that a thief made in a research lead's account, for that lead's field workers, survived the undo. *Low, fixed:* the email with the undo link could fail for good unnoticed; a repeated job could switch off a link already delivered; the previous address wasn't told about a lock; a few misleading texts, and an error page where a message was meant. *Accepted:* the lock button in a thief's hands (above); undoing doesn't bring back members, roles or join codes a thief changed in a project (the page tells research leads to check); links a research lead made for others also survive an ordinary password reset of that lead, for up to 24 hours, as before.
+
 **The AI switches**
 - **Two people decide.** The *platform owner* turns AI themes on for the server (Accounts > AI themes), which needs a key in the environment; otherwise the page says which setting is missing. Then a *research lead* turns them on for their own project (Settings), by ticking: "Participant answers, notes and transcripts, with recognised personal details removed, will be sent to <service>. My consent forms and ethics approval allow this." Both start **off**, also for existing projects.
 - **The record** (`ProjectAiRecord`): who, when, which service, and the sentence they confirmed, word for word. It is append-only (a database trigger refuses changes and deletions), and every member of the project sees it (field workers on their "AI use" page). It is on the dashboard, not in the app.
@@ -1072,7 +1092,7 @@ The user decided the platform owner must have **no way to obtain, see, set or us
 - *Medium:* a "Forgot password?" email being made at the very moment an address changed could send a working link to the *old* address. The worker now reads the address under the same lock that the change takes.
 - *Medium (in part):* a research lead could use their own reset link for a field worker and then move the account to an address they control, for good. The address can't change for 7 days after a lead's link was used, so its owner can still take the account back with "Forgot password?".
 - *Low:* deactivating an account now cancels a waiting email change; the link is sent only after the mail server has taken the notice to the old address; a link can't be used once email is turned off; expired and 30-day-old change records are deleted; mail errors in the log no longer repeat an address; using a reset link and an email change at the same moment wait for each other; the AI record is always shown in full and keeps the person's name as it was; an answer the AI service already charged for is not asked for again automatically; unknown AI errors are stored without their text, which could have repeated a badly written key.
-- **Accepted, and worth knowing:** *whoever knows someone's password can now move the account to their own address*, and then "Forgot password?" reaches them, not the owner. Before Phase 10 the owner could always win the account back by email. The old address is told twice (when it is asked, and when it is done), and the platform owner can deactivate the account, but nobody can hand it back. An "undo" link to the old address would fix this, but would also give 7 days of power to anyone reading a mailbox the person left *because* it was no longer safe. That is a choice for the platform owner; it isn't built.
+- **Accepted at first, since fixed in part:** whoever knew someone's password could move the account to their own address, and nobody could hand it back. See "Undoing an email change" above for the fix and for what it does not solve.
 - *Also accepted:* a temporary AI failure (a timeout) is tried up to 3 times and may be charged each time, though it counts once towards the limit; rate limits are kept in the API's memory.
 
 **Private by default:** no analytics, no tracking, no outside fonts or scripts. The only outside services are the ones you set up: the mail service and the AI service.

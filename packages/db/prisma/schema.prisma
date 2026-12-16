@@ -28,17 +28,20 @@ enum ProjectRole {
 // Database CHECK (integrity_checks migration): email must be stored trimmed and
 // lower-case, so "Alice@x.com" and "alice@x.com" cannot both exist.
 model User {
-  id              String   @id @default(uuid(7)) @db.Uuid
-  email           String   @unique
-  passwordHash    String
-  name            String
+  id               String   @id @default(uuid(7)) @db.Uuid
+  email            String   @unique
+  passwordHash     String
+  name             String
   // The person who runs this server (the first account): may manage all
   // accounts (rename, deactivate, send a reset email) and create projects even when
   // LEAD_SIGNUP is closed. Gives no access to any project's data by itself.
-  isPlatformOwner Boolean  @default(false)
+  isPlatformOwner  Boolean  @default(false)
   // Deactivated users cannot log in, and all their sessions are revoked.
-  isActive        Boolean  @default(true)
-  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  isActive         Boolean  @default(true)
+  // Set when an email change is undone: the old password is gone, and only a
+  // reset link sent to the account's own address can set a new one.
+  mustResetByEmail Boolean  @default(false)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
 
   formsCreated      Form[]
   submissions       Submission[]
@@ -59,6 +62,7 @@ model User {
   // Phase 10: display preferences, email changes, and AI consent given for projects.
   preferences  UserPreferences?
   emailChanges EmailChange[]
+  emailHistory EmailChangeRecord[]
   aiRecords    ProjectAiRecord[]
   aiSettings   PlatformSettings[]
 }
@@ -352,41 +356,41 @@ enum AnalysisStatus {
 // answers to the AI model and stores the themes it found.
 // Database CHECK (analyses migration): a SUCCEEDED analysis has its result.
 model Analysis {
-  id               String         @id @default(uuid(7)) @db.Uuid
-  projectId        String         @db.Uuid
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  projectId          String         @db.Uuid
   // Phase 7: what is analysed. SURVEY_QUESTION: one open question of a survey
   // (formId, questionId). INTERVIEW_QUESTION: one question of an interview
   // guide, across all its interviews (notes and transcripts). PROJECT:
   // everything collected about the project's participants.
-  scope            AnalysisScope  @default(SURVEY_QUESTION)
+  scope              AnalysisScope  @default(SURVEY_QUESTION)
   // The same as one key: "<formId>:<questionId>", or "project".
-  target           String
-  formId           String?        @db.Uuid
+  target             String
+  formId             String?        @db.Uuid
   // A question id of the form (stable across versions).
-  questionId       String?
+  questionId         String?
   // What was analysed, in words: the question's label when requested
   // (versions can reword it later), or "Everything in the project".
-  questionLabel    String
-  requestedById    String         @db.Uuid
-  status           AnalysisStatus @default(QUEUED)
-  createdAt        DateTime       @default(now()) @db.Timestamptz(3)
-  startedAt        DateTime?      @db.Timestamptz(3)
-  finishedAt       DateTime?      @db.Timestamptz(3)
-  snapshotAt       DateTime?      @db.Timestamptz(3)
-  attempts         Int            @default(0)
-  answersAvailable Int?
-  answersAnalysed  Int?
+  questionLabel      String
+  requestedById      String         @db.Uuid
+  status             AnalysisStatus @default(QUEUED)
+  createdAt          DateTime       @default(now()) @db.Timestamptz(3)
+  startedAt          DateTime?      @db.Timestamptz(3)
+  finishedAt         DateTime?      @db.Timestamptz(3)
+  snapshotAt         DateTime?      @db.Timestamptz(3)
+  attempts           Int            @default(0)
+  answersAvailable   Int?
+  answersAnalysed    Int?
   // How many of those were shortened to fit what one request can hold (Phase 7).
   documentsShortened Int?
   // Personal details removed before sending: { email, url, phone, idNumber, name }.
-  redactions       Json?
+  redactions         Json?
   // The model that answered (a fallback model can step in).
-  model            String?
+  model              String?
   // { summary, themes: [{ title, description, answerCount, submissionIds, quotes }] }
-  resultJson       Json?
-  inputTokens      Int?
-  outputTokens     Int?
-  error            String?
+  resultJson         Json?
+  inputTokens        Int?
+  outputTokens       Int?
+  error              String?
 
   project     Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
   form        Form?   @relation(fields: [formId], references: [id], onDelete: Restrict)
@@ -491,22 +495,54 @@ model PasswordResetAudit {
 // Only a SHA-256 hash of the link's token is stored, and the worker makes the
 // token (null until then), so neither the API nor Redis ever holds it.
 model EmailChange {
-  id        String    @id @default(uuid(7)) @db.Uuid
-  userId    String    @db.Uuid
-  oldEmail  String
-  newEmail  String
-  tokenHash String?   @unique
+  id              String    @id @default(uuid(7)) @db.Uuid
+  userId          String    @db.Uuid
+  oldEmail        String
+  newEmail        String
+  tokenHash       String?   @unique
   // The sign-in it was asked from: that one stays when the others end.
-  sessionId String    @db.Uuid
+  sessionId       String    @db.Uuid
   // When the notice reached the old address: the link is only sent after it.
-  noticeSentAt DateTime? @db.Timestamptz(3)
-  createdAt DateTime  @default(now()) @db.Timestamptz(3)
-  expiresAt DateTime  @db.Timestamptz(3)
-  usedAt    DateTime? @db.Timestamptz(3)
+  noticeSentAt    DateTime? @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt       DateTime  @db.Timestamptz(3)
+  usedAt          DateTime? @db.Timestamptz(3)
+  // For 3 days after the change, a link sent to the OLD address can undo it
+  // (made by the worker, stored as a hash), unless the change is locked first.
+  // Meanwhile nobody else can take the old address.
+  undoTokenHash   String?   @unique
+  undoExpiresAt   DateTime? @db.Timestamptz(3)
+  // When the mail server took the email about the change (with the undo link).
+  undoEmailSentAt DateTime? @db.Timestamptz(3)
+  // For "Lock this change now" on the confirmation page, which may not be signed in.
+  lockTokenHash   String?   @unique
+  lockedAt        DateTime? @db.Timestamptz(3)
+  undoneAt        DateTime? @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([oldEmail])
+}
+
+enum EmailChangeEvent {
+  CHANGED
+  LOCKED
+  UNDONE
+}
+
+// What happened to an account's email address, shown to that person.
+// Append-only (a database trigger), and without addresses: those are in
+// EmailChange, which is deleted after a while.
+model EmailChangeRecord {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  userId    String           @db.Uuid
+  event     EmailChangeEvent
+  createdAt DateTime         @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, createdAt])
 }
 
 // Settings of the whole server, changed by the platform owner on the Accounts

@@ -19,6 +19,11 @@ export async function checkEmailLinkAction(token: string): Promise<EmailChangeTo
   return settings.checkEmailChangeLink(services().api, token, clientAddress(await headers()));
 }
 
+/** "Lock this change now", right after confirming. False: it didn't work. */
+export async function lockConfirmedEmailAction(lockToken: string): Promise<boolean> {
+  return settings.lockEmailChangeWithToken(services().api, lockToken, clientAddress(await headers()));
+}
+
 export async function confirmEmailAction(token: string, _previous: ConfirmEmailState, formData: FormData): Promise<ConfirmEmailState> {
   const t = await getT();
   const result = await settings.confirmEmailChange(

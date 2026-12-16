@@ -100,14 +100,16 @@ export type TestEmailJob = z.infer<typeof testEmailJobSchema>;
  * Phase 10: the emails of an email change. The job names the change only (the
  * addresses are read from the database, the link's token is made in the
  * worker), and each email is its own job, so a retry never repeats another.
- *   confirm: the link, to the NEW address;
- *   notice:  "someone asked to change the address", to the OLD address;
- *   changed: "the address was changed", to the OLD address.
+ *   link:    "someone asked to change the address" to the OLD address, then
+ *            the confirmation link to the NEW one;
+ *   changed: "the address was changed", with the undo link, to the OLD address;
+ *   locked:  "the change was locked", to the OLD address;
+ *   undone:  "the change was undone", to the address that was NEW.
  */
 export const EMAIL_CHANGE_JOB = 'email-change';
 export const emailChangeJobSchema = z.strictObject({
   changeId: z.uuid(),
-  email: z.enum(['link', 'changed']),
+  email: z.enum(['link', 'changed', 'locked', 'undone']),
 });
 export type EmailChangeJob = z.infer<typeof emailChangeJobSchema>;
 
@@ -117,4 +119,14 @@ export const EMAIL_JOB_OPTIONS = {
   backoff: { type: 'exponential', delay: 10_000 },
   removeOnComplete: true,
   removeOnFail: { age: 24 * 60 * 60 },
+} as const;
+
+/**
+ * The email with the undo link matters more than most: it is the only way back
+ * for someone whose account was taken. Tried for about 4 hours.
+ */
+export const UNDO_EMAIL_JOB_OPTIONS = {
+  ...EMAIL_JOB_OPTIONS,
+  attempts: 10,
+  backoff: { type: 'exponential', delay: 30_000 },
 } as const;

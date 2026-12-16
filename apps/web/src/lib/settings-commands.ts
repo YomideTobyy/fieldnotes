@@ -3,15 +3,18 @@ import {
   emailChangeTokenStatusSchema,
   requestEmailChangeSchema,
   resetTokenSchema,
+  undoEmailTokenStatusSchema,
   updatePlatformAiSchema,
   updatePreferencesSchema,
   updateProjectAiSchema,
   type EmailChanged,
   type EmailChangeTokenStatus,
+  type EmailChangeUndone,
+  type UndoEmailTokenStatus,
 } from '@fieldnotes/shared';
 import { z } from 'zod';
 import { english, type T } from '../i18n/translate';
-import type { ApiClient } from './api';
+import { ApiUnavailableError, type ApiClient, type ApiReply } from './api';
 import { failure, type CommandResult } from './form-commands';
 
 // Phase 10: preferences, changing your email address, and the AI switches.
@@ -19,6 +22,13 @@ import { failure, type CommandResult } from './form-commands';
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 const uuid = z.uuid();
+
+/** Null when the API can't be reached or answers "not now" (the client throws then): these pages keep their link and say "try again". */
+const orUnavailable = (call: Promise<ApiReply>): Promise<ApiReply | null> =>
+  call.catch((error: unknown) => {
+    if (error instanceof ApiUnavailableError) return null;
+    throw error;
+  });
 
 const invalid = (error: z.ZodError, t: T) => ({
   ok: false as const,
@@ -83,10 +93,56 @@ export async function confirmEmailChange(
   }
   const parsed = confirmEmailChangeSchema.safeParse({ token: changeToken, currentPassword: text(currentPassword) });
   if (!parsed.success) return invalid(parsed.error, t);
-  const reply = await api.publicPost('/auth/confirm-email', parsed.data, clientIp);
+  const reply = await orUnavailable(api.publicPost('/auth/confirm-email', parsed.data, clientIp));
+  if (!reply) return { ok: false, message: t('emailChange.notNow'), issues: [] };
   if (reply.status === 200) return { ok: true, changed: reply.body as EmailChanged };
   if (reply.status === 429) return { ok: false, message: t('resetPassword.tooManyAttemptsPleaseWait'), issues: [] };
   return failure(reply, t) as CommandResult<{ changed: EmailChanged }>;
+}
+
+/** "Lock this change now" on your Account page: the previous address can't undo it any more. */
+export async function lockEmailChange(api: ApiClient, token: string, t: T = english): Promise<CommandResult> {
+  const reply = await api.send('POST', '/me/email-change/lock', token);
+  return reply.status === 200 ? { ok: true } : failure(reply, t);
+}
+
+/** The same on the page that just confirmed the change, with the token that page was given. */
+export async function lockEmailChangeWithToken(api: ApiClient, lockToken: unknown, clientIp: string | null): Promise<boolean> {
+  const parsed = resetTokenSchema.safeParse(lockToken);
+  if (!parsed.success) return false;
+  return (await orUnavailable(api.publicPost('/auth/confirm-email/lock', { token: parsed.data }, clientIp)))?.status === 204;
+}
+
+/** Is this undo link still good? Anything odd counts as "no". */
+export async function checkUndoEmailLink(
+  api: ApiClient,
+  undoToken: unknown,
+  clientIp: string | null,
+): Promise<UndoEmailTokenStatus | 'rate_limited'> {
+  const parsed = resetTokenSchema.safeParse(undoToken);
+  if (!parsed.success) return { valid: false };
+  const reply = await api.publicPost('/auth/undo-email-change/check', { token: parsed.data }, clientIp);
+  if (reply.status === 429) return 'rate_limited';
+  const status = undoEmailTokenStatusSchema.safeParse(reply.body);
+  return reply.status === 200 && status.success ? status.data : { valid: false };
+}
+
+/** Undoes an email change with the link sent to the previous address. */
+export async function undoEmailChange(
+  api: ApiClient,
+  undoToken: unknown,
+  clientIp: string | null,
+  t: T = english,
+): Promise<{ ok: true; undone: EmailChangeUndone } | { ok: false; message: string }> {
+  const parsed = resetTokenSchema.safeParse(undoToken);
+  if (!parsed.success) return { ok: false, message: t('resetPassword.thisLinkNotCompleteCopy') };
+  const reply = await orUnavailable(api.publicPost('/auth/undo-email-change', { token: parsed.data }, clientIp));
+  if (!reply) return { ok: false, message: t('emailUndo.notNow') };
+  if (reply.status === 200) return { ok: true, undone: reply.body as EmailChangeUndone };
+  if (reply.status === 429) return { ok: false, message: t('resetPassword.tooManyAttemptsPleaseWait') };
+  if (reply.status === 400) return { ok: false, message: t('emailUndo.linkInvalid') };
+  const result = failure(reply, t);
+  return { ok: false, message: !result.ok && 'message' in result ? result.message : t('resetPassword.pleaseTryAgain') };
 }
 
 /** The platform owner's AI switch and/or the daily limit for each project. */

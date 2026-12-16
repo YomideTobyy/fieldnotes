@@ -7,12 +7,15 @@ import {
   emailChangedEmail,
   emailChangeJobSchema,
   emailChangeLinkUrl,
+  emailChangeLockedEmail,
   emailChangeNoticeEmail,
+  emailChangeUndoneEmail,
   passwordResetEmail,
   passwordResetEmailJobSchema,
   resetLinkUrl,
   testEmail,
   testEmailJobSchema,
+  undoEmailLinkUrl,
 } from '@fieldnotes/shared';
 import type { Mailer } from '../email/mailer.js';
 import { defineJob } from '../job-handler.js';
@@ -92,12 +95,15 @@ export function passwordResetEmailJob(deps: EmailDeps) {
 }
 
 /**
- * The emails of an email change (Phase 10). Two jobs:
+ * The emails of an email change (Phase 10). Four jobs:
  *   link:    first the notice "someone asked to change it" to the OLD address;
  *            only once the mail server has taken that, the one-time link to the
  *            NEW address. Its token is made here and stored only as a hash,
  *            like a reset link's;
- *   changed: "it was changed", to the OLD address.
+ *   changed: "it was changed", to the OLD address, with a link that undoes it
+ *            for 3 days;
+ *   locked:  "it was locked, the link is off", to the OLD address;
+ *   undone:  "it was undone", to the address that had been NEW.
  */
 export function emailChangeJob(deps: EmailDeps) {
   return defineJob({
@@ -105,18 +111,26 @@ export function emailChangeJob(deps: EmailDeps) {
 
     async run({ changeId, email }, { log }) {
       const { mailer, publicWebUrl } = mailerOrThrow(deps);
+      if (email === 'changed') {
+        const sent = await sendEmailChanged(deps.db, mailer, publicWebUrl, changeId);
+        if (sent) log.info(`email change ${changeId}: changed email sent`);
+        return { sent };
+      }
       const change = await deps.db.emailChange.findUnique({
         where: { id: changeId },
-        select: { oldEmail: true, newEmail: true, usedAt: true, expiresAt: true, noticeSentAt: true, user: { select: { isActive: true } } },
+        select: { oldEmail: true, newEmail: true, usedAt: true, expiresAt: true, noticeSentAt: true, lockedAt: true, undoneAt: true, user: { select: { isActive: true } } },
       });
       if (!change) {
         // Cancelled, or replaced by a newer request (which sends its own notice).
         log.info(`email change ${changeId} is gone; nothing sent (${email})`);
         return { sent: false };
       }
-      if (email === 'changed') {
-        if (!change.usedAt) return { sent: false };
-        await mailer.send({ to: change.oldEmail, ...emailChangedEmail() });
+      if (email === 'locked') {
+        if (!change.lockedAt) return { sent: false };
+        await mailer.send({ to: change.oldEmail, ...emailChangeLockedEmail() });
+      } else if (email === 'undone') {
+        if (!change.undoneAt) return { sent: false };
+        await mailer.send({ to: change.newEmail, ...emailChangeUndoneEmail() });
       } else {
         if (change.usedAt || change.expiresAt <= new Date() || !change.user.isActive) return { sent: false };
         if (!change.noticeSentAt) {
@@ -141,6 +155,34 @@ export function emailChangeJob(deps: EmailDeps) {
       return { sent: true };
     },
   });
+}
+
+/**
+ * "It was changed", to the old address. The undo link's token is made here and
+ * stored only as a hash. Once the mail server has taken it, it isn't sent
+ * again: another one would switch off the link already in the mailbox. Also
+ * used hourly for changes whose email never went out (expire-exports.ts).
+ */
+export async function sendEmailChanged(db: PrismaClient, mailer: Mailer, publicWebUrl: string, changeId: string): Promise<boolean> {
+  const token = randomBytes(32).toString('base64url');
+  const message = await db.$transaction(async (tx) => {
+    // The API queues this job just before its transaction ends. Waiting for the
+    // account's lock means the change is read only once it is final.
+    await tx.$queryRaw`
+      SELECT "id" FROM "User" WHERE "id" = (SELECT "userId" FROM "EmailChange" WHERE "id" = ${changeId}::uuid) FOR UPDATE`;
+    const change = await tx.emailChange.findUnique({ where: { id: changeId } });
+    if (!change?.usedAt || change.undoneAt || change.undoEmailSentAt) return null;
+    // Locked already, or too late: tell them all the same, without a link.
+    const until = change.undoExpiresAt;
+    const undoable = !change.lockedAt && until !== null && until > new Date();
+    // A retry makes a new token: the email that failed is worth nothing then.
+    if (undoable) await tx.emailChange.update({ where: { id: changeId }, data: { undoTokenHash: hashResetToken(token) } });
+    return { to: change.oldEmail, ...emailChangedEmail(undoable ? { link: undoEmailLinkUrl(publicWebUrl, token), until } : null) };
+  }, { timeout: 20_000 });
+  if (!message) return false;
+  await mailer.send(message);
+  await db.emailChange.updateMany({ where: { id: changeId }, data: { undoEmailSentAt: new Date() } });
+  return true;
 }
 
 /** The platform owner's "Send test email", to their own address. */

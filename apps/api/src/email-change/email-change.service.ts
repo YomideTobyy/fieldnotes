@@ -1,15 +1,19 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   EMAIL_CHANGE_MINUTES,
+  EMAIL_UNDO_DAYS,
   emailConfig,
   type ConfirmEmailChangeInput,
   type EmailChanged,
+  type EmailChangeRecordEntry,
   type EmailChangeStatus,
   type EmailChangeTokenStatus,
+  type EmailChangeUndone,
   type PublicUser,
   type RequestEmailChangeInput,
+  type UndoEmailTokenStatus,
 } from '@fieldnotes/shared';
 import { ipBucket } from '../auth/client-ip.js';
 import { RateLimiter } from '../auth/rate-limiter.service.js';
@@ -19,6 +23,7 @@ import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { JobQueues } from '../queues/job-queues.js';
 import { PasswordService } from '../users/password.service.js';
+import { isAddressKept, stillUndoable } from './undo-window.js';
 
 const DAY_MS = 24 * 60 * 60_000;
 /** Changes one account may ask for, and links one address may be sent, per day. */
@@ -39,6 +44,10 @@ const NOT_YOUR_PASSWORD = 'That is not your current password.';
 const LINK_GONE = 'This link has expired or was already used. Ask for a new one on your Account page.';
 const EMAIL_OFF = "Email addresses can't be changed on this server: it can't send the confirmation link (no SMTP_ settings).";
 const TAKEN = 'Another account already uses this email address.';
+const STILL_UNDOABLE = `Your email address was changed less than ${EMAIL_UNDO_DAYS} days ago, and the previous address can still undo that. To change it again now, first press "Lock this change now" on your Account page (on the dashboard).`;
+const NOTHING_TO_LOCK = 'There is nothing to lock: the change was already locked or undone, or the time to undo it has passed.';
+/** One answer for every undo link that doesn't work: unknown, used, locked or too old. */
+const UNDO_LINK_GONE = 'This link no longer works.';
 
 const logger = new Logger('EmailChange');
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -57,10 +66,12 @@ const fieldProblem = (path: string, message: string) =>
  *  3. nothing changes until the link is opened AND the password is given
  *     again: a mistyped address means a stranger holds the link, who could
  *     otherwise take the account over with "Forgot password?";
- *  4. then every other sign-in ends, and unused reset links stop working.
+ *  4. then every other sign-in ends, and unused reset links stop working;
+ *  5. for 3 days a link sent to the OLD address can undo it (undo), unless
+ *     someone signed in at the new address locks the change first (lock).
  *
  * Only for yourself: there is no route to change anyone else's address. The
- * link's token is made in the worker, so it never passes through the API.
+ * links' tokens are made in the worker, so they never pass through Redis.
  */
 @Injectable()
 export class EmailChangeService {
@@ -88,8 +99,10 @@ export class EmailChangeService {
       orderBy: { createdAt: 'desc' },
       select: { newEmail: true, expiresAt: true },
     });
+    const done = await this.prisma.emailChange.findFirst({ where: { userId, ...stillUndoable() }, select: { undoExpiresAt: true } });
     return {
       available: this.emailEnabled,
+      undoUntil: done?.undoExpiresAt?.toISOString() ?? null,
       pending: pending && { newEmail: pending.newEmail, expiresAt: pending.expiresAt.toISOString() },
     };
   }
@@ -103,7 +116,7 @@ export class EmailChangeService {
     this.limiter.consume(`email-change-address:${input.newEmail}`, REQUESTS_PER_ADDRESS, DAY_MS, tooMany);
     // Said openly, like signing up does, and only after the right password.
     const taken = await this.prisma.user.findUnique({ where: { email: input.newEmail }, select: { id: true } });
-    if (taken) throw fieldProblem('newEmail', TAKEN);
+    if (taken || (await isAddressKept(this.prisma, input.newEmail, user.id))) throw fieldProblem('newEmail', TAKEN);
 
     const change = await this.prisma.$transaction(async (tx) => {
       const [current] = await tx.$queryRaw<{ passwordHash: string; email: string }[]>`
@@ -122,6 +135,11 @@ export class EmailChangeService {
         throw new ConflictException(
           `Your password was reset with a research lead's link less than ${LEAD_RESET_HOLD_DAYS} days ago. For your safety, the email address can't be changed until then.`,
         );
+      }
+      // One change at a time can be undone: a second one could otherwise
+      // leave the first owner's undo link pointing at a change long past.
+      if ((await tx.emailChange.count({ where: { userId: user.id, ...stillUndoable() } })) > 0) {
+        throw new ConflictException(STILL_UNDOABLE);
       }
       // Only the newest request counts: links sent before stop working.
       await tx.emailChange.deleteMany({ where: { userId: user.id, usedAt: null } });
@@ -168,6 +186,8 @@ export class EmailChangeService {
     const change = await this.findLive(input.token);
     if (!change) throw new BadRequestException(LINK_GONE);
     const passwordHash = await this.checkPassword(change.userId, input.currentPassword);
+    const lockToken = randomBytes(32).toString('base64url');
+    const undoExpiresAt = new Date(Date.now() + EMAIL_UNDO_DAYS * DAY_MS);
 
     const result = await this.prisma
       .$transaction(async (tx) => {
@@ -177,26 +197,158 @@ export class EmailChangeService {
         if (user.passwordHash !== passwordHash) throw fieldProblem('currentPassword', NOT_YOUR_PASSWORD);
         const claimed = await tx.emailChange.updateMany({
           where: { id: change.id, usedAt: null, expiresAt: { gt: new Date() } },
-          data: { usedAt: new Date() },
+          data: { usedAt: new Date(), undoExpiresAt, lockTokenHash: hashToken(lockToken) },
         });
         if (claimed.count !== 1) throw new BadRequestException(LINK_GONE);
         await tx.user.update({ where: { id: change.userId }, data: { email: change.newEmail } });
+        if (await isAddressKept(tx, change.newEmail)) throw new ConflictException(TAKEN);
+        await tx.emailChangeRecord.create({ data: { userId: change.userId, event: 'CHANGED' } });
         // Reset links already sent went to the old address.
         await tx.passwordResetToken.deleteMany({ where: { userId: change.userId, usedAt: null } });
         // Every sign-in ends except the one the change was asked from.
         const signedOut = await this.sessions.revokeOthersForUser(change.userId, change.sessionId, 'email_changed', tx);
+        // Last, and inside the transaction: if the old address can't be told
+        // (with its undo link), nothing changes. The worker waits for this
+        // transaction to end before it reads the change.
+        await this.queues.addEmailChange(change.id, 'changed').catch((error: unknown) => {
+          logger.error(`Could not queue the "changed" email of ${change.id}: ${(error as Error).message}`);
+          throw new ServiceUnavailableException('Your address was not changed: the email about it could not be sent right now. Please try again later.');
+        });
         return { signedOut, platformOwner: user.isPlatformOwner };
-      })
+      }, { timeout: 15_000 })
       .catch((error: unknown) => {
         if (isUniqueViolation(error, 'User_email_key')) throw new ConflictException(TAKEN);
         throw error;
       });
 
-    // The address is changed whatever happens to this email.
+    return { email: change.newEmail, ...result, undoUntil: undoExpiresAt.toISOString(), lockToken };
+  }
+
+  /** "Lock this change now" on your Account page: the undo link in the old mailbox stops working at once. */
+  async lockMine(userId: string): Promise<EmailChangeStatus> {
+    if (!(await this.lock(userId, { userId }))) throw new ConflictException(NOTHING_TO_LOCK);
+    return this.status(userId);
+  }
+
+  /** The same button on the confirmation page, which may not be signed in: it holds a token only that page was given. */
+  async lockWithToken(token: string, ip: string): Promise<void> {
+    this.limiter.consume(`email-change-lock-ip:${ipBucket(ip)}`, USES_PER_IP, this.windowMs, 'Too many attempts. Try again later.');
+    const lockTokenHash = hashToken(token);
+    const change = await this.prisma.emailChange.findFirst({ where: { lockTokenHash, ...stillUndoable() }, select: { userId: true } });
+    if (!change || !(await this.lock(change.userId, { lockTokenHash }))) throw new BadRequestException(NOTHING_TO_LOCK);
+  }
+
+  /** Under the account's lock, so that locking and undoing at the same moment can't both happen. */
+  private async lock(userId: string, which: { userId: string } | { lockTokenHash: string }): Promise<boolean> {
+    const changeId = await this.prisma.$transaction(async (tx) => {
+      // Not once the platform owner has deactivated the account to stop a
+      // thief, who may still have the confirmation page open.
+      const [user] = await tx.$queryRaw<{ isActive: boolean }[]>`SELECT "isActive" FROM "User" WHERE "id" = ${userId}::uuid FOR UPDATE`;
+      if (!user?.isActive) return null;
+      const change = await tx.emailChange.findFirst({ where: { ...which, ...stillUndoable() }, select: { id: true } });
+      if (!change) return null;
+      await tx.emailChange.update({
+        where: { id: change.id },
+        data: { lockedAt: new Date(), undoTokenHash: null, lockTokenHash: null },
+      });
+      await tx.emailChangeRecord.create({ data: { userId, event: 'LOCKED' } });
+      return change.id;
+    });
+    if (!changeId) return false;
+    // The previous address was promised 3 days: tell it that the link is off.
     await this.queues
-      .addEmailChange(change.id, 'changed')
-      .catch((error: unknown) => logger.error(`Could not queue the "changed" email of ${change.id}: ${(error as Error).message}`));
-    return { email: change.newEmail, ...result };
+      .addEmailChange(changeId, 'locked')
+      .catch((error: unknown) => logger.error(`Could not queue the "locked" email of ${changeId}: ${(error as Error).message}`));
+    return true;
+  }
+
+  /** Is this undo link still good? Says which address it brings back only to whoever holds a good link. */
+  async checkUndo(token: string, ip: string): Promise<UndoEmailTokenStatus> {
+    this.limiter.consume(`email-undo-check-ip:${ipBucket(ip)}`, CHECKS_PER_IP, this.windowMs, 'Too many attempts. Try again later.');
+    const change = await this.findUndoable(token);
+    if (!change) return { valid: false };
+    return { valid: true, email: change.oldEmail, expiresAt: change.undoExpiresAt!.toISOString() };
+  }
+
+  /**
+   * Undoes a change with the link sent to the previous address. The link is
+   * enough: whoever took the account may have changed the password since.
+   *
+   * It brings the address back and shuts everybody out: every sign-in ends,
+   * reset links still waiting (for this account, or made by it) are cancelled, and the password is
+   * replaced by one nobody knows, so no way of signing in can accept the old
+   * one by mistake. Only a reset link sent by email sets a new password
+   * (mustResetByEmail; a research lead's link is refused until then).
+   *
+   * Works for a deactivated account too: deactivating is how the platform
+   * owner stops a thief, and must not cost the person their way back.
+   */
+  async undo(token: string, ip: string): Promise<EmailChangeUndone> {
+    this.limiter.consume(`email-undo-use-ip:${ipBucket(ip)}`, USES_PER_IP, this.windowMs, 'Too many attempts. Try again later.');
+    const change = await this.findUndoable(token);
+    if (!change) throw new BadRequestException(UNDO_LINK_GONE);
+    const nobodyKnows = await this.passwords.hash(randomBytes(32).toString('base64url'));
+
+    const user = await this.prisma
+      .$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${change.userId}::uuid FOR UPDATE`;
+        const claimed = await tx.emailChange.updateMany({
+          where: { id: change.id, undoTokenHash: hashToken(token), ...stillUndoable() },
+          data: { undoneAt: new Date(), undoTokenHash: null, lockTokenHash: null },
+        });
+        if (claimed.count !== 1) throw new BadRequestException(UNDO_LINK_GONE);
+        const restored = await tx.user.update({
+          where: { id: change.userId },
+          data: { email: change.oldEmail, passwordHash: nobodyKnows, mustResetByEmail: true },
+          select: { isActive: true, isPlatformOwner: true },
+        });
+        await this.sessions.revokeAllForUser(change.userId, 'email_change_undone', tx);
+        await tx.passwordResetToken.deleteMany({ where: { userId: change.userId, usedAt: null } });
+        // A thief in a research lead's account may have made reset links for
+        // that lead's field workers, to get into their accounts later.
+        await tx.passwordResetToken.deleteMany({ where: { createdById: change.userId, usedAt: null } });
+        await tx.emailChangeRecord.create({ data: { userId: change.userId, event: 'UNDONE' } });
+        return restored;
+      })
+      .catch((error: unknown) => {
+        // Can't happen while the address is kept (isAddressKept), except by hand in the database.
+        if (isUniqueViolation(error, 'User_email_key')) throw new ConflictException(TAKEN);
+        throw error;
+      });
+
+    // The account is safe whatever happens to these emails: "Forgot password?" sends another link.
+    let resetEmailSent = false;
+    if (user.isActive && this.emailEnabled) {
+      resetEmailSent = await this.queues.addPasswordResetEmail(change.userId).then(
+        () => true,
+        (error: unknown) => {
+          logger.error(`Could not queue the reset email after undoing ${change.id}: ${(error as Error).message}`);
+          return false;
+        },
+      );
+    }
+    await this.queues
+      .addEmailChange(change.id, 'undone')
+      .catch((error: unknown) => logger.error(`Could not queue the "undone" email of ${change.id}: ${(error as Error).message}`));
+    return { email: change.oldEmail, resetEmailSent, platformOwner: user.isPlatformOwner };
+  }
+
+  /** What happened to your address: changed, locked, undone, and when. */
+  async history(userId: string): Promise<EmailChangeRecordEntry[]> {
+    const rows = await this.prisma.emailChangeRecord.findMany({
+      where: { userId },
+      orderBy: { id: 'desc' },
+      take: 50,
+      select: { id: true, event: true, createdAt: true },
+    });
+    return rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }));
+  }
+
+  private async findUndoable(token: string) {
+    return this.prisma.emailChange.findFirst({
+      where: { undoTokenHash: hashToken(token), ...stillUndoable() },
+      select: { id: true, userId: true, oldEmail: true, undoExpiresAt: true },
+    });
   }
 
   private async findLive(token: string) {

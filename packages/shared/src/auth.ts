@@ -269,6 +269,8 @@ export const emailChangeStatusSchema = z.object({
   available: z.boolean(),
   /** A change waiting for its link to be opened. */
   pending: z.object({ newEmail: z.email(), expiresAt: z.iso.datetime() }).nullable(),
+  /** Until when the previous address can still undo the last change; null: it can't (any more). */
+  undoUntil: z.iso.datetime().nullable().default(null),
 });
 export type EmailChangeStatus = z.infer<typeof emailChangeStatusSchema>;
 
@@ -296,6 +298,43 @@ export interface EmailChanged {
   signedOut: number;
   /** It was the platform owner: PLATFORM_OWNER_EMAIL on the server should follow. */
   platformOwner: boolean;
+  /** Until when the previous address can undo the change. */
+  undoUntil: string;
+  /** For "Lock this change now" on this page (it may not be signed in). Given once, stored as a hash. */
+  lockToken: string;
+}
+
+/** For this many days after a change, the link sent to the previous address can undo it. */
+export const EMAIL_UNDO_DAYS = 3;
+
+/** POST /auth/undo-email-change/check: is this undo link still good, and which address does it bring back? */
+export const undoEmailTokenStatusSchema = z.discriminatedUnion('valid', [
+  z.object({ valid: z.literal(true), email: z.email(), expiresAt: z.iso.datetime() }),
+  z.object({ valid: z.literal(false) }),
+]);
+export type UndoEmailTokenStatus = z.infer<typeof undoEmailTokenStatusSchema>;
+
+/** POST /auth/undo-email-change. */
+export interface EmailChangeUndone {
+  /** The address the account has again. */
+  email: string;
+  /** false: the reset email could not be queued; "Forgot password?" sends one. */
+  resetEmailSent: boolean;
+  /** It was the platform owner: PLATFORM_OWNER_EMAIL must name this address. */
+  platformOwner: boolean;
+}
+
+/** GET /me/email-change/history: one line of what happened to your address. No addresses in it. */
+export const emailChangeRecordEntrySchema = z.object({
+  id: z.uuid(),
+  event: z.enum(['CHANGED', 'LOCKED', 'UNDONE']),
+  createdAt: z.iso.datetime(),
+});
+export type EmailChangeRecordEntry = z.infer<typeof emailChangeRecordEntrySchema>;
+
+/** The dashboard address of an undo link. The token is after "#", so it never reaches a server log. */
+export function undoEmailLinkUrl(publicWebUrl: string, token: string): string {
+  return `${publicWebUrl.replace(/\/+$/, '')}/undo-email-change#token=${token}`;
 }
 
 /** The dashboard address of a confirmation link. The token is after "#", so it never reaches a server log. */

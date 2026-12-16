@@ -1,12 +1,16 @@
 import { aiConsentStatement } from '@fieldnotes/shared';
 import { describe, expect, it, vi } from 'vitest';
-import type { ApiClient, ApiReply } from './api';
+import { ApiUnavailableError, type ApiClient, type ApiReply } from './api';
 import {
   cancelEmailChange,
   checkEmailChangeLink,
+  checkUndoEmailLink,
   confirmEmailChange,
+  lockEmailChange,
+  lockEmailChangeWithToken,
   requestEmailChange,
   savePreferences,
+  undoEmailChange,
   updatePlatformAi,
   updateProjectAi,
 } from './settings-commands';
@@ -70,6 +74,43 @@ describe('changing the email address', () => {
     expect(good.publicPost).toHaveBeenCalledTimes(1);
     const wrong = fakeApi({ status: 400, body: { message: 'Please fix the problem marked below.', issues: [{ path: 'currentPassword', message: 'Not right' }] } });
     expect(await confirmEmailChange(wrong.api, LINK, 'guess', null)).toMatchObject({ ok: false, issues: [{ message: 'Not right' }] });
+  });
+
+  it('locks a change: signed in, or with the token of the page that just confirmed it', async () => {
+    const mine = fakeApi({ status: 200, body: {} });
+    expect(await lockEmailChange(mine.api, 't')).toEqual({ ok: true });
+    expect(mine.send).toHaveBeenCalledWith('POST', '/me/email-change/lock', 't');
+    expect(await lockEmailChange(fakeApi({ status: 409, body: { message: 'Nothing to lock' } }).api, 't')).toMatchObject({ ok: false, message: 'Nothing to lock' });
+    const page = fakeApi({ status: 204, body: null });
+    expect(await lockEmailChangeWithToken(page.api, LINK, '1.2.3.4')).toBe(true);
+    expect(page.publicPost).toHaveBeenCalledWith('/auth/confirm-email/lock', { token: LINK }, '1.2.3.4');
+    expect(await lockEmailChangeWithToken(page.api, 'short', null)).toBe(false);
+    expect(await lockEmailChangeWithToken(fakeApi({ status: 400, body: {} }).api, LINK, null)).toBe(false);
+  });
+
+  it('checks and uses an undo link; every link that does not work reads the same', async () => {
+    const good = fakeApi({ status: 200, body: { valid: true, email: 'old@example.org', expiresAt: '2026-12-19T10:00:00.000Z' } });
+    expect(await checkUndoEmailLink(good.api, LINK, '1.2.3.4')).toMatchObject({ valid: true, email: 'old@example.org' });
+    expect(good.publicPost).toHaveBeenCalledWith('/auth/undo-email-change/check', { token: LINK }, '1.2.3.4');
+    expect(await checkUndoEmailLink(good.api, 'short', null)).toEqual({ valid: false });
+    expect(await checkUndoEmailLink(fakeApi({ status: 200, body: { valid: true } }).api, LINK, null)).toEqual({ valid: false });
+    expect(await checkUndoEmailLink(fakeApi({ status: 429, body: {} }).api, LINK, null)).toBe('rate_limited');
+
+    const undone = { email: 'old@example.org', resetEmailSent: true, platformOwner: false };
+    const works = fakeApi({ status: 200, body: undone });
+    expect(await undoEmailChange(works.api, LINK, '1.2.3.4')).toEqual({ ok: true, undone });
+    expect(works.publicPost).toHaveBeenCalledWith('/auth/undo-email-change', { token: LINK }, '1.2.3.4');
+    expect(await undoEmailChange(works.api, 'short', null)).toMatchObject({ ok: false });
+    expect(works.publicPost).toHaveBeenCalledTimes(1);
+    expect(await undoEmailChange(fakeApi({ status: 400, body: {} }).api, LINK, null)).toMatchObject({ ok: false, message: expect.stringContaining("doesn't work") });
+    expect(await undoEmailChange(fakeApi({ status: 429, body: {} }).api, LINK, null)).toMatchObject({ ok: false });
+  });
+
+  it('a server that is down or says "not now" (the client throws) gives a message, not an error page', async () => {
+    const down = { publicPost: vi.fn(async () => Promise.reject(new ApiUnavailableError('503'))) } as unknown as ApiClient;
+    expect(await confirmEmailChange(down, LINK, 'secret-1', null)).toMatchObject({ ok: false, message: expect.stringContaining('try again') });
+    expect(await undoEmailChange(down, LINK, null)).toMatchObject({ ok: false, message: expect.stringContaining('again') });
+    expect(await lockEmailChangeWithToken(down, LINK, null)).toBe(false);
   });
 });
 

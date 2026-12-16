@@ -326,12 +326,13 @@ describe('export jobs (real Postgres test database + Redis)', () => {
         db.emailChange.create({
           data: { userId: person.id, oldEmail: 'a@example.com', newEmail: 'b@example.com', sessionId: randomUUID(), expiresAt: new Date(Date.now() + DAY_MS), ...over },
         });
+      await db.emailChange.deleteMany({}); // left by other test files, which share this database
       await change({ expiresAt: new Date(Date.now() - 1_000) });
       await change({ usedAt: new Date(Date.now() - 31 * DAY_MS) });
       const kept = [await change({}), await change({ usedAt: twoDaysAgo, expiresAt: twoDaysAgo })].map((c) => c.id);
 
       const result = await handler.run({}, context(1, 1));
-      expect(result).toEqual({ expired: 1, abandoned: 1, partialFilesRemoved: 1, emailChangesRemoved: 2 });
+      expect(result).toEqual({ expired: 1, abandoned: 1, partialFilesRemoved: 1, emailChangesRemoved: 2, undoEmailsSent: 0 });
       expect((await db.emailChange.findMany({ where: { userId: person.id } })).map((c) => c.id).sort()).toEqual(kept.sort());
 
       const status = async (id: string) => (await db.export.findUniqueOrThrow({ where: { id } })).status;

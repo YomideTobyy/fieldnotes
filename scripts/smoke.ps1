@@ -356,6 +356,13 @@ try {
     if ($fake.Status -ne 200 -or $fake.Json.valid -ne $false) { return "a made-up link: $($fake.Text)" }
     $me = Invoke-Api GET '/me' $null $admin.accessToken
     if ($me.Json.email -ne $adminEmail) { return "the address changed to $($me.Json.email)" }
+    # The undo link of a change: a made-up one says nothing, and there is nothing to lock.
+    $fakeUndo = Invoke-Api POST '/auth/undo-email-change/check' @{ token = ('A' * 43) }
+    if ($fakeUndo.Status -ne 200 -or $fakeUndo.Json.valid -ne $false) { return "a made-up undo link: $($fakeUndo.Text)" }
+    $useUndo = Invoke-Api POST '/auth/undo-email-change' @{ token = ('A' * 43) }
+    if ($useUndo.Status -ne 400) { return "using a made-up undo link gave HTTP $($useUndo.Status)" }
+    $lock = Invoke-Api POST '/me/email-change/lock' $null $admin.accessToken
+    if ($lock.Status -ne 409) { return "locking without a change gave HTTP $($lock.Status)" }
     $script:stepNote = if ($script:emailOn) { 'offered (email is on)' } else { 'not offered (email is off)' }
     $true
   }
@@ -871,7 +878,27 @@ try {
   }
 
   if (-not $SkipBrowser) {
-    Step 'Web: in a real browser (Playwright + Edge): forms, data, users, preferences and the AI switches' {
+    Step 'Web: in a real browser (Playwright + Edge): forms, data, users, preferences, the AI switches, undoing and locking an email change' {
+      # Two accounts that just changed their address, straight into the throwaway
+      # database (email is off, so no real change can be made). Same password as the admin.
+      $undoToken = 'U' * 43
+      $sha = [System.Security.Cryptography.SHA256]::Create()
+      $undoHash = -join ($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($undoToken)) | ForEach-Object { $_.ToString('x2') })
+      $sql = @"
+WITH people AS (
+  INSERT INTO "User" ("id", "email", "passwordHash", "name")
+  SELECT gen_random_uuid(), who || '.new@example.com', u."passwordHash", 'Smoke ' || who
+  FROM "User" u, unnest(ARRAY['undo', 'lock']) AS who WHERE u."email" = '$adminEmail'
+  RETURNING "id", "email"
+)
+INSERT INTO "EmailChange" ("id", "userId", "oldEmail", "newEmail", "sessionId", "expiresAt", "usedAt", "undoExpiresAt", "undoTokenHash")
+SELECT gen_random_uuid(), "id", replace("email", '.new@', '.old@'), "email", gen_random_uuid(), now(), now(), now() + interval '3 days',
+  CASE WHEN "email" LIKE 'undo%' THEN '$undoHash' END
+FROM people;
+"@
+      $planted = $sql | docker exec -i $container psql -U smoke -d fieldnotes_smoke -v ON_ERROR_STOP=1 -q 2>&1
+      if ($LASTEXITCODE -ne 0) { return "could not prepare the email changes: $planted" }
+      Set-TempEnv 'E2E_UNDO_TOKEN' $undoToken
       Set-TempEnv 'E2E_BASE_URL' $script:webUrl
       Set-TempEnv 'E2E_ADMIN_EMAIL' $adminEmail
       Set-TempEnv 'E2E_ADMIN_PASSWORD' $adminPassword
@@ -886,8 +913,8 @@ try {
         $tail = (Get-Content $browserLog -Tail 15) -join ' | '
         return "the browser test failed (see $browserLog): $tail"
       }
-      # A skipped test also exits 0: make sure both really ran.
-      if (-not (Select-String -Path $browserLog -Pattern '\b8 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
+      # A skipped test also exits 0: make sure all really ran.
+      if (-not (Select-String -Path $browserLog -Pattern '\b10 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
         return "the browser tests did not all run (see $browserLog)"
       }
       $true

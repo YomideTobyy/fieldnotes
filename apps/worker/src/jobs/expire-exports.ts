@@ -2,11 +2,23 @@ import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PrismaClient } from '@fieldnotes/db';
 import { expireExportsJobSchema } from '@fieldnotes/shared';
+import type { Mailer } from '../email/mailer.js';
 import { defineJob } from '../job-handler.js';
+import { sendEmailChanged } from './email.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A finished email change is kept this long (what changed, if someone asks), then removed. */
 const EMAIL_CHANGE_DAYS = 30;
+/** The email with the undo link is tried for about 4 hours by its own job; after that, hourly here. */
+const UNDO_EMAIL_OVERDUE_MS = 5 * 60 * 60 * 1000;
+
+interface HousekeepingDeps {
+  db: PrismaClient;
+  exportsDir: string;
+  /** Absent: email is off. */
+  mailer?: Mailer | null;
+  publicWebUrl?: string | null;
+}
 
 /**
  * Housekeeping for exports, run hourly (see schedules.ts):
@@ -16,9 +28,12 @@ const EMAIL_CHANGE_DAYS = 30;
  *   job can't block new exports of that form forever;
  * - removes partial files left behind by a crash, once they are a day old;
  * - removes email changes (Phase 10) that expired unused, or were finished 30
- *   days ago: they hold old, new and sometimes mistyped addresses.
+ *   days ago: they hold old, new and sometimes mistyped addresses;
+ * - sends the email with the undo link again if it never went out (the mail
+ *   server was down for hours, or the job was lost): it is the only way back
+ *   for someone whose account was taken.
  */
-export function expireExportsJob({ db, exportsDir }: { db: PrismaClient; exportsDir: string }) {
+export function expireExportsJob({ db, exportsDir, mailer, publicWebUrl }: HousekeepingDeps) {
   return defineJob({
     schema: expireExportsJobSchema,
 
@@ -68,10 +83,30 @@ export function expireExportsJob({ db, exportsDir }: { db: PrismaClient; exports
       });
       if (emailChangesRemoved) log.info(`email changes: ${emailChangesRemoved} old ones removed`);
 
+      let undoEmailsSent = 0;
+      if (mailer && publicWebUrl) {
+        const overdue = await db.emailChange.findMany({
+          where: {
+            usedAt: { lt: new Date(now.getTime() - UNDO_EMAIL_OVERDUE_MS) },
+            undoExpiresAt: { gt: now },
+            undoEmailSentAt: null,
+            undoneAt: null,
+          },
+          select: { id: true },
+        });
+        for (const { id } of overdue) {
+          try {
+            if (await sendEmailChanged(db, mailer, publicWebUrl, id)) undoEmailsSent += 1;
+          } catch (error) {
+            log.error(`email change ${id}: the email with the undo link still can't be sent (${(error as Error).message})`);
+          }
+        }
+      }
+
       if (expired || abandoned || partialFilesRemoved) {
         log.info(`exports: ${expired} expired, ${abandoned} abandoned, ${partialFilesRemoved} partial files removed`);
       }
-      return { expired, abandoned, partialFilesRemoved, emailChangesRemoved };
+      return { expired, abandoned, partialFilesRemoved, emailChangesRemoved, undoEmailsSent };
     },
   });
 }

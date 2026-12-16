@@ -66,7 +66,7 @@ export async function setOwnerPassword(db: PrismaClient, ownerId: string, passwo
     const owner = await tx.user.findUnique({ where: { id: ownerId }, select: { isPlatformOwner: true, email: true } });
     if (!owner?.isPlatformOwner) throw new OwnerPasswordRefused('That account is not the platform owner.');
     if (owner.email !== ownerEmail) throw new OwnerPasswordRefused('That account is not the one in PLATFORM_OWNER_EMAIL.');
-    await tx.user.update({ where: { id: ownerId }, data: { passwordHash } });
+    await tx.user.update({ where: { id: ownerId }, data: { passwordHash, mustResetByEmail: false } });
     const sessions = await tx.session.updateMany({
       where: { userId: ownerId, revokedAt: null },
       data: { revokedAt: new Date(), revokedReason: 'password_reset' },

@@ -41,7 +41,10 @@ describe('platform owner recovery script (e2e)', () => {
     const configured = configuredOwnerEmail({ PLATFORM_OWNER_EMAIL: ` ${owner.email.toUpperCase()} ` });
     const found = await findPlatformOwner(prisma, `  ${owner.email.toUpperCase()} `, configured);
     expect(found.id).toBe(owner.id);
+    // Even after an undone email change: whoever runs this script controls the server anyway.
+    await prisma.user.update({ where: { id: owner.id }, data: { mustResetByEmail: true } });
     const ended = await setOwnerPassword(prisma, owner.id, 'a-brand-new-password-1', configured);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: owner.id } })).mustResetByEmail).toBe(false);
     expect(ended).toBeGreaterThanOrEqual(2);
 
     await api().get('/me').set({ Authorization: `Bearer ${owner.token}` }).expect(401);

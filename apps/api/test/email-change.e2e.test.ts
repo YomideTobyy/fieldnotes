@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { emailChangeStatusSchema } from '@fieldnotes/shared';
+import { emailChangeRecordEntrySchema, emailChangeStatusSchema } from '@fieldnotes/shared';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RateLimiter } from '../src/auth/rate-limiter.service.js';
@@ -15,6 +15,7 @@ describe('email change (e2e)', () => {
   let app: NestExpressApplication;
   let prisma: PrismaService;
   const queued: [string, string][] = [];
+  const resetEmails: string[] = [];
   const api = () => request(app.getHttpServer());
   const as = (a: TestAccount | string) => ({ Authorization: `Bearer ${typeof a === 'string' ? a : a.token}` });
   const password = 'test-password-123';
@@ -25,11 +26,13 @@ describe('email change (e2e)', () => {
     app = await startApp();
     prisma = app.get(PrismaService);
     vi.spyOn(app.get(JobQueues), 'addEmailChange').mockImplementation(async (id, email) => void queued.push([id, email]));
+    vi.spyOn(app.get(JobQueues), 'addPasswordResetEmail').mockImplementation(async (userId) => void resetEmails.push(userId));
   });
   beforeEach(() => {
     app.get(RateLimiter).clear();
     app.get(EmailChangeService).emailEnabled = true;
     queued.length = 0;
+    resetEmails.length = 0;
   });
   afterAll(async () => void (await app?.close()));
 
@@ -62,7 +65,13 @@ describe('email change (e2e)', () => {
     await signIn(address).expect(401);
 
     expect(await check(token)).toMatchObject({ valid: true, newEmail: address });
-    expect((await confirm(token).expect(200)).body).toEqual({ email: address, signedOut: 1, platformOwner: false });
+    expect((await confirm(token).expect(200)).body).toEqual({
+      email: address,
+      signedOut: 1,
+      platformOwner: false,
+      undoUntil: expect.any(String),
+      lockToken: expect.stringMatching(/^[\w-]{43}$/),
+    });
 
     await api().get('/me').set(as(phone.accessToken)).expect(401); // the other sign-in ended
     expect((await api().get('/me').set(as(me)).expect(200)).body.email).toBe(address); // the one that asked stays
@@ -98,7 +107,7 @@ describe('email change (e2e)', () => {
   it('is only offered while the server can send email', async () => {
     const me = await createAccount(app, 'Me');
     app.get(EmailChangeService).emailEnabled = false;
-    expect((await api().get('/me/email-change').set(as(me)).expect(200)).body).toEqual({ available: false, pending: null });
+    expect((await api().get('/me/email-change').set(as(me)).expect(200)).body).toEqual({ available: false, pending: null, undoUntil: null });
     expect((await ask(me, { newEmail: newAddress(), currentPassword: password }).expect(409)).body.message).toMatch(/can't be changed on this server/);
     expect(queued).toEqual([]);
 
@@ -208,12 +217,14 @@ describe('email change (e2e)', () => {
     await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
     const leaving = platform.email;
     await confirm((await asked(platform)).token).expect(200);
+    await api().post('/me/email-change/lock').set(as(platform)).expect(200);
     const isOwner = async (id: string) => (await prisma.user.findUniqueOrThrow({ where: { id } })).isPlatformOwner;
     expect(await isOwner(platform.id)).toBe(true);
     // Someone else takes the address left behind: by signing up, and by changing to it.
     const stranger = await createAccount(app, 'Stranger', leaving);
     expect(await isOwner(stranger.id)).toBe(false);
     await confirm((await asked(stranger)).token).expect(200);
+    await api().post('/me/email-change/lock').set(as(stranger)).expect(200);
     const another = await createAccount(app, 'Another');
     await confirm((await asked(another, leaving)).token).expect(200);
     expect(await isOwner(another.id)).toBe(false);
@@ -271,5 +282,285 @@ describe('email change (e2e)', () => {
     vi.spyOn(app.get(JobQueues), 'addEmailChange').mockRejectedValueOnce(new Error('down'));
     await ask(me, { newEmail: newAddress(), currentPassword: password }).expect(503);
     expect(await prisma.emailChange.count({ where: { userId: me.id } })).toBe(0);
+  });
+
+  // The previous address can undo a change for 3 days, unless it is locked first.
+  describe('undoing a change', () => {
+    const check = async (token: string) => (await api().post('/auth/undo-email-change/check').send({ token }).expect(200)).body as { valid: boolean };
+    const undo = (token: string) => api().post('/auth/undo-email-change').send({ token });
+    const lockWith = (token: string) => api().post('/auth/confirm-email/lock').send({ token });
+    const lockMine = (who: TestAccount | string) => api().post('/me/email-change/lock').set(as(who));
+    const events = async (who: TestAccount | string) =>
+      ((await api().get('/me/email-change/history').set(as(who)).expect(200)).body as unknown[]).map((e) => emailChangeRecordEntrySchema.strict().parse(e).event);
+
+    /** Changes the address, and plays the worker again: an undo link for the previous one. */
+    async function changed(name = 'Me') {
+      const me = await createAccount(app, name);
+      const { newEmail, token } = await asked(me);
+      const { lockToken, undoUntil } = (await confirm(token).expect(200)).body as { lockToken: string; undoUntil: string };
+      const undoToken = randomBytes(32).toString('base64url');
+      await prisma.emailChange.updateMany({ where: { userId: me.id }, data: { undoTokenHash: sha256(undoToken) } });
+      return { me, newEmail, lockToken, undoToken, undoUntil };
+    }
+    /** What "Forgot password?" does, with the worker's part played here. */
+    async function resetByEmail(userId: string, newPassword: string) {
+      const token = randomBytes(32).toString('base64url');
+      await prisma.passwordResetToken.create({ data: { userId, tokenHash: sha256(token), method: 'EMAIL', expiresAt: new Date(Date.now() + 3_600_000) } });
+      await api().post('/auth/reset-password').send({ token, password: newPassword }).expect(204);
+    }
+
+    it('gives the account back, whatever the thief did since: address, every sign-in, the password', async () => {
+      const { me, newEmail, undoToken, undoUntil } = await changed();
+      const days = (Date.parse(undoUntil) - Date.now()) / 86_400_000;
+      expect(days).toBeGreaterThan(2.99);
+      expect(days).toBeLessThanOrEqual(3);
+      // The thief: a new password, another sign-in, a reset link of their own.
+      await api().post('/me/password').set(as(me)).send({ currentPassword: password, newPassword: 'thiefs-password-1' }).expect(200);
+      const second = (await signIn(newEmail, 'thiefs-password-1').expect(200)).body as { accessToken: string; refreshToken: string };
+      const thiefsLink = randomBytes(32).toString('base64url');
+      await prisma.passwordResetToken.create({
+        data: { userId: me.id, tokenHash: sha256(thiefsLink), method: 'EMAIL', expiresAt: new Date(Date.now() + 3_600_000) },
+      });
+
+      expect(await check(undoToken)).toEqual({ valid: true, email: me.email, expiresAt: undoUntil });
+      expect(await emailOf(me.id)).toBe(newEmail); // looking changes nothing
+      expect((await undo(undoToken).expect(200)).body).toEqual({ email: me.email, resetEmailSent: true, platformOwner: false });
+
+      expect(await emailOf(me.id)).toBe(me.email);
+      await api().get('/me').set(as(me)).expect(401);
+      await api().get('/me').set(as(second.accessToken)).expect(401);
+      await api().post('/auth/refresh').send({ refreshToken: second.refreshToken }).expect(401);
+      for (const email of [me.email, newEmail]) {
+        for (const pw of [password, 'thiefs-password-1']) await signIn(email, pw).expect(401);
+      }
+      await api().post('/auth/reset-password').send({ token: thiefsLink, password: 'thiefs-password-2' }).expect(400);
+      const change = await prisma.emailChange.findFirstOrThrow({ where: { userId: me.id } });
+      expect(resetEmails).toEqual([me.id]);
+      expect(queued.at(-1)).toEqual([change.id, 'undone']);
+
+      await resetByEmail(me.id, 'mine-again-123');
+      const back = (await signIn(me.email, 'mine-again-123').expect(200)).body as { accessToken: string };
+      expect(await events(back.accessToken)).toEqual(['UNDONE', 'CHANGED']);
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: me.id } })).mustResetByEmail).toBe(false);
+    });
+
+    it('works once; every link that does not work gets the same answer', async () => {
+      const { me, undoToken } = await changed();
+      const replies = await Promise.all([undo(undoToken), undo(undoToken)]);
+      expect(replies.map((r) => r.status).sort()).toEqual([200, 400]);
+      expect(resetEmails).toEqual([me.id]);
+
+      const locked = await changed();
+      await lockMine(locked.me).expect(200);
+      const old = await changed();
+      await prisma.emailChange.updateMany({ where: { userId: old.me.id }, data: { undoExpiresAt: new Date(Date.now() - 1000) } });
+      const bad = [undoToken, locked.undoToken, old.undoToken, randomBytes(32).toString('base64url')];
+      const answers = new Set<string>();
+      for (const token of bad) {
+        expect(await check(token)).toEqual({ valid: false });
+        answers.add(JSON.stringify((await undo(token).expect(400)).body));
+      }
+      expect(answers.size).toBe(1);
+      expect(await emailOf(locked.me.id)).toBe(locked.newEmail);
+      expect(await emailOf(old.me.id)).toBe(old.newEmail);
+    });
+
+    it('an undo that another request finished in the meantime does nothing', async () => {
+      const { me, newEmail, undoToken } = await changed();
+      let waiting!: Promise<request.Response>;
+      await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${me.id}::uuid FOR UPDATE`;
+        waiting = undo(undoToken).then((reply) => reply);
+        await new Promise((resolve) => setTimeout(resolve, 1500)); // it has found the link, and waits for the account
+        await tx.emailChange.updateMany({ where: { userId: me.id }, data: { lockedAt: new Date() } });
+      });
+      expect((await waiting).status).toBe(400);
+      expect(await emailOf(me.id)).toBe(newEmail);
+    });
+
+    it('"Lock this change now" closes it at once: on the Account page, and on the confirmation page', async () => {
+      const a = await changed();
+      expect((await api().get('/me/email-change').set(as(a.me)).expect(200)).body.undoUntil).toBe(a.undoUntil);
+      expect((await lockMine(a.me).expect(200)).body.undoUntil).toBeNull();
+      await undo(a.undoToken).expect(400);
+      await lockMine(a.me).expect(409);
+      // The previous address, promised 3 days, is told.
+      const change = await prisma.emailChange.findFirstOrThrow({ where: { userId: a.me.id } });
+      expect(queued.filter(([, email]) => email === 'locked')).toEqual([[change.id, 'locked']]);
+      expect(await events(a.me)).toEqual(['LOCKED', 'CHANGED']);
+
+      const b = await changed();
+      await lockWith(randomBytes(32).toString('base64url')).expect(400);
+      await lockWith(b.undoToken).expect(400); // the undo link can't lock, nor the lock undo
+      await undo(b.lockToken).expect(400);
+      await lockWith(b.lockToken).expect(204);
+      await lockWith(b.lockToken).expect(400);
+      await undo(b.undoToken).expect(400);
+      expect(await emailOf(b.me.id)).toBe(b.newEmail);
+
+      // Only your own change, and only signed in.
+      const c = await changed();
+      await lockMine(await createAccount(app, 'Other')).expect(409);
+      await api().post('/me/email-change/lock').expect(401);
+      expect(await check(c.undoToken)).toMatchObject({ valid: true });
+      expect(await events(c.me)).toEqual(['CHANGED']);
+    });
+
+    it('a deactivated account cannot be locked from a page still open, also after it is active again; undoing still works', async () => {
+      const platform = await createAccount(app, 'Platform');
+      await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
+      const { me, undoToken, lockToken } = await changed();
+      // By hand first: the lock itself refuses, not only because the token is gone.
+      await prisma.user.update({ where: { id: me.id }, data: { isActive: false } });
+      await lockWith(lockToken).expect(400);
+      await prisma.user.update({ where: { id: me.id }, data: { isActive: true } });
+      await api().post(`/users/${me.id}/deactivate`).set(as(platform)).expect(200);
+      await api().post(`/users/${me.id}/reactivate`).set(as(platform)).expect(200);
+      await lockWith(lockToken).expect(400);
+      await undo(undoToken).expect(200);
+      expect(await emailOf(me.id)).toBe(me.email);
+    });
+
+    it("links a thief made as a research lead, for that lead's field workers, stop working too", async () => {
+      const { me: lead, undoToken } = await changed('Lead');
+      const worker = await createAccount(app, 'Worker');
+      const projectId = await createProject(app, lead, 'Study');
+      await addMember(app, projectId, worker.id, 'COLLECTOR');
+      const made = (await api().post(`/projects/${projectId}/members/${worker.id}/reset-link`).set(as(lead)).expect(201)).body.token as string;
+      await undo(undoToken).expect(200);
+      await api().post('/auth/reset-password').send({ token: made, password: 'thief-was-here-1' }).expect(400);
+      await signIn(worker.email).expect(200);
+    });
+
+    it('locking and undoing at the same moment: one of them happens, never both', async () => {
+      for (let i = 0; i < 4; i += 1) {
+        const { me, newEmail, undoToken, lockToken } = await changed();
+        const [locked, undone] = await Promise.all([lockWith(lockToken), undo(undoToken)]);
+        expect([locked.status, undone.status]).toEqual(undone.status === 200 ? [400, 200] : [204, 400]);
+        expect(await emailOf(me.id)).toBe(undone.status === 200 ? me.email : newEmail);
+      }
+    });
+
+    it('the previous address is kept meanwhile: nobody can block the undo by taking it', async () => {
+      const { me, undoToken, lockToken } = await changed();
+      const signUp = (email: string) => api().post('/auth/register').send({ email, password, name: 'Thief' });
+      // The answer is the one for any address in use.
+      expect((await signUp(me.email).expect(409)).body.message).toBe('A user with this email already exists');
+      const thief = await createAccount(app, 'Thief');
+      expect((await ask(thief, { newEmail: me.email, currentPassword: password }).expect(400)).body.issues[0].message).toMatch(/already uses/);
+      // Nor with a link asked for earlier.
+      const early = await asked(thief);
+      await prisma.emailChange.updateMany({ where: { userId: thief.id }, data: { newEmail: me.email } });
+      await confirm(early.token).expect(409);
+      expect(await emailOf(thief.id)).toBe(thief.email);
+      await undo(undoToken).expect(200);
+      expect(await emailOf(me.id)).toBe(me.email);
+      await lockWith(lockToken).expect(400);
+
+      // Once locked, the address is free for anyone.
+      const other = await changed();
+      await lockMine(other.me).expect(200);
+      await signUp(other.me.email).expect(201);
+    });
+
+    it('signing up with the address at the very moment it is given up is refused too', async () => {
+      const me = await createAccount(app, 'Me');
+      let waiting!: Promise<request.Response>;
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({ where: { id: me.id }, data: { email: newAddress() } });
+        await tx.emailChange.create({
+          data: {
+            userId: me.id, oldEmail: me.email, newEmail: newAddress(), sessionId: randomUUID(),
+            expiresAt: new Date(), usedAt: new Date(), undoExpiresAt: new Date(Date.now() + 60_000),
+          },
+        });
+        waiting = api().post('/auth/register').send({ email: me.email, password, name: 'Quick one' }).then((reply) => reply);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      });
+      expect((await waiting).status).toBe(409);
+      expect(await prisma.user.count({ where: { email: me.email } })).toBe(0);
+    });
+
+    it('one change at a time: no second change can outrun the undo', async () => {
+      const { me, undoToken } = await changed();
+      const refused = await ask(me, { newEmail: newAddress(), currentPassword: password }).expect(409);
+      expect(refused.body.message).toMatch(/Lock this change now/);
+      // Going back to the previous address yourself: the same answer, not "someone else uses it".
+      expect((await ask(me, { newEmail: me.email, currentPassword: password }).expect(409)).body.message).toMatch(/Lock this change now/);
+      expect(await check(undoToken)).toMatchObject({ valid: true });
+      await lockMine(me).expect(200);
+      await ask(me, { newEmail: newAddress(), currentPassword: password }).expect(202);
+    });
+
+    it("after an undo only a link sent by email sets a password, not a research lead's", async () => {
+      const lead = await createAccount(app, 'Lead');
+      const { me, undoToken } = await changed();
+      const projectId = await createProject(app, lead, 'Study');
+      await addMember(app, projectId, me.id, 'COLLECTOR');
+      const leadLink = () => api().post(`/projects/${projectId}/members/${me.id}/reset-link`).set(as(lead));
+      const before = (await leadLink().expect(201)).body.token as string;
+      await undo(undoToken).expect(200);
+      await api().post('/auth/reset-password').send({ token: before, password: 'by-the-lead-1' }).expect(400);
+      expect((await leadLink().expect(403)).body.message).toMatch(/only be reset by email/);
+      // Even one that got past that check.
+      const planted = randomBytes(32).toString('base64url');
+      await prisma.passwordResetToken.create({
+        data: { userId: me.id, tokenHash: sha256(planted), method: 'LEAD_LINK', createdById: lead.id, projectId, expiresAt: new Date(Date.now() + 3_600_000) },
+      });
+      await api().post('/auth/reset-password').send({ token: planted, password: 'by-the-lead-1' }).expect(403);
+      await resetByEmail(me.id, 'mine-again-123');
+      await leadLink().expect(201); // and then everything is normal again
+    });
+
+    it('works for a deactivated account (it stays deactivated), and while email is off', async () => {
+      const a = await changed();
+      await prisma.user.update({ where: { id: a.me.id }, data: { isActive: false } });
+      expect((await undo(a.undoToken).expect(200)).body).toMatchObject({ email: a.me.email, resetEmailSent: false });
+      expect(await prisma.user.findUniqueOrThrow({ where: { id: a.me.id } })).toMatchObject({ email: a.me.email, isActive: false });
+
+      const b = await changed();
+      app.get(EmailChangeService).emailEnabled = false;
+      expect((await undo(b.undoToken).expect(200)).body.resetEmailSent).toBe(false);
+      expect(resetEmails).toEqual([]);
+
+      // A queue that is down doesn't stop the undo either; "Forgot password?" sends another link.
+      app.get(EmailChangeService).emailEnabled = true;
+      const c = await changed();
+      vi.spyOn(app.get(JobQueues), 'addPasswordResetEmail').mockRejectedValueOnce(new Error('down'));
+      vi.spyOn(app.get(JobQueues), 'addEmailChange').mockRejectedValueOnce(new Error('down'));
+      expect((await undo(c.undoToken).expect(200)).body.resetEmailSent).toBe(false);
+      expect(await emailOf(c.me.id)).toBe(c.me.email);
+    });
+
+    it("the address only changes if the previous one can be told, with its undo link", async () => {
+      const me = await createAccount(app, 'Me');
+      const { newEmail, token } = await asked(me);
+      vi.spyOn(app.get(JobQueues), 'addEmailChange').mockRejectedValueOnce(new Error('down'));
+      await confirm(token).expect(503);
+      expect(await emailOf(me.id)).toBe(me.email);
+      expect(await events(me)).toEqual([]);
+      await confirm(token).expect(200);
+      expect(await emailOf(me.id)).toBe(newEmail);
+    });
+
+    it('tokens are stored as hashes only, the history cannot be changed, and attempts are limited', async () => {
+      const { me, undoToken, lockToken } = await changed();
+      const row = await prisma.emailChange.findFirstOrThrow({ where: { userId: me.id } });
+      expect(row.lockTokenHash).toBe(sha256(lockToken));
+      expect(JSON.stringify(row)).not.toContain(lockToken);
+      expect(JSON.stringify((await api().get('/me/email-change').set(as(me)).expect(200)).body)).not.toContain(row.undoTokenHash);
+      await expect(prisma.emailChangeRecord.deleteMany({ where: { userId: me.id } })).rejects.toThrow(/append-only/);
+      await expect(prisma.emailChangeRecord.updateMany({ where: { userId: me.id }, data: { event: 'LOCKED' } })).rejects.toThrow(/append-only/);
+
+      const guess = () => randomBytes(32).toString('base64url');
+      const until429 = async (call: () => Promise<number>, max: number) => {
+        for (let i = 1; i <= max; i += 1) if ((await call()) === 429) return i;
+        return null;
+      };
+      expect(await until429(async () => (await undo(guess())).status, 25)).toBe(21);
+      await undo(undoToken).expect(429);
+      expect(await until429(async () => (await lockWith(guess())).status, 25)).toBe(21);
+      expect(await until429(async () => (await api().post('/auth/undo-email-change/check').send({ token: guess() })).status, 65)).toBe(61);
+    });
   });
 });

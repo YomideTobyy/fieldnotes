@@ -430,6 +430,7 @@ describe('project isolation (e2e)', () => {
         '/me',
         '/me/preferences',
         '/me/email-change',
+        '/me/email-change/history',
         '/admin/ai',
         '/me/password-resets',
         '/projects',

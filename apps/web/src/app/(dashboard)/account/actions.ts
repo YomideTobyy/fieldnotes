@@ -102,6 +102,12 @@ export async function requestEmailChangeAction(_previous: AccountFormState, form
   return asState(result, t('emailChange.sent'));
 }
 
+/** The previous address can't undo the change any more. */
+export async function lockEmailChangeAction() {
+  const { accessToken } = await requireUser();
+  return settle(await settings.lockEmailChange(services().api, accessToken, await getT()));
+}
+
 export async function cancelEmailChangeAction() {
   const { accessToken } = await requireUser();
   return settle(await settings.cancelEmailChange(services().api, accessToken, await getT()));

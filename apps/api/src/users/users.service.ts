@@ -20,6 +20,8 @@ export { publicUserSelect, toPublicUser } from './public-user.js';
 // other at the same moment cannot leave the server without an active one.
 export const ACCOUNT_CHANGES_LOCK = 'fieldnotes:account-changes';
 
+export const EMAIL_IN_USE = 'A user with this email already exists';
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -51,7 +53,7 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        throw new ConflictException('A user with this email already exists');
+        throw new ConflictException(EMAIL_IN_USE);
       }
       throw error;
     }
@@ -121,6 +123,8 @@ export class UsersService {
       await tx.passwordResetToken.deleteMany({ where: { userId: id, usedAt: null } });
       // ...and so does a waiting email change.
       await tx.emailChange.deleteMany({ where: { userId: id, usedAt: null } });
+      // A change already made can still be undone, but no longer locked from an old page.
+      await tx.emailChange.updateMany({ where: { userId: id }, data: { lockTokenHash: null } });
       return toPublicUser(user);
     });
   }

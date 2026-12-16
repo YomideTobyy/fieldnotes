@@ -96,7 +96,7 @@ export function passwordResetEmail(input: {
 }
 
 /**
- * The three emails of an email change (Phase 10). Like the reset email, they
+ * The emails of an email change (Phase 10). Like the reset email, they
  * carry no text anyone else can choose: no names, and neither address. (The
  * new one is typed by whoever asked, and could itself be a message; and if it
  * was mistyped, a stranger should learn nothing about the account.)
@@ -125,7 +125,7 @@ export function emailChangeNoticeEmail(): { subject: string; text: string } {
     text: [
       'Hello,',
       '',
-      'Someone who knows the password of your FieldNotes account asked to change its email address. Nothing has changed yet: the new address has to be confirmed first.',
+      'Someone who knows the password of your FieldNotes account asked to change its email address. Nothing has changed yet: the new address has to be confirmed first. If it is, we write to you here again, but from then on whoever did it could make the change permanent at once.',
       '',
       'If this was you, there is nothing to do here.',
       "If it wasn't you, somebody knows your password. Act now: sign in to FieldNotes and change your password on your Account page, or use \"Forgot password?\" on the sign-in page (it still works with this address). Either way this change is cancelled and everyone else is signed out.",
@@ -135,7 +135,15 @@ export function emailChangeNoticeEmail(): { subject: string; text: string } {
   };
 }
 
-export function emailChangedEmail(): { subject: string; text: string } {
+/** A moment in an email: in UTC, since the server doesn't know where the reader is. */
+const utc = (date: Date) =>
+  `${new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC' }).format(date)} (UTC)`;
+
+/**
+ * To the OLD address, once the change happened. `undo` is null when the
+ * change was already locked at the new address (or the email was late).
+ */
+export function emailChangedEmail(undo: { link: string; until: Date } | null): { subject: string; text: string } {
   return {
     subject: 'Your FieldNotes email address was changed',
     text: [
@@ -143,8 +151,55 @@ export function emailChangedEmail(): { subject: string; text: string } {
       '',
       'The email address of your FieldNotes account was changed, so this address no longer signs in to it. Other sign-ins were ended.',
       '',
+      ...(undo
+        ? [
+            'If this was you, ignore this email and the link below: there is nothing to do.',
+            '',
+            `If it wasn't you, act now: open this link and press "Undo the change". It works once, without a password, until ${utc(undo.until)}:`,
+            undo.link,
+            '',
+            'Undoing brings back this address and signs everyone out. The old password stops working, and a link to choose a new one is sent to this address. If you got this email more than once, use the newest one.',
+            '',
+            'Never forward this link: whoever has it can undo the change. If the change was yours and other people can read this mailbox, sign in and press "Lock this change now" on your Account page, which switches the link off.',
+          ]
+        : [
+            'If this was you, there is nothing to do.',
+            "If it wasn't you, contact the person who runs your FieldNotes server straight away and ask them to deactivate the account, and tell your research lead. The change was locked or is too long ago, so it can't be undone with a link.",
+          ]),
+      '',
+      'FieldNotes',
+    ].join('\n'),
+  };
+}
+
+/** To the OLD address, when someone signed in at the new one locks the change: the undo link is off. */
+export function emailChangeLockedEmail(): { subject: string; text: string } {
+  return {
+    subject: 'The change of your FieldNotes email address is now permanent',
+    text: [
+      'Hello,',
+      '',
+      'The change of your FieldNotes email address was locked from the account itself, so the link we sent to this address can no longer undo it.',
+      '',
       'If this was you, there is nothing to do.',
-      "If it wasn't you, contact the person who runs your FieldNotes server straight away and ask them to deactivate the account, and tell your research lead.",
+      "If it wasn't you, someone else is using your account. Contact the person who runs your FieldNotes server straight away and ask them to deactivate the account, and tell your research lead.",
+      '',
+      'FieldNotes',
+    ].join('\n'),
+  };
+}
+
+/** To the address that was new, when the change is undone from the previous one. */
+export function emailChangeUndoneEmail(): { subject: string; text: string } {
+  return {
+    subject: 'A FieldNotes email address change was undone',
+    text: [
+      'Hello,',
+      '',
+      'A FieldNotes account that had been changed to use this email address has its previous address back: the change was undone with the link sent to that previous address. This address no longer signs in to it, everyone was signed out, and the password no longer works.',
+      '',
+      'If you undid it, there is nothing to do here.',
+      "If you didn't, someone else can read your previous mailbox. Make that mailbox safe first (change its password), then use \"Forgot password?\" on the sign-in page with that address. If you can't get into that mailbox any more, ask the person who runs your FieldNotes server to deactivate the account.",
       '',
       'FieldNotes',
     ].join('\n'),

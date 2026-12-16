@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   normalizeEmail,
@@ -7,9 +7,10 @@ import {
   type RegisterInput,
 } from '@fieldnotes/shared';
 import type { Env } from '../config/env.js';
+import { isAddressKept } from '../email-change/undo-window.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PasswordService } from '../users/password.service.js';
-import { toPublicUser, UsersService } from '../users/users.service.js';
+import { EMAIL_IN_USE, toPublicUser, UsersService } from '../users/users.service.js';
 import { ipBucket } from './client-ip.js';
 import { RateLimiter } from './rate-limiter.service.js';
 import { SessionsService } from './sessions.service.js';
@@ -71,7 +72,11 @@ export class AuthService {
       const owner = this.platformOwnerEmail
         ? normalizeEmail(rest.email) === this.platformOwnerEmail && (await tx.user.count({ where: { isPlatformOwner: true } })) === 0
         : (await tx.user.count()) === 0;
-      return this.users.insert({ ...rest, passwordHash, isPlatformOwner: owner }, tx);
+      const created = await this.users.insert({ ...rest, passwordHash, isPlatformOwner: owner }, tx);
+      // An address someone just left is kept for them while they can still undo
+      // the change. The same answer as for an address in use.
+      if (await isAddressKept(tx, created.email)) throw new ConflictException(EMAIL_IN_USE);
+      return created;
     });
     return this.sessions.start(user);
   }

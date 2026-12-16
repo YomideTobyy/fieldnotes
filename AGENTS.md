@@ -210,8 +210,17 @@ email change and the AI switches (Phase 10)"). Migration 20261216120000.
   is on; current password to ask AND on the link's page; link to the new
   address, notice to the old (first); other sessions and reset links end. Not
   within 7 days of a lead's reset link. The worker reads an address to send a
-  reset link to only under the account's row lock. No undo link (accepted risk,
-  README: ask the user before building one).
+  reset link to only under the account's row lock.
+- Undo link (user's decision, 2026-12-16; README "Undoing an email change"):
+  the "changed" email to the OLD address undoes the change for 3 days, once, no
+  password; reverts the address, ends ALL sessions, replaces the password by a
+  random one and sets User.mustResetByEmail (only an emailed reset link, or the
+  owner script, clears it; lead links refused). "Lock this change now" (Account
+  page, confirmation page) closes it. Meanwhile the old address is kept
+  (isAddressKept: check it after writing, in any code that takes an address) and
+  no second change can be asked for. EmailChangeRecord is append-only, without
+  addresses. Migration 20261217090000_undo_email_change. A deactivated account
+  can be undone, not locked. Mutation checks: 148 entries.
 - AI themes are OFF until the platform owner (PATCH /admin/ai, needs a key)
   AND a research lead (PUT /projects/:id/ai, confirms aiConsentStatement) turn
   them on. ProjectAiRecord is append-only, visible to all members. Checked in

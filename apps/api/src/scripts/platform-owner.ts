@@ -87,12 +87,14 @@ async function main() {
     await db.$transaction([
       db.user.update({
         where: { id: owner.id },
-        data: { passwordHash, isActive: true, ...(newEmail ? { email: newEmail } : {}) },
+        data: { passwordHash, mustResetByEmail: false, isActive: true, ...(newEmail ? { email: newEmail } : {}) },
       }),
       db.session.updateMany({
         where: { userId: owner.id, revokedAt: null },
         data: { revokedAt: new Date(), revokedReason: 'password_reset' },
       }),
+      // Email changes waiting, or still undoable, must not override this one.
+      db.emailChange.deleteMany({ where: { userId: owner.id } }),
     ]);
 
     console.log(`\nThe platform owner (${owner.name}) in ${databaseTarget(url!)}:\n`);

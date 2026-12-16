@@ -59,6 +59,8 @@ export const hashResetToken = (token: string) => createHash('sha256').update(tok
 
 const ANOTHER_PROJECT =
   'This person is also in another project; they must use email recovery ("Forgot password?"), or ask the platform owner to send them a reset email.';
+const ONLY_BY_EMAIL =
+  'This password can only be reset by email right now. They can use "Forgot password?" on the sign-in page.';
 /** A lead's link whose rule no longer holds when it is opened (the person joined another project, the lead stepped down...). */
 const LEAD_LINK_NO_LONGER_VALID =
   'This link no longer works: the research lead who made it can no longer reset this account. Use "Forgot password?" by email, or ask the platform owner to send you a reset email.';
@@ -175,7 +177,7 @@ export class PasswordResetService {
     }
     const member = await tx.projectMember.findUnique({
       where: { projectId_userId: { projectId, userId: targetId } },
-      select: { user: { select: { isActive: true, isPlatformOwner: true } } },
+      select: { user: { select: { isActive: true, isPlatformOwner: true, mustResetByEmail: true } } },
     });
     if (!member) throw new NotFoundException('That person is not a member of this project.');
     if (!member.user.isActive) {
@@ -184,6 +186,8 @@ export class PasswordResetService {
     if (member.user.isPlatformOwner) {
       throw new ForbiddenException("The platform owner's password can't be reset here. They can use email recovery or the recovery script on the server.");
     }
+    // After an email change was undone, only the person's own mailbox counts.
+    if (member.user.mustResetByEmail) throw new ForbiddenException(ONLY_BY_EMAIL);
     // Never a research lead. Said openly only where this lead can see it
     // anyway (a project they lead too); elsewhere it is "another project", so
     // a lead learns nothing more about projects they aren't in.
@@ -282,7 +286,7 @@ export class PasswordResetService {
         throw new BadRequestException('This link has expired or was already used. Ask for a new one.');
       }
       const link = pending!;
-      await tx.user.update({ where: { id: link.userId }, data: { passwordHash } });
+      await tx.user.update({ where: { id: link.userId }, data: { passwordHash, mustResetByEmail: false } });
       await this.sessions.revokeAllForUser(link.userId, 'password_reset', tx);
       await tx.passwordResetToken.deleteMany({ where: { userId: link.userId, usedAt: null } });
       // An email change still waiting was asked for with the old password (Phase 10).

@@ -1,4 +1,4 @@
-import type { AiBlock, AnalysisScope, FormKind, PasswordResetMethod, ProjectAi, ProjectRole, QuestionType, RedactionPreview } from '@fieldnotes/shared';
+import type { AiBlock, AnalysisScope, EmailChangeRecordEntry, FormKind, PasswordResetMethod, ProjectAi, ProjectRole, QuestionType, RedactionPreview } from '@fieldnotes/shared';
 import type { ReactNode } from 'react';
 import type { Status } from '../lib/format';
 import type { Key, T } from './translate';
@@ -38,6 +38,12 @@ export const QUESTION_TYPE: Record<QuestionType, Key> = {
   multiple_choice: 'labels.multipleChoice',
   date: 'labels.date',
   yes_no: 'labels.yesNo',
+};
+
+export const EMAIL_EVENT: Record<EmailChangeRecordEntry['event'], Key> = {
+  CHANGED: 'emailChange.historyChanged',
+  LOCKED: 'emailChange.historyLocked',
+  UNDONE: 'emailChange.historyUndone',
 };
 
 export const RESET_METHOD: Record<PasswordResetMethod, Key> = {

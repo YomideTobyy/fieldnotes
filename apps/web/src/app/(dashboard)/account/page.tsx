@@ -1,12 +1,12 @@
-import type { EmailChangeStatus, PasswordResetAuditEntry, ProjectSummary } from '@fieldnotes/shared';
+import type { EmailChangeRecordEntry, EmailChangeStatus, PasswordResetAuditEntry, ProjectSummary } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { PasswordResetRecord } from '../../../components/password-reset-record';
 import { load, requireUser } from '../../../lib/server';
 import { LeaveProjectButton, NameForm, PasswordForm, SignOutOthersForm } from './account-forms';
-import { EmailChangeForm } from './email-change';
+import { EmailChangeForm, LockEmailChange } from './email-change';
 import { PreferencesForm } from './preferences-form';
 import { getDeviceTimeZone, getPreferences, getT } from '../../../i18n/server';
-import { ROLE } from '../../../i18n/labels';
+import { EMAIL_EVENT, ROLE } from '../../../i18n/labels';
 
 // Your own account (Phase 9): for everyone who is signed in. Everything here
 // changes only your own account; the API takes "who" from your sign-in.
@@ -14,10 +14,11 @@ import { ROLE } from '../../../i18n/labels';
 export default async function AccountPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const t = await getT();
   const { user, accessToken } = await requireUser();
-  const [projects, resets, emailChange, preferences, deviceTimeZone] = await Promise.all([
+  const [projects, resets, emailChange, emailHistory, preferences, deviceTimeZone] = await Promise.all([
     load<ProjectSummary[]>('/projects', accessToken),
     load<PasswordResetAuditEntry[]>('/me/password-resets', accessToken),
     load<EmailChangeStatus>('/me/email-change', accessToken),
+    load<EmailChangeRecordEntry[]>('/me/email-change/history', accessToken),
     getPreferences(),
     getDeviceTimeZone(),
   ]);
@@ -37,7 +38,12 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
 
       <PreferencesForm preferences={preferences} deviceTimeZone={deviceTimeZone} now={new Date().toISOString()} />
       <NameForm name={user.name} />
-      {emailChange.available && <EmailChangeForm email={user.email} pending={emailChange.pending} />}
+      {/* One change at a time: while the last one can be undone, there is only the lock. */}
+      {emailChange.undoUntil ? (
+        <LockEmailChange until={emailChange.undoUntil} />
+      ) : (
+        emailChange.available && <EmailChangeForm email={user.email} pending={emailChange.pending} />
+      )}
       <PasswordForm />
       <SignOutOthersForm />
 
@@ -79,6 +85,30 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         <h3 id="resets-heading">{t('account.passwordResetsYourAccount')}</h3>
         <p className="muted">{t('account.everyResetYourPasswordBy')}</p>
         <PasswordResetRecord entries={resets} empty={t('account.nobodyHasResetYourPassword')} />
+      </section>
+      <section className="card" aria-labelledby="email-history-heading">
+        <h3 id="email-history-heading">{t('emailChange.historyTitle')}</h3>
+        <p className="muted">{t('emailChange.historyIntro')}</p>
+        {emailHistory.length === 0 ? (
+          <p className="muted">{t('emailChange.historyNone')}</p>
+        ) : (
+          <table data-testid="email-history">
+            <thead>
+              <tr>
+                <th scope="col">{t('resetRecord.when')}</th>
+                <th scope="col">{t('resetRecord.what')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {emailHistory.map((entry) => (
+                <tr key={entry.id}>
+                  <td>{t.when(entry.createdAt)}</td>
+                  <td>{t(EMAIL_EVENT[entry.event])}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </section>
     </>
   );
