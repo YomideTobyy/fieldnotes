@@ -1,8 +1,9 @@
 'use client';
 
-import { tokenFromResetHash, type UndoEmailTokenStatus } from '@fieldnotes/shared';
+import type { UndoEmailTokenStatus } from '@fieldnotes/shared';
 import { useEffect, useState, useTransition } from 'react';
 import { useT } from '../../i18n/client';
+import { takeLinkToken } from '../../lib/link-token';
 import { checkUndoLinkAction, undoEmailChangeAction, type UndoEmailState } from './actions';
 
 type Check = { kind: 'checking' | 'no_token' | 'rate_limited' } | { kind: 'done'; status: UndoEmailTokenStatus; token: string };
@@ -13,15 +14,11 @@ export function UndoEmailForm() {
   const [check, setCheck] = useState<Check>({ kind: 'checking' });
 
   useEffect(() => {
-    const token = tokenFromResetHash(window.location.hash);
-    window.history.replaceState(null, '', window.location.pathname);
-    if (!token) {
-      setCheck({ kind: 'no_token' });
-      return;
-    }
-    void checkUndoLinkAction(token).then((status) =>
-      setCheck(status === 'rate_limited' ? { kind: 'rate_limited' } : { kind: 'done', status, token }),
-    );
+    void takeLinkToken().then(async (token) => {
+      if (!token) return setCheck({ kind: 'no_token' });
+      const status = await checkUndoLinkAction(token);
+      setCheck(status === 'rate_limited' ? { kind: 'rate_limited' } : { kind: 'done', status, token });
+    });
   }, []);
 
   if (check.kind === 'checking') return <p className="muted">{t('resetPassword.checkingLink')}</p>;

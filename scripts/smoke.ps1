@@ -216,6 +216,9 @@ try {
   $mobilePort = Get-FreePort
   Set-TempEnv 'CORS_ORIGINS' "http://127.0.0.1:$mobilePort"
   # Only the platform owner may start projects (the default, set here so a .env saying otherwise can't change the test).
+  # Over 30 sign-ins from one address in this run: more than the API allows by default
+  # (that limit has its own tests in apps/api/test).
+  Set-TempEnv 'LOGIN_LIMIT_PER_IP' '60'
   Set-TempEnv 'LEAD_SIGNUP' 'closed'
   Set-TempEnv 'PLATFORM_OWNER_EMAIL' ''
   # AI themes (Phase 10): a made-up key and an address where nothing answers,
@@ -879,8 +882,8 @@ try {
 
   if (-not $SkipBrowser) {
     Step 'Web: in a real browser (Playwright + Edge): forms, data, users, preferences, the AI switches, undoing and locking an email change' {
-      # Two accounts that just changed their address, straight into the throwaway
-      # database (email is off, so no real change can be made). Same password as the admin.
+      # Two accounts that changed their address (one just now; the other 25 hours ago,
+      # so it can be locked), straight into the throwaway database (email is off, so no real change can be made). Same password as the admin.
       $undoToken = 'U' * 43
       $sha = [System.Security.Cryptography.SHA256]::Create()
       $undoHash = -join ($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($undoToken)) | ForEach-Object { $_.ToString('x2') })
@@ -892,9 +895,9 @@ WITH people AS (
   RETURNING "id", "email"
 )
 INSERT INTO "EmailChange" ("id", "userId", "oldEmail", "newEmail", "sessionId", "expiresAt", "usedAt", "undoExpiresAt", "undoTokenHash")
-SELECT gen_random_uuid(), "id", replace("email", '.new@', '.old@'), "email", gen_random_uuid(), now(), now(), now() + interval '3 days',
+SELECT gen_random_uuid(), "id", replace("email", '.new@', '.old@'), "email", gen_random_uuid(), made, made, made + interval '3 days',
   CASE WHEN "email" LIKE 'undo%' THEN '$undoHash' END
-FROM people;
+FROM people, LATERAL (SELECT CASE WHEN "email" LIKE 'lock%' THEN now() - interval '25 hours' ELSE now() END AS made) AS changed;
 "@
       $planted = $sql | docker exec -i $container psql -U smoke -d fieldnotes_smoke -v ON_ERROR_STOP=1 -q 2>&1
       if ($LASTEXITCODE -ne 0) { return "could not prepare the email changes: $planted" }
@@ -914,7 +917,7 @@ FROM people;
         return "the browser test failed (see $browserLog): $tail"
       }
       # A skipped test also exits 0: make sure all really ran.
-      if (-not (Select-String -Path $browserLog -Pattern '\b10 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
+      if (-not (Select-String -Path $browserLog -Pattern '\b11 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
         return "the browser tests did not all run (see $browserLog)"
       }
       $true

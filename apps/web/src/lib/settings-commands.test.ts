@@ -82,10 +82,11 @@ describe('changing the email address', () => {
     expect(mine.send).toHaveBeenCalledWith('POST', '/me/email-change/lock', 't');
     expect(await lockEmailChange(fakeApi({ status: 409, body: { message: 'Nothing to lock' } }).api, 't')).toMatchObject({ ok: false, message: 'Nothing to lock' });
     const page = fakeApi({ status: 204, body: null });
-    expect(await lockEmailChangeWithToken(page.api, LINK, '1.2.3.4')).toBe(true);
+    expect(await lockEmailChangeWithToken(page.api, LINK, '1.2.3.4')).toBe('locked');
     expect(page.publicPost).toHaveBeenCalledWith('/auth/confirm-email/lock', { token: LINK }, '1.2.3.4');
-    expect(await lockEmailChangeWithToken(page.api, 'short', null)).toBe(false);
-    expect(await lockEmailChangeWithToken(fakeApi({ status: 400, body: {} }).api, LINK, null)).toBe(false);
+    expect(await lockEmailChangeWithToken(page.api, 'short', null)).toBe('failed');
+    expect(await lockEmailChangeWithToken(fakeApi({ status: 409, body: {} }).api, LINK, null)).toBe('too_early');
+    expect(await lockEmailChangeWithToken(fakeApi({ status: 400, body: {} }).api, LINK, null)).toBe('failed');
   });
 
   it('checks and uses an undo link; every link that does not work reads the same', async () => {
@@ -110,7 +111,7 @@ describe('changing the email address', () => {
     const down = { publicPost: vi.fn(async () => Promise.reject(new ApiUnavailableError('503'))) } as unknown as ApiClient;
     expect(await confirmEmailChange(down, LINK, 'secret-1', null)).toMatchObject({ ok: false, message: expect.stringContaining('try again') });
     expect(await undoEmailChange(down, LINK, null)).toMatchObject({ ok: false, message: expect.stringContaining('again') });
-    expect(await lockEmailChangeWithToken(down, LINK, null)).toBe(false);
+    expect(await lockEmailChangeWithToken(down, LINK, null)).toBe('failed');
   });
 });
 

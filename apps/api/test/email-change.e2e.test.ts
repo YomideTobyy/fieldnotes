@@ -70,6 +70,7 @@ describe('email change (e2e)', () => {
       signedOut: 1,
       platformOwner: false,
       undoUntil: expect.any(String),
+      lockFrom: expect.any(String),
       lockToken: expect.stringMatching(/^[\w-]{43}$/),
     });
 
@@ -107,7 +108,7 @@ describe('email change (e2e)', () => {
   it('is only offered while the server can send email', async () => {
     const me = await createAccount(app, 'Me');
     app.get(EmailChangeService).emailEnabled = false;
-    expect((await api().get('/me/email-change').set(as(me)).expect(200)).body).toEqual({ available: false, pending: null, undoUntil: null });
+    expect((await api().get('/me/email-change').set(as(me)).expect(200)).body).toEqual({ available: false, pending: null, undoUntil: null, lockFrom: null });
     expect((await ask(me, { newEmail: newAddress(), currentPassword: password }).expect(409)).body.message).toMatch(/can't be changed on this server/);
     expect(queued).toEqual([]);
 
@@ -217,14 +218,19 @@ describe('email change (e2e)', () => {
     await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
     const leaving = platform.email;
     await confirm((await asked(platform)).token).expect(200);
-    await api().post('/me/email-change/lock').set(as(platform)).expect(200);
+    // Locked a day later (it can't be sooner), so that the address is free again.
+    const lockNextDay = async (who: TestAccount) => {
+      await prisma.emailChange.updateMany({ where: { userId: who.id }, data: { usedAt: new Date(Date.now() - 24 * 3_600_000) } });
+      await api().post('/me/email-change/lock').set(as(who)).expect(200);
+    };
+    await lockNextDay(platform);
     const isOwner = async (id: string) => (await prisma.user.findUniqueOrThrow({ where: { id } })).isPlatformOwner;
     expect(await isOwner(platform.id)).toBe(true);
     // Someone else takes the address left behind: by signing up, and by changing to it.
     const stranger = await createAccount(app, 'Stranger', leaving);
     expect(await isOwner(stranger.id)).toBe(false);
     await confirm((await asked(stranger)).token).expect(200);
-    await api().post('/me/email-change/lock').set(as(stranger)).expect(200);
+    await lockNextDay(stranger);
     const another = await createAccount(app, 'Another');
     await confirm((await asked(another, leaving)).token).expect(200);
     expect(await isOwner(another.id)).toBe(false);
@@ -293,14 +299,27 @@ describe('email change (e2e)', () => {
     const events = async (who: TestAccount | string) =>
       ((await api().get('/me/email-change/history').set(as(who)).expect(200)).body as unknown[]).map((e) => emailChangeRecordEntrySchema.strict().parse(e).event);
 
+    /** Moves the change into the past, as if it had been made that much earlier. */
+    async function makeOlder(who: TestAccount, ms: number) {
+      const row = await prisma.emailChange.findFirstOrThrow({ where: { userId: who.id } });
+      const earlier = (date: Date) => new Date(date.getTime() - ms);
+      await prisma.emailChange.update({ where: { id: row.id }, data: { usedAt: earlier(row.usedAt!), undoExpiresAt: earlier(row.undoExpiresAt!) } });
+    }
+    const A_DAY = 24 * 3_600_000;
+    /** Changed more than 24 hours ago: it can be locked. */
+    async function changedYesterday(name = 'Me') {
+      const it = await changed(name);
+      await makeOlder(it.me, A_DAY);
+      return { ...it, undoUntil: new Date(Date.parse(it.undoUntil) - A_DAY).toISOString() };
+    }
     /** Changes the address, and plays the worker again: an undo link for the previous one. */
     async function changed(name = 'Me') {
       const me = await createAccount(app, name);
       const { newEmail, token } = await asked(me);
-      const { lockToken, undoUntil } = (await confirm(token).expect(200)).body as { lockToken: string; undoUntil: string };
+      const { lockToken, undoUntil, lockFrom } = (await confirm(token).expect(200)).body as { lockToken: string; undoUntil: string; lockFrom: string };
       const undoToken = randomBytes(32).toString('base64url');
       await prisma.emailChange.updateMany({ where: { userId: me.id }, data: { undoTokenHash: sha256(undoToken) } });
-      return { me, newEmail, lockToken, undoToken, undoUntil };
+      return { me, newEmail, lockToken, undoToken, undoUntil, lockFrom };
     }
     /** What "Forgot password?" does, with the worker's part played here. */
     async function resetByEmail(userId: string, newPassword: string) {
@@ -350,7 +369,7 @@ describe('email change (e2e)', () => {
       expect(replies.map((r) => r.status).sort()).toEqual([200, 400]);
       expect(resetEmails).toEqual([me.id]);
 
-      const locked = await changed();
+      const locked = await changedYesterday();
       await lockMine(locked.me).expect(200);
       const old = await changed();
       await prisma.emailChange.updateMany({ where: { userId: old.me.id }, data: { undoExpiresAt: new Date(Date.now() - 1000) } });
@@ -378,8 +397,42 @@ describe('email change (e2e)', () => {
       expect(await emailOf(me.id)).toBe(newEmail);
     });
 
+    it('for the first 24 hours it cannot be locked, on either page, and the undo link keeps working', async () => {
+      const { me, undoToken, lockToken, lockFrom, undoUntil } = await changed();
+      expect(Date.parse(undoUntil) - Date.parse(lockFrom)).toBe(2 * A_DAY);
+      const status = async () => (await api().get('/me/email-change').set(as(me)).expect(200)).body as unknown;
+      expect(await status()).toMatchObject({ undoUntil, lockFrom });
+      const refused = async () => {
+        for (const reply of [await lockMine(me), await lockWith(lockToken)]) {
+          expect(reply.status).toBe(409);
+          expect(reply.body.message).toMatch(/can't be locked yet.*24 hours/);
+        }
+        expect(await check(undoToken)).toMatchObject({ valid: true });
+      };
+      await refused();
+      await makeOlder(me, A_DAY - 60_000); // 23 hours and 59 minutes after the change
+      await refused();
+      expect(await events(me)).toEqual(['CHANGED']);
+      expect(queued.filter(([, email]) => email === 'locked')).toEqual([]);
+      // A stranger learns nothing new: an unknown token is still just refused.
+      await lockWith(randomBytes(32).toString('base64url')).expect(400);
+      await makeOlder(me, 60_000); // 24 hours
+      await lockWith(lockToken).expect(204);
+      expect(await check(undoToken)).toEqual({ valid: false });
+
+      // And the undo itself, in that first day, after a thief tried to lock it.
+      const b = await changed();
+      await lockMine(b.me).expect(409);
+      await undo(b.undoToken).expect(200);
+      expect(await emailOf(b.me.id)).toBe(b.me.email);
+      // Not locked: it can still be undone until the 3 days are over.
+      const c = await changedYesterday();
+      await makeOlder(c.me, 2 * A_DAY - 60_000);
+      await undo(c.undoToken).expect(200);
+    });
+
     it('"Lock this change now" closes it at once: on the Account page, and on the confirmation page', async () => {
-      const a = await changed();
+      const a = await changedYesterday();
       expect((await api().get('/me/email-change').set(as(a.me)).expect(200)).body.undoUntil).toBe(a.undoUntil);
       expect((await lockMine(a.me).expect(200)).body.undoUntil).toBeNull();
       await undo(a.undoToken).expect(400);
@@ -389,7 +442,7 @@ describe('email change (e2e)', () => {
       expect(queued.filter(([, email]) => email === 'locked')).toEqual([[change.id, 'locked']]);
       expect(await events(a.me)).toEqual(['LOCKED', 'CHANGED']);
 
-      const b = await changed();
+      const b = await changedYesterday();
       await lockWith(randomBytes(32).toString('base64url')).expect(400);
       await lockWith(b.undoToken).expect(400); // the undo link can't lock, nor the lock undo
       await undo(b.lockToken).expect(400);
@@ -399,7 +452,7 @@ describe('email change (e2e)', () => {
       expect(await emailOf(b.me.id)).toBe(b.newEmail);
 
       // Only your own change, and only signed in.
-      const c = await changed();
+      const c = await changedYesterday();
       await lockMine(await createAccount(app, 'Other')).expect(409);
       await api().post('/me/email-change/lock').expect(401);
       expect(await check(c.undoToken)).toMatchObject({ valid: true });
@@ -409,7 +462,7 @@ describe('email change (e2e)', () => {
     it('a deactivated account cannot be locked from a page still open, also after it is active again; undoing still works', async () => {
       const platform = await createAccount(app, 'Platform');
       await prisma.user.update({ where: { id: platform.id }, data: { isPlatformOwner: true } });
-      const { me, undoToken, lockToken } = await changed();
+      const { me, undoToken, lockToken } = await changedYesterday();
       // By hand first: the lock itself refuses, not only because the token is gone.
       await prisma.user.update({ where: { id: me.id }, data: { isActive: false } });
       await lockWith(lockToken).expect(400);
@@ -434,7 +487,7 @@ describe('email change (e2e)', () => {
 
     it('locking and undoing at the same moment: one of them happens, never both', async () => {
       for (let i = 0; i < 4; i += 1) {
-        const { me, newEmail, undoToken, lockToken } = await changed();
+        const { me, newEmail, undoToken, lockToken } = await changedYesterday();
         const [locked, undone] = await Promise.all([lockWith(lockToken), undo(undoToken)]);
         expect([locked.status, undone.status]).toEqual(undone.status === 200 ? [400, 200] : [204, 400]);
         expect(await emailOf(me.id)).toBe(undone.status === 200 ? me.email : newEmail);
@@ -458,7 +511,7 @@ describe('email change (e2e)', () => {
       await lockWith(lockToken).expect(400);
 
       // Once locked, the address is free for anyone.
-      const other = await changed();
+      const other = await changedYesterday();
       await lockMine(other.me).expect(200);
       await signUp(other.me.email).expect(201);
     });
@@ -488,6 +541,7 @@ describe('email change (e2e)', () => {
       // Going back to the previous address yourself: the same answer, not "someone else uses it".
       expect((await ask(me, { newEmail: me.email, currentPassword: password }).expect(409)).body.message).toMatch(/Lock this change now/);
       expect(await check(undoToken)).toMatchObject({ valid: true });
+      await makeOlder(me, A_DAY);
       await lockMine(me).expect(200);
       await ask(me, { newEmail: newAddress(), currentPassword: password }).expect(202);
     });

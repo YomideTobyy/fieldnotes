@@ -22,6 +22,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
     getPreferences(),
     getDeviceTimeZone(),
   ]);
+  const now = new Date();
   const left = (await searchParams).left === '1';
 
   return (
@@ -36,11 +37,15 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         </p>
       )}
 
-      <PreferencesForm preferences={preferences} deviceTimeZone={deviceTimeZone} now={new Date().toISOString()} />
+      <PreferencesForm preferences={preferences} deviceTimeZone={deviceTimeZone} now={now.toISOString()} />
       <NameForm name={user.name} />
       {/* One change at a time: while the last one can be undone, there is only the lock. */}
       {emailChange.undoUntil ? (
-        <LockEmailChange until={emailChange.undoUntil} />
+        <LockEmailChange
+          until={emailChange.undoUntil}
+          lockFrom={emailChange.lockFrom}
+          open={!emailChange.lockFrom || new Date(emailChange.lockFrom) <= now}
+        />
       ) : (
         emailChange.available && <EmailChangeForm email={user.email} pending={emailChange.pending} />
       )}

@@ -636,6 +636,8 @@
     "ownerNote": "You are the platform owner: also change PLATFORM_OWNER_EMAIL to this address in the server's settings file (.env.production), then restart. Otherwise the owner recovery script looks for the old address.",
     "continue": "Continue to FieldNotes",
     "undoPossible": "Your previous address was sent a link that can undo this change until {until}.",
+    "lockFrom": "You can lock this change from {from}.",
+    "lockLater": "Locking switches that link off, so that nobody can undo the change. If the change was yours and other people can read your previous mailbox, press \"Lock this change now\" on your Account page then.",
     "lockHint": "If the change was yours and other people can read your previous mailbox, switch that link off now. After that, nobody can undo the change, not even you.",
     "lock": "Lock this change now",
     "locking": "Locking...",

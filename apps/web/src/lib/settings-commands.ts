@@ -106,11 +106,15 @@ export async function lockEmailChange(api: ApiClient, token: string, t: T = engl
   return reply.status === 200 ? { ok: true } : failure(reply, t);
 }
 
-/** The same on the page that just confirmed the change, with the token that page was given. */
-export async function lockEmailChangeWithToken(api: ApiClient, lockToken: unknown, clientIp: string | null): Promise<boolean> {
+export type LockOutcome = 'locked' | 'too_early' | 'failed';
+
+/** The same on the page that just confirmed the change, with the token that page was given. `too_early`: less than 24 hours after it. */
+export async function lockEmailChangeWithToken(api: ApiClient, lockToken: unknown, clientIp: string | null): Promise<LockOutcome> {
   const parsed = resetTokenSchema.safeParse(lockToken);
-  if (!parsed.success) return false;
-  return (await orUnavailable(api.publicPost('/auth/confirm-email/lock', { token: parsed.data }, clientIp)))?.status === 204;
+  if (!parsed.success) return 'failed';
+  const reply = await orUnavailable(api.publicPost('/auth/confirm-email/lock', { token: parsed.data }, clientIp));
+  if (reply?.status === 204) return 'locked';
+  return reply?.status === 409 ? 'too_early' : 'failed';
 }
 
 /** Is this undo link still good? Anything odd counts as "no". */

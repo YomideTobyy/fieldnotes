@@ -10,6 +10,7 @@ import {
   emailChangeLockedEmail,
   emailChangeNoticeEmail,
   emailChangeUndoneEmail,
+  emailLockFrom,
   passwordResetEmail,
   passwordResetEmailJobSchema,
   resetLinkUrl,
@@ -177,7 +178,7 @@ export async function sendEmailChanged(db: PrismaClient, mailer: Mailer, publicW
     const undoable = !change.lockedAt && until !== null && until > new Date();
     // A retry makes a new token: the email that failed is worth nothing then.
     if (undoable) await tx.emailChange.update({ where: { id: changeId }, data: { undoTokenHash: hashResetToken(token) } });
-    return { to: change.oldEmail, ...emailChangedEmail(undoable ? { link: undoEmailLinkUrl(publicWebUrl, token), until } : null) };
+    return { to: change.oldEmail, ...emailChangedEmail(undoable ? { link: undoEmailLinkUrl(publicWebUrl, token), until, lockFrom: emailLockFrom(change.usedAt) } : null) };
   }, { timeout: 20_000 });
   if (!message) return false;
   await mailer.send(message);

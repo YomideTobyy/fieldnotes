@@ -51,7 +51,7 @@ export class EmailChangeController {
     return this.changes.history(user.id);
   }
 
-  /** "Lock this change now": the previous address can't undo it any more. */
+  /** "Lock this change now": the previous address can't undo it any more. 409 in the first 24 hours. */
   @Post('me/email-change/lock')
   @HttpCode(HttpStatus.OK)
   lock(@CurrentUser() user: PublicUser): Promise<EmailChangeStatus> {

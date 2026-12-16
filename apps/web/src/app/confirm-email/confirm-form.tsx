@@ -1,8 +1,10 @@
 'use client';
 
-import { tokenFromResetHash, type EmailChangeTokenStatus } from '@fieldnotes/shared';
+import type { EmailChangeTokenStatus } from '@fieldnotes/shared';
 import { useActionState, useEffect, useState, useTransition } from 'react';
+import { EmailLock } from '../../components/email-lock';
 import { useT } from '../../i18n/client';
+import { takeLinkToken } from '../../lib/link-token';
 import { checkEmailLinkAction, confirmEmailAction, lockConfirmedEmailAction, type ConfirmEmailState } from './actions';
 
 type Check = { kind: 'checking' | 'no_token' | 'rate_limited' } | { kind: 'done'; status: EmailChangeTokenStatus; token: string };
@@ -13,15 +15,11 @@ export function ConfirmEmailForm() {
   const [check, setCheck] = useState<Check>({ kind: 'checking' });
 
   useEffect(() => {
-    const token = tokenFromResetHash(window.location.hash);
-    window.history.replaceState(null, '', window.location.pathname);
-    if (!token) {
-      setCheck({ kind: 'no_token' });
-      return;
-    }
-    void checkEmailLinkAction(token).then((status) =>
-      setCheck(status === 'rate_limited' ? { kind: 'rate_limited' } : { kind: 'done', status, token }),
-    );
+    void takeLinkToken().then(async (token) => {
+      if (!token) return setCheck({ kind: 'no_token' });
+      const status = await checkEmailLinkAction(token);
+      setCheck(status === 'rate_limited' ? { kind: 'rate_limited' } : { kind: 'done', status, token });
+    });
   }, []);
 
   if (check.kind === 'checking') return <p className="muted">{t('resetPassword.checkingLink')}</p>;
@@ -42,29 +40,31 @@ export function ConfirmEmailForm() {
   return <Confirm token={check.token} newEmail={check.status.newEmail} />;
 }
 
-/** The previous address can undo the change for a few days; this switches that off. */
-function LockNow({ lockToken, until }: { lockToken: string; until: string }) {
+/** The previous address can undo the change for a few days; this switches that off, from 24 hours after the change. */
+function LockNow({ lockToken, until, lockFrom }: { lockToken: string; until: string; lockFrom: string }) {
   const t = useT();
-  const [outcome, setOutcome] = useState<'locked' | 'failed' | null>(null);
+  const [outcome, setOutcome] = useState<'locked' | 'too_early' | 'failed' | null>(null);
   const [pending, startTransition] = useTransition();
   if (outcome === 'locked') return <p data-testid="email-locked">{t('emailChange.locked')}</p>;
   return (
     <div data-testid="email-lock">
-      <p>{t('emailChange.undoPossible', { until: t.when(until) })}</p>
-      <p>{t('emailChange.lockHint')}</p>
-      {outcome === 'failed' && (
-        <p className="notice error" role="alert">
-          {t('emailChange.lockOnAccountPage')}
-        </p>
-      )}
-      <button
-        type="button"
-        className="button secondary"
-        disabled={pending}
-        onClick={() => startTransition(async () => setOutcome((await lockConfirmedEmailAction(lockToken)) ? 'locked' : 'failed'))}
-      >
-        {pending ? t('emailChange.locking') : t('emailChange.lock')}
-      </button>
+      {/* It has only just changed: the button comes later, if the page is still open then. */}
+      <EmailLock undoUntil={until} lockFrom={lockFrom} open={false}>
+        {(outcome === 'failed' || outcome === 'too_early') && (
+          <p className="notice error" role="alert">
+            {/* Too early: this device's clock is ahead of the server's. */}
+            {outcome === 'too_early' ? t('emailChange.lockFrom', { from: t.when(lockFrom) }) : t('emailChange.lockOnAccountPage')}
+          </p>
+        )}
+        <button
+          type="button"
+          className="button secondary"
+          disabled={pending}
+          onClick={() => startTransition(async () => setOutcome(await lockConfirmedEmailAction(lockToken)))}
+        >
+          {pending ? t('emailChange.locking') : t('emailChange.lock')}
+        </button>
+      </EmailLock>
     </div>
   );
 }
@@ -79,7 +79,7 @@ function Confirm({ token, newEmail }: { token: string; newEmail: string }) {
       <div className="notice info" role="status" data-testid="email-changed">
         <p>{t.rich('emailChange.done', { email: state.changed.email }, bold)}</p>
         {state.changed.platformOwner && <p>{t('emailChange.ownerNote')}</p>}
-        <LockNow lockToken={state.changed.lockToken} until={state.changed.undoUntil} />
+        <LockNow lockToken={state.changed.lockToken} until={state.changed.undoUntil} lockFrom={state.changed.lockFrom} />
         <p>
           <a className="button" href="/">
             {t('emailChange.continue')}

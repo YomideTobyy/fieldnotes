@@ -111,10 +111,10 @@ describe('changing your email address from the phone', () => {
       return new Response(JSON.stringify({ available: true, pending: init?.method === 'POST' ? pending : null }), { status: init?.method === 'POST' ? 202 : 200 });
     });
     const { session } = await phone({ emailChange: client.emailChange, requestEmailChange: client.requestEmailChange, cancelEmailChange: client.cancelEmailChange });
-    // (A server from before the undo link doesn't send undoUntil.)
-    expect(await emailChangeStatus(session)).toEqual({ available: true, pending: null, undoUntil: null });
+    // (A server from before the undo link doesn't send undoUntil and lockFrom.)
+    expect(await emailChangeStatus(session)).toEqual({ available: true, pending: null, undoUntil: null, lockFrom: null });
     expect(await requestEmailChange(session, { newEmail: 'nope', currentPassword: 'x' })).toMatchObject({ ok: false, field: 'newEmail' });
-    expect(await requestEmailChange(session, { newEmail: ' New@example.org', currentPassword: 'secret-12' })).toEqual({ ok: true, value: { available: true, pending, undoUntil: null } });
+    expect(await requestEmailChange(session, { newEmail: ' New@example.org', currentPassword: 'secret-12' })).toEqual({ ok: true, value: { available: true, pending, undoUntil: null, lockFrom: null } });
     expect(await cancelEmailChange(session)).toEqual({ ok: true, value: null });
     expect(sent).toEqual([
       ['GET', '/me/email-change', undefined],

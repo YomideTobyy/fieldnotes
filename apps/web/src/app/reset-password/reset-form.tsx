@@ -1,9 +1,10 @@
 'use client';
 
-import { tokenFromResetHash, type ResetTokenStatus } from '@fieldnotes/shared';
+import type { ResetTokenStatus } from '@fieldnotes/shared';
 import { useActionState, useEffect, useState } from 'react';
 import { checkResetAction, resetPasswordAction, type ResetFormState } from './actions';
 import { useT } from '../../i18n/client';
+import { takeLinkToken } from '../../lib/link-token';
 
 type Check = { kind: 'checking' } | { kind: 'no_token' } | { kind: 'rate_limited' } | { kind: 'done'; status: ResetTokenStatus; token: string };
 
@@ -17,16 +18,11 @@ export function ResetForm() {
   const [check, setCheck] = useState<Check>({ kind: 'checking' });
 
   useEffect(() => {
-    const token = tokenFromResetHash(window.location.hash);
-    // Don't leave the secret in the address bar or the browser history.
-    window.history.replaceState(null, '', window.location.pathname);
-    if (!token) {
-      setCheck({ kind: 'no_token' });
-      return;
-    }
-    void checkResetAction(token).then((status) =>
-      setCheck(status === 'rate_limited' ? { kind: 'rate_limited' } : { kind: 'done', status, token }),
-    );
+    void takeLinkToken().then(async (token) => {
+      if (!token) return setCheck({ kind: 'no_token' });
+      const status = await checkResetAction(token);
+      setCheck(status === 'rate_limited' ? { kind: 'rate_limited' } : { kind: 'done', status, token });
+    });
   }, []);
 
   if (check.kind === 'checking') return <p className="muted">{t('resetPassword.checkingLink')}</p>;

@@ -3,18 +3,19 @@
 import type { EmailChangeStatus } from '@fieldnotes/shared';
 import { useActionState } from 'react';
 import { ActionButton } from '../../../components/action-button';
+import { EmailLock } from '../../../components/email-lock';
 import { useT } from '../../../i18n/client';
 import { cancelEmailChangeAction, lockEmailChangeAction, requestEmailChangeAction, type AccountFormState } from './actions';
 
-/** After a change: the previous address can undo it for a few days, unless it is locked here. */
-export function LockEmailChange({ until }: { until: string }) {
+/** After a change: the previous address can undo it for a few days, unless it is locked here (from 24 hours after the change). */
+export function LockEmailChange({ until, lockFrom, open }: { until: string; lockFrom: string | null; open: boolean }) {
   const t = useT();
   return (
     <section className="card narrow" aria-labelledby="email-lock-heading" data-testid="email-lock">
       <h3 id="email-lock-heading">{t('emailChange.title')}</h3>
-      <p>{t('emailChange.undoPossible', { until: t.when(until) })}</p>
-      <p className="muted">{t('emailChange.lockHint')}</p>
-      <ActionButton label={t('emailChange.lock')} busyLabel={t('emailChange.locking')} run={lockEmailChangeAction} />
+      <EmailLock undoUntil={until} lockFrom={lockFrom} open={open}>
+        <ActionButton label={t('emailChange.lock')} busyLabel={t('emailChange.locking')} run={lockEmailChangeAction} />
+      </EmailLock>
     </section>
   );
 }
