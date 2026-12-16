@@ -310,6 +310,22 @@ stolen account is easiest to get back on the first day. If someone tells you the
 press **Reactivate**. If **you** undo a change of your own address, check that
 `PLATFORM_OWNER_EMAIL` in `.env.production` names the address you have again.
 
+### Updating to Phase 11 (one recording per interview, the new app)
+
+No new setting, and nothing to change in aaPanel or Nginx. **The server first,
+then the phones:**
+
+```bash
+cd /opt/fieldnotes
+./scripts/deploy.sh
+```
+
+It backs up, applies one migration (one empty column) and restarts. Then, on
+your own computer, build the new app with `pnpm mobile:apk:production` and
+install it over the old one (version 0.2.0). Sign-ins and unsent work stay on
+the phone; still, send everything first. Then do the five checks under "Try
+this once on a real phone" in the README ("The Android app").
+
 ## If you forget your own password (platform owner)
 
 Nobody can reset the platform owner's password from the dashboard, so there

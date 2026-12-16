@@ -11,10 +11,11 @@ import {
   type UpdatePreferencesInput,
 } from '@fieldnotes/shared';
 import { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { deviceTimeZone, styleOf, t } from '../i18n';
 import type { Key } from '../i18n/translate';
 import { Field, Option, ProblemBox, type Problem } from '../ui/field';
+import { Banner, Button } from '../ui/kit';
 import { useStyles } from '../ui/theme';
 import { usePreferencesStore } from './preferences-context';
 import { usePreferences } from './use-preferences';
@@ -61,14 +62,9 @@ export function PreferencesCard() {
   const phoneZone = t('preferences.deviceTimeZone', { zone: readable(deviceTimeZone()) });
 
   return (
-    <View style={styles.card} testID="preferences">
-      <Text style={styles.cardTitle}>{t('preferences.title')}</Text>
+    <View style={[styles.card, { gap: 8 }]} testID="preferences">
       <Text style={styles.muted}>{t('preferences.intro')}</Text>
-      {note === 'saved' && (
-        <Text style={styles.muted} accessibilityRole="alert" testID="preferences-outcome">
-          {t('preferences.saved')}
-        </Text>
-      )}
+      {note === 'saved' && <Banner tone="ok" announce text={t('preferences.saved')} testID="preferences-outcome" />}
       {note && note !== 'saved' && <ProblemBox problem={note} testID="preferences-outcome" />}
 
       <Text style={styles.label}>{t('preferences.language')}</Text>
@@ -76,7 +72,7 @@ export function PreferencesCard() {
         <Option key={language} round text={LANGUAGES[language]} selected={preferences.language === language} onPress={() => void save({ language })} />
       ))}
 
-      <Text style={styles.label}>{t('preferences.timeZone')}</Text>
+      <Text style={[styles.label, { marginTop: 16 }]}>{t('preferences.timeZone')}</Text>
       <Text style={styles.text} testID="time-zone">
         {preferences.timeZone ? readable(preferences.timeZone) : phoneZone}
       </Text>
@@ -94,11 +90,9 @@ export function PreferencesCard() {
           {wanted !== '' && matches.length > SHOWN_ZONES && <Text style={styles.muted}>{t('preferences.moreTimeZones')}</Text>}
         </>
       )}
-      <Pressable style={styles.secondaryButton} onPress={() => setZones(!zones)} accessibilityRole="button" accessibilityLabel={t(zones ? 'preferences.closeTimeZones' : 'preferences.changeTimeZone')}>
-        <Text style={styles.secondaryButtonText}>{t(zones ? 'preferences.closeTimeZones' : 'preferences.changeTimeZone')}</Text>
-      </Pressable>
+      <Button kind="secondary" label={t(zones ? 'preferences.closeTimeZones' : 'preferences.changeTimeZone')} onPress={() => setZones(!zones)} />
 
-      <Text style={styles.label}>{t('preferences.dateFormat')}</Text>
+      <Text style={[styles.label, { marginTop: 16 }]}>{t('preferences.dateFormat')}</Text>
       {DATE_FORMATS.map((dateFormat) => (
         <Option
           key={dateFormat}
@@ -109,12 +103,12 @@ export function PreferencesCard() {
         />
       ))}
 
-      <Text style={styles.label}>{t('preferences.theme')}</Text>
+      <Text style={[styles.label, { marginTop: 16 }]}>{t('preferences.theme')}</Text>
       {THEMES.map((theme) => (
         <Option key={theme} round text={t(THEME_LABEL[theme])} selected={preferences.theme === theme} onPress={() => void save({ theme })} />
       ))}
 
-      <Text style={styles.label}>{t('preferences.textSize')}</Text>
+      <Text style={[styles.label, { marginTop: 16 }]}>{t('preferences.textSize')}</Text>
       {TEXT_SIZES.map((textSize) => (
         <Option key={textSize} round text={t(TEXT_SIZE_LABEL[textSize])} selected={preferences.textSize === textSize} onPress={() => void save({ textSize })} />
       ))}

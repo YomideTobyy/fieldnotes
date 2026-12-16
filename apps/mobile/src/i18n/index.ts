@@ -1,7 +1,7 @@
 import { DEFAULT_PREFERENCES, usableTimeZone, type DateStyle, type Preferences } from '@fieldnotes/shared';
 import { makeT, type Key, type T } from './translate';
 
-// `t('home.sendNow')` gives the text in the chosen language, anywhere in the
+// `t('sync.sendNow')` gives the text in the chosen language, anywhere in the
 // app (also outside the screens, e.g. for a message about sending). The
 // choice is the person's (src/preferences); every screen is drawn again when
 // it changes, because the styles they all use depend on it too.

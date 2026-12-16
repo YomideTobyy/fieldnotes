@@ -63,9 +63,9 @@ export class ParticipantsController {
   }
 
   /**
-   * Every uploaded recording of one interview in a zip, each named for whose
-   * it is and what it answers ("DW-001_2026-11-26_interview-1_Q2_take-1.m4a"),
-   * for listening and transcribing on a computer. Never cached.
+   * An interview's audio files in a zip, for when there are several, each named
+   * for whose it is and its place ("DW-001_2026-11-26_interview-1_part-2.m4a").
+   * Never cached.
    */
   @Get('interviews/:id/recordings.zip')
   @Header('Cache-Control', 'no-store')

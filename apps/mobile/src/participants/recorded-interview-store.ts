@@ -2,18 +2,19 @@ import type { FormDefinition, RecordingMeta } from '@fieldnotes/shared';
 import type { SqlDb } from '../db/sql';
 import type { LocalFormVersion } from '../forms/form-store';
 
-// Recorded interviews on this phone (Phase 6).
+// Recorded interviews on this phone (Phase 6, one recording each since Phase 11).
 //
-// An interview follows a guide, one question at a time. Each question and
-// follow-up is an "entry" with the field worker's notes and its first audio
-// position. Entries save as they change. The continuous audio file is saved
-// when stopped; closing the app while it is recording may lose that file:
+// An interview follows a guide. Each question and follow-up is an "entry":
+// the field worker's notes, whether it is done, and when it began in the
+// interview's recording. Entries are saved as they change. While recording,
+// the sound goes into files that can always be read back (src/recording); on
+// Stop they become the finished recording listed here:
 //
 //   recording -> queued (finished) -> sent -> (each audio file) uploaded
 //                                  \-> rejected (the server's reasons kept)
 //
-// The interview's details go first (small); its single audio file follows and
-// is checked by the server against its size and SHA-256.
+// The interview's details go first (small); its audio follows and is checked
+// by the server against its size and SHA-256.
 
 export interface RecordedEntry {
   key: string;
@@ -24,8 +25,12 @@ export interface RecordedEntry {
   /** For a follow-up: what was asked. */
   prompt: string | null;
   notes: string;
-  /** First time this entry was shown during recording, in audio milliseconds. */
+  /** When it began, in milliseconds from the start of the interview's recording. */
   startMs?: number | null;
+  /** Ticked as done. (Stays on the phone.) */
+  done?: boolean;
+  /** Its time was set by moving on from the question before, not by choosing it. (Stays on the phone.) */
+  auto?: boolean;
 }
 
 export interface LocalRecording {
@@ -36,6 +41,8 @@ export interface LocalRecording {
   durationMs: number;
   byteSize: number;
   sha256: string;
+  /** Where it begins in the interview's recording; null: made by an older version of the app. */
+  startMs: number | null;
   status: 'pending' | 'uploaded' | 'failed';
 }
 
@@ -49,6 +56,8 @@ export interface RecordedInterview {
   endedAt: string | null;
   entries: RecordedEntry[];
   problems: { code: string; message: string }[];
+  /** 'recording': the recorder is running, or was when the app was cut off. */
+  capture: 'idle' | 'recording';
 }
 
 interface Row {
@@ -61,6 +70,7 @@ interface Row {
   ended_at: string | null;
   entries: string;
   problems: string | null;
+  capture: RecordedInterview['capture'];
 }
 
 const parse = <T>(text: string | null, fallback: T): T => {
@@ -82,6 +92,7 @@ function toInterview(row: Row): RecordedInterview {
     endedAt: row.ended_at,
     entries: parse<RecordedEntry[]>(row.entries, []),
     problems: parse(row.problems, []),
+    capture: row.capture,
   };
 }
 
@@ -134,15 +145,6 @@ export async function saveEntries(db: SqlDb, id: string, entries: RecordedEntry[
   return changes > 0;
 }
 
-/** Stores the first audio position at which a question or follow-up is shown. */
-export async function markEntryShown(db: SqlDb, id: string, key: string, startMs: number): Promise<boolean> {
-  const interview = await getRecordedInterview(db, id);
-  if (!interview || interview.status !== 'recording') return false;
-  const entry = interview.entries.find((item) => item.key === key);
-  if (!entry || entry.startMs != null) return false;
-  return saveEntries(db, id, interview.entries.map((item) => (item.key === key ? { ...item, startMs: Math.max(0, Math.trunc(startMs)) } : item)));
-}
-
 /** A follow-up to `parentKey`, placed after it (and after its earlier follow-ups). */
 export function addFollowUp(entries: RecordedEntry[], parentKey: string, prompt: string, newKey: string): RecordedEntry[] {
   const followUp: RecordedEntry = { key: newKey, questionId: null, parentKey, prompt: prompt.trim(), notes: '', startMs: null };
@@ -156,15 +158,13 @@ export function addFollowUp(entries: RecordedEntry[], parentKey: string, prompt:
   return [...entries.slice(0, insertAt), followUp, ...entries.slice(insertAt)];
 }
 
-export async function addRecording(
-  db: SqlDb,
-  input: Omit<LocalRecording, 'id' | 'status'> & { interviewId: string; newId: () => string },
-): Promise<LocalRecording> {
-  const id = input.newId().toLowerCase();
+export type NewRecording = Omit<LocalRecording, 'status'> & { interviewId: string };
+
+export async function addRecording(db: SqlDb, input: NewRecording): Promise<LocalRecording> {
   await db.runAsync(
-    `INSERT INTO recordings (id, interview_id, entry_key, uri, mime_type, duration_ms, byte_size, sha256, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-    id,
+    `INSERT INTO recordings (id, interview_id, entry_key, uri, mime_type, duration_ms, byte_size, sha256, start_ms, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+    input.id,
     input.interviewId,
     input.entryKey,
     input.uri,
@@ -172,17 +172,30 @@ export async function addRecording(
     Math.max(0, Math.round(input.durationMs)),
     input.byteSize,
     input.sha256,
+    input.startMs,
   );
-  return { ...input, id, status: 'pending' };
+  return { ...input, status: 'pending' };
 }
 
-/** Removes a take that didn't work out (only while the interview is still being recorded). */
-export async function deleteRecording(db: SqlDb, id: string): Promise<boolean> {
-  const { changes } = await db.runAsync(
-    `DELETE FROM recordings WHERE id = ? AND interview_id IN (SELECT id FROM recorded_interviews WHERE status = 'recording')`,
-    id,
-  );
-  return changes > 0;
+/**
+ * Deletes an unfinished interview's recording (a false start, or the person
+ * no longer wants to be recorded), with every question's time. The notes stay.
+ * Returns the files to delete.
+ */
+export async function deleteRecordings(db: SqlDb, interviewId: string): Promise<string[]> {
+  const interview = await getRecordedInterview(db, interviewId);
+  if (interview?.status !== 'recording') return [];
+  const uris = [...(await listRecordings(db, interviewId)).map((r) => r.uri), ...(await listPieces(db, interviewId)).map((p) => p.uri)];
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM recordings WHERE interview_id = ?', interviewId);
+    await db.runAsync('DELETE FROM recording_pieces WHERE interview_id = ?', interviewId);
+    await db.runAsync(
+      "UPDATE recorded_interviews SET capture = 'idle', entries = ? WHERE id = ?",
+      JSON.stringify(interview.entries.map((e) => ({ ...e, startMs: null, auto: undefined }))),
+      interviewId,
+    );
+  });
+  return uris;
 }
 
 interface RecordingRow {
@@ -193,6 +206,7 @@ interface RecordingRow {
   duration_ms: number;
   byte_size: number;
   sha256: string;
+  start_ms: number | null;
   status: LocalRecording['status'];
 }
 const toRecording = (r: RecordingRow): LocalRecording => ({
@@ -203,29 +217,32 @@ const toRecording = (r: RecordingRow): LocalRecording => ({
   durationMs: r.duration_ms,
   byteSize: r.byte_size,
   sha256: r.sha256,
+  startMs: r.start_ms,
   status: r.status,
 });
 
 export async function listRecordings(db: SqlDb, interviewId: string): Promise<LocalRecording[]> {
-  const rows = await db.getAllAsync<RecordingRow>('SELECT * FROM recordings WHERE interview_id = ? ORDER BY rowid', interviewId);
+  const rows = await db.getAllAsync<RecordingRow>('SELECT * FROM recordings WHERE interview_id = ? ORDER BY start_ms IS NOT NULL, start_ms, rowid', interviewId);
   return rows.map(toRecording);
 }
 
 /**
- * Finishes the interview: guide questions with nothing (no notes, no
- * recording, no follow-up) are left out as not asked. Queued for sending.
- * Returns false when there is nothing at all to send.
+ * Finishes the interview: guide questions with nothing (not ticked, no time,
+ * no notes, no follow-up) are left out as not asked. Queued for sending.
+ * 'recording': the recording must be stopped first. 'empty': there is nothing
+ * at all to send.
  */
-export async function finishRecordedInterview(db: SqlDb, id: string, now = new Date()): Promise<boolean> {
+export async function finishRecordedInterview(db: SqlDb, id: string, now = new Date()): Promise<'finished' | 'recording' | 'empty'> {
   const interview = await getRecordedInterview(db, id);
-  if (!interview || interview.status !== 'recording') return false;
+  if (!interview || interview.status !== 'recording') return 'empty';
+  if (interview.capture === 'recording') return 'recording';
   const recordings = await listRecordings(db, id);
   const recorded = new Set(recordings.map((r) => r.entryKey));
   const parents = new Set(interview.entries.flatMap((e) => (e.parentKey ? [e.parentKey] : [])));
   const kept = interview.entries.filter(
-    (e) => e.parentKey !== null || e.notes.trim() !== '' || recorded.has(e.key) || parents.has(e.key) || e.startMs != null,
+    (e) => e.parentKey !== null || e.done || e.notes.trim() !== '' || recorded.has(e.key) || parents.has(e.key) || e.startMs != null,
   );
-  if (kept.length === 0) return false;
+  if (kept.length === 0) return 'empty';
   // Never before the start (a phone clock set back would make the server refuse it).
   const endedAt = now.getTime() < Date.parse(interview.startedAt) ? interview.startedAt : now.toISOString();
   await db.runAsync(
@@ -234,17 +251,102 @@ export async function finishRecordedInterview(db: SqlDb, id: string, now = new D
     endedAt,
     id,
   );
-  return true;
+  return 'finished';
 }
 
-/** Discards an interview still being recorded, and its recordings' rows. (The caller deletes the files.) */
-export async function discardRecordedInterview(db: SqlDb, id: string): Promise<LocalRecording[]> {
-  const recordings = await listRecordings(db, id);
+/** Discards an interview still being recorded and everything recorded for it. Returns the files to delete. */
+export async function discardRecordedInterview(db: SqlDb, id: string): Promise<string[]> {
+  const uris = [...(await listRecordings(db, id)).map((r) => r.uri), ...(await listPieces(db, id)).map((p) => p.uri)];
+  let removed = false;
   await db.withTransactionAsync(async () => {
     const { changes } = await db.runAsync("DELETE FROM recorded_interviews WHERE id = ? AND status = 'recording'", id);
-    if (changes > 0) await db.runAsync('DELETE FROM recordings WHERE interview_id = ?', id);
+    removed = changes > 0;
+    if (!removed) return;
+    await db.runAsync('DELETE FROM recordings WHERE interview_id = ?', id);
+    await db.runAsync('DELETE FROM recording_pieces WHERE interview_id = ?', id);
   });
-  return recordings;
+  return removed ? uris : [];
+}
+
+// --- While recording --------------------------------------------------------
+
+/** A file the phone wrote between a start and a stop (or being cut off). */
+export interface RecordingPiece {
+  number: number;
+  uri: string;
+}
+
+/** `saved`: its sound is in one of the interview's finished recordings. */
+export type StoredPiece = RecordingPiece & { saved: boolean };
+
+export async function listPieces(db: SqlDb, interviewId: string): Promise<StoredPiece[]> {
+  const rows = await db.getAllAsync<RecordingPiece & { saved: number }>('SELECT number, uri, saved FROM recording_pieces WHERE interview_id = ? ORDER BY number', interviewId);
+  return rows.map((row) => ({ ...row, saved: row.saved === 1 }));
+}
+
+/** Notes down, before the first sound is recorded, that the recorder runs and where its file is (null: it keeps none, the web build). */
+export async function captureStarted(db: SqlDb, interviewId: string, piece: RecordingPiece | null): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    if (piece) await db.runAsync('INSERT INTO recording_pieces (interview_id, number, uri) VALUES (?, ?, ?)', interviewId, piece.number, piece.uri);
+    await db.runAsync("UPDATE recorded_interviews SET capture = 'recording' WHERE id = ? AND status = 'recording'", interviewId);
+  });
+}
+
+export async function captureStopped(db: SqlDb, interviewId: string): Promise<void> {
+  await db.runAsync("UPDATE recorded_interviews SET capture = 'idle' WHERE id = ?", interviewId);
+}
+
+/** Interviews whose recording was cut off (the app or phone stopped while it ran), oldest first. */
+export async function interruptedInterviews(db: SqlDb, userId: string): Promise<{ id: string; guideTitle: string; participantCode: string | null }[]> {
+  return db.getAllAsync(
+    `SELECT i.id, i.guide_title AS guideTitle, p.code AS participantCode
+     FROM recorded_interviews i LEFT JOIN participants p ON p.id = i.participant_id
+     WHERE i.user_id = ? AND i.status = 'recording' AND i.capture = 'recording' ORDER BY i.started_at`,
+    userId,
+  );
+}
+
+/** Interviews started and not finished, newest first. */
+export async function openInterviews(db: SqlDb, userId: string): Promise<{ id: string; guideTitle: string; participantCode: string | null; startedAt: string }[]> {
+  return db.getAllAsync(
+    `SELECT i.id, i.guide_title AS guideTitle, p.code AS participantCode, i.started_at AS startedAt
+     FROM recorded_interviews i LEFT JOIN participants p ON p.id = i.participant_id
+     WHERE i.user_id = ? AND i.status = 'recording' ORDER BY i.started_at DESC`,
+    userId,
+  );
+}
+
+/**
+ * Pieces no longer needed: their interview is finished, and the finished
+ * recording holds their sound. Returns the files to delete. A piece that could
+ * not be read is kept as long as the interview itself.
+ */
+export async function forgetPieces(db: SqlDb): Promise<string[]> {
+  const done = "saved = 1 AND interview_id NOT IN (SELECT id FROM recorded_interviews WHERE status = 'recording')";
+  const rows = await db.getAllAsync<{ uri: string }>(`SELECT uri FROM recording_pieces WHERE ${done}`);
+  if (rows.length > 0) await db.runAsync(`DELETE FROM recording_pieces WHERE ${done}`);
+  return rows.map((r) => r.uri);
+}
+
+/** The names of every sound file that belongs to an interview on this phone (of any account). */
+export async function namedFiles(db: SqlDb): Promise<Set<string>> {
+  const rows = await db.getAllAsync<{ uri: string }>('SELECT uri FROM recordings UNION SELECT uri FROM recording_pieces');
+  return new Set(rows.map((r) => r.uri.slice(r.uri.lastIndexOf('/') + 1)));
+}
+
+/**
+ * The app's folder has another address than when the files were noted down (an
+ * iPhone can move it when the app is updated): the same files, at the new one.
+ */
+export async function relocateFiles(db: SqlDb, folder: string): Promise<void> {
+  const base = folder.endsWith('/') ? folder : `${folder}/`;
+  for (const table of ['recordings', 'recording_pieces']) {
+    const rows = await db.getAllAsync<{ uri: string }>(`SELECT uri FROM ${table}`);
+    for (const { uri } of rows) {
+      const inside = /\/((?:Audio|recordings)\/[^/]+)$/.exec(uri)?.[1];
+      if (inside && !uri.startsWith(base)) await db.runAsync(`UPDATE ${table} SET uri = ? WHERE uri = ?`, base + inside, uri);
+    }
+  }
 }
 
 // --- Sending ---------------------------------------------------------------
@@ -262,13 +364,18 @@ export async function queuedRecordedInterviews(
     rows.map(async (row) => {
       const i = toInterview(row);
       const recordings = await listRecordings(db, i.id);
+      // Only a recording in several files says where each begins: for a single
+      // one it is always 0, and servers before Phase 11 don't know the field.
+      const several = recordings.length > 1 && recordings.every((r) => r.startMs !== null);
       return {
         id: i.id,
         participantId: i.participantId,
         formVersionId: i.formVersionId,
         startedAt: i.startedAt,
         endedAt: i.endedAt ?? i.startedAt,
-        entries: i.entries,
+        entries: i.entries.map(({ key, questionId, parentKey, prompt, notes, startMs }) => ({
+          key, questionId, parentKey, prompt, notes, ...(startMs === undefined ? {} : { startMs }),
+        })),
         recordings: recordings.map((r) => ({
           id: r.id,
           entryKey: r.entryKey,
@@ -276,6 +383,7 @@ export async function queuedRecordedInterviews(
           durationMs: r.durationMs,
           byteSize: r.byteSize,
           sha256: r.sha256,
+          ...(several ? { startMs: r.startMs! } : {}),
         })),
       };
     }),
@@ -309,6 +417,14 @@ export async function markRecording(db: SqlDb, id: string, status: 'uploaded' | 
   await db.runAsync("UPDATE recordings SET status = ? WHERE id = ? AND status = 'pending'", status, id);
 }
 
+/** Tries the audio files that could not be sent once more. */
+export async function retryFailedRecordings(db: SqlDb, userId: string): Promise<void> {
+  await db.runAsync(
+    "UPDATE recordings SET status = 'pending' WHERE status = 'failed' AND interview_id IN (SELECT id FROM recorded_interviews WHERE user_id = ?)",
+    userId,
+  );
+}
+
 /** How long sent recorded interviews (and their audio files) stay on the phone. */
 export const KEEP_RECORDED_DAYS = 30;
 
@@ -327,7 +443,8 @@ export async function forgetOldRecorded(db: SqlDb, now = new Date()): Promise<st
   const uris: string[] = [];
   await db.withTransactionAsync(async () => {
     for (const { id } of old) {
-      uris.push(...(await listRecordings(db, id)).map((r) => r.uri));
+      uris.push(...(await listRecordings(db, id)).map((r) => r.uri), ...(await listPieces(db, id)).map((p) => p.uri));
+      await db.runAsync('DELETE FROM recording_pieces WHERE interview_id = ?', id);
       await db.runAsync('DELETE FROM recordings WHERE interview_id = ?', id);
       await db.runAsync('DELETE FROM recorded_interviews WHERE id = ?', id);
     }
@@ -339,14 +456,17 @@ export async function forgetOldRecorded(db: SqlDb, now = new Date()): Promise<st
 export async function recordedSummary(
   db: SqlDb,
   userId: string,
-): Promise<{ inProgress: number; waiting: number; audioWaiting: number; rejected: number }> {
+): Promise<{ inProgress: number; waiting: number; audioWaiting: number; audioFailed: number; rejected: number }> {
   const one = async (sql: string) => (await db.getFirstAsync<{ n: number }>(sql, userId))?.n ?? 0;
   return {
     inProgress: await one("SELECT COUNT(*) AS n FROM recorded_interviews WHERE user_id = ? AND status = 'recording'"),
     waiting: await one("SELECT COUNT(*) AS n FROM recorded_interviews WHERE user_id = ? AND status = 'queued'"),
     rejected: await one("SELECT COUNT(*) AS n FROM recorded_interviews WHERE user_id = ? AND status = 'rejected'"),
     audioWaiting: await one(
-      "SELECT COUNT(*) AS n FROM recordings r JOIN recorded_interviews i ON i.id = r.interview_id WHERE i.user_id = ? AND r.status = 'pending'",
+      "SELECT COUNT(*) AS n FROM recordings r JOIN recorded_interviews i ON i.id = r.interview_id WHERE i.user_id = ? AND i.status IN ('queued', 'sent') AND r.status = 'pending'",
+    ),
+    audioFailed: await one(
+      "SELECT COUNT(*) AS n FROM recordings r JOIN recorded_interviews i ON i.id = r.interview_id WHERE i.user_id = ? AND r.status = 'failed'",
     ),
   };
 }

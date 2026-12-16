@@ -210,6 +210,30 @@ describe('phone session', () => {
     expect(session.state()).toEqual({ status: 'signed_out', reason: 'ended' });
   });
 
+  it("authorized() for one account: another account's sign-in is never used", async () => {
+    const { make } = setup();
+    const session = make();
+    await session.load();
+    await session.signIn(SERVER, 'eno@example.com', 'right-password');
+    const state = session.state();
+    const me = state.status === 'signed_in' ? state.user.id : '';
+    let called = 0;
+    const call = async () => (called += 1);
+    expect(await session.authorized(call, me)).toBe(1);
+    expect(await session.authorized(call, randomUUID())).toBeNull();
+    expect(called).toBe(1);
+    expect(session.state().status).toBe('signed_in');
+    // Someone else signed in while the first answer was on its way: no second try with their token.
+    const slow = session.authorized(async () => {
+      called += 1;
+      await session.signOut();
+      await session.signIn(SERVER, 'eno@example.com', 'right-password'); // (a new id each time, in this fake)
+      return null;
+    }, me);
+    expect(await slow).toBeNull();
+    expect(called).toBe(2);
+  });
+
   it('a damaged stored session is discarded instead of crashing the app', async () => {
     const store = memoryStore();
     await store.set('fieldnotes.session.v1', '{"serverUrl": 42}');

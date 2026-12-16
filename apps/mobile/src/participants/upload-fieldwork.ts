@@ -1,7 +1,7 @@
 import { MAX_SYNC_INTERVIEWS, MAX_SYNC_PARTICIPANTS, type SyncSubmissionsResponseParsed } from '@fieldnotes/shared';
 import type { SqlDb } from '../db/sql';
 import { markParticipant, queuedParticipants } from './participant-store';
-import { markRecordedInterview, markRecording, pendingRecordings, queuedRecordedInterviews } from './recorded-interview-store';
+import { markRecordedInterview, markRecording, pendingRecordings, queuedRecordedInterviews, type LocalRecording } from './recorded-interview-store';
 
 // Sending participants, recorded interviews and their audio (Phase 6).
 //
@@ -79,28 +79,31 @@ export async function uploadRecordedInterviews(db: SqlDb, userId: string, send: 
   return count;
 }
 
+/** What became of one audio file: 'gone' = no longer on this phone; null = the session ended. */
+export type FileOutcome = 'uploaded' | 'rejected' | 'gone' | null;
+
 /**
  * The audio files of interviews the server has, one at a time (they can be
- * large). `readBytes` reads a file from the phone; `put` sends it.
+ * large). `late`: ids of files that did not get through before. They go last,
+ * so one that never gets through does not hold up the others.
  */
 export async function uploadRecordingFiles(
   db: SqlDb,
   userId: string,
-  readBytes: (uri: string) => Promise<Uint8Array>,
-  put: (id: string, bytes: Uint8Array, mimeType: string) => Promise<'uploaded' | 'rejected' | null>,
+  send: (recording: LocalRecording) => Promise<FileOutcome>,
+  late: Set<string> = new Set(),
 ): Promise<FieldworkResult> {
   const count: FieldworkResult = { sent: 0, rejected: 0, sessionEnded: false };
-  for (const recording of await pendingRecordings(db, userId)) {
-    let bytes: Uint8Array;
+  const pending = await pendingRecordings(db, userId);
+  for (const recording of [...pending.filter((r) => !late.has(r.id)), ...pending.filter((r) => late.has(r.id))]) {
+    let result: FileOutcome;
     try {
-      bytes = await readBytes(recording.uri);
-    } catch {
-      // The file is gone from the phone (e.g. the web build after a reload).
-      await markRecording(db, recording.id, 'failed');
-      count.rejected += 1;
-      continue;
+      result = await send(recording);
+    } catch (error) {
+      late.add(recording.id);
+      throw error;
     }
-    const result = await put(recording.id, bytes, recording.mimeType);
+    late.delete(recording.id);
     if (result === null) return { ...count, sessionEnded: true };
     await markRecording(db, recording.id, result === 'uploaded' ? 'uploaded' : 'failed');
     if (result === 'uploaded') count.sent += 1;

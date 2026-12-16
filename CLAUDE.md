@@ -232,4 +232,28 @@ email change and the AI switches (Phase 10)"). Migration 20261216120000.
 - pnpm seed:demo makes "DEMO (made-up data): livelihoods study" with made-up
   people (apps/api/src/scripts/demo-data.ts). README "Recording a demo safely".
 - pnpm smoke uses a made-up AI key and a dead address; never start an analysis.
-- No Phase 11 is planned: ask the user.
+Phase 11 complete: one recording per interview, mobile redesign (README
+"Recorded interview audio (Phase 11)", "The mobile app's design (Phase 11)",
+apps/mobile/DESIGN.md). Migration 20261217120000_recording_start (one column).
+- apps/mobile/src/recording: the phone records raw AAC (ADTS, readable after a
+  crash) and rewrites it losslessly into one .m4a on Stop or recovery (several
+  files only over 90 min). recorder.ts (states, tested without a phone),
+  phone-audio.ts (expo-audio; a silent player notices calls on Android),
+  checklist.ts (ticks and startMs), save-recording.ts. Never go back to
+  recording .m4a directly: a crash would lose the whole interview.
+- startMs of an entry and of a recording is always an offset from the start of
+  the interview's recording. interviewTimeline (shared) orders files and gives
+  old interviews (several takes) times; timeline.ts (shared) has clock/partAt.
+- Dashboard: interview-player.tsx, ONE player per interview, questions beside
+  it, one download. Names: recordingFileName (shared), parts numbered.
+- Audio uploads: streamed, no 20 s limit in the app; API requestTimeout 60 min
+  for audio only (slow-requests.ts; everything else 5 min). In the app, send an
+  account's work only with session.authorized(call, userId). Only FieldNotes'
+  own answer counts as "uploaded". Mutation checks: 157 entries.
+- App: tabs Home/Participants/Sync/Account + menu; src/ui/tokens.ts and
+  src/ui/kit.tsx for every screen; one primary button per screen; 48 dp.
+  "survey" = a form filled in, "interview" = a recorded conversation.
+  `pnpm --filter @fieldnotes/mobile screens` photographs every screen
+  (made-up server, e2e/fake-server.ts); look at them after changing the UI.
+- Not testable here: real calls, locked screen, killed app (README checklist).
+- No Phase 12 is planned: ask the user.

@@ -98,8 +98,8 @@ Try the mobile app on your phone:
 2. Put the phone and this computer on the **same Wi-Fi**, and keep the API running (`pnpm api:dev`).
 3. Run `pnpm mobile:start` and scan the QR code it shows: with the iPhone camera, or from inside Expo Go on Android.
 4. The sign-in screen fills in the **server address** by itself: the computer running Expo, which Expo already knows from the QR code, with the API's port (`API_PORT` from `.env`). Change it only if your API runs elsewhere. The first time, Windows Firewall asks whether Node.js may accept connections: allow it on **private** networks only.
-5. Sign in, or tap **Create an account**. Then tap **Join a project** and type the project's join code, which a research lead turns on and finds on the project's **Team** page in the dashboard. One account can be in several projects; the home screen lists each project's forms under its name.
-6. Open a form, tap **Start interview**, fill it in and tap **Finish interview**. It's sent by itself; with no connection it waits on the phone and goes as soon as there is one (or tap **Send now**).
+5. Sign in, or tap **Create an account**. Then tap **Join a project** and type the project's join code, which a research lead turns on and finds on the project's **Team** page in the dashboard. One account can be in several projects; the **Home** tab shows a card for each.
+6. On **Home**, open the project's **Surveys**, choose one and tap **Start survey**; or, if your research lead gave you a participant prefix, **Participants**, where you add someone and start a survey or a recorded interview with them. Finished work is sent by itself; with no connection it waits on the phone and goes as soon as there is one. The **Sync** tab shows what is waiting.
 
 ### Before running on a public server
 
@@ -164,6 +164,13 @@ Expo Go is for developing. To put FieldNotes on phones as a normal app, build an
 3. Build: run `pnpm mobile:apk` (from the repository root). It takes about 10 to 20 minutes and ends with a link and a QR code to download the APK.
 4. On the phone, open the link, download the APK and install it. Android asks you, once, to allow installing apps from that source.
 5. Open FieldNotes and type the server address once, e.g. `192.168.1.20:3000`. The app remembers it. (An installed app can't know your computer's address the way Expo Go does.)
+
+**Try this once on a real phone** before a real interview (tests on a computer can't). Start an interview with a test participant, start recording, and then:
+1. Have someone **call you**, and don't answer, then answer: the recording pauses, and **Resume** continues it.
+2. **Lock the screen** for a minute, then unlock: the clock kept running.
+3. Open another app and play a video, then come back.
+4. **Force-stop FieldNotes** (Settings > Apps) while it records, and open it again: Home offers the cut-off recording, with all but about the last second.
+5. Stop, listen from a question's time, finish, and listen again in the dashboard.
 
 To build the address in instead, set `EXPO_PUBLIC_API_URL` for the build: add an `env` entry to the `preview` profile in `apps/mobile/eas.json`. Your `.env` is never uploaded, because EAS leaves out everything `.gitignore` lists.
 
@@ -356,6 +363,12 @@ One migration, `20261217090000_undo_email_change`: one new table and a few empty
 
 The later rule that a change can be locked only from 24 hours after the previous address was emailed needs no migration and no setting: update the code, then `pnpm build` (on the server, `./scripts/deploy.sh`). It also counts for changes made before the update.
 
+### Upgrading to one recording per interview and the new app (Phase 11)
+
+One migration, `20261217120000_recording_start`: one empty column; nothing that exists is changed. Back up first, then run the same three commands as above. No new setting, and nothing to change in Nginx.
+
+**Update the server first, then the phones.** The older app keeps working with the new server; the new app sends start times that an older server doesn't know. Before installing the new app over the old one, finish and send open interviews (the phone's data stays either way). The Android app is version 0.2.0 (`versionCode` 2).
+
 ### Recording a demo safely
 
 A screen recording is copied, shared and kept. So never record a project with real participants, not even "just the list": use the demo project, where every person, answer and transcript is made up.
@@ -415,7 +428,9 @@ It starts the built web dashboard and checks signing in and out. It then runs **
 Then it builds the **mobile app for the web** and drives it at phone size:
 - sign in, download forms, and go offline;
 - create an account, join project A with its code (a wrong code is refused), and fill in interviews: one with mistakes that get caught, one while offline, and one left as a draft. Then send them;
-- add a participant with consent, a survey and a recorded interview;
+- add a participant with consent, a survey and a recorded interview (one recording; questions ticked while it runs; finishing refused until it is stopped);
+- check the finished recording's file format by playing it in Edge;
+- open **every screen** in light, dark and extra-large text with a made-up server, and check that nothing is wider than the phone, too small to tap or on top of something else;
 - change the preferences (saved to the account; unchanged, with a reason, while offline).
 
 The last step checks, as the research lead, that those interviews reached the server. Add `-SkipBrowser` on a machine without Edge.
@@ -542,12 +557,30 @@ Choices made where the requirements left room. Each one names the safer option, 
 
 (Phase 5 replaced the global ADMIN / ENUMERATOR roles with per-project roles: see "Research projects (Phase 5)" at the end. The earlier sections describe how things were decided at the time; where they say "admin", read "research lead of the project", or "platform owner" for account management.)
 
-### Recorded interview audio
-- **One continuous file per new interview.** The interviewer starts once, can pause or resume, and can move between guide questions and add follow-ups without splitting the audio. The app stores each entry's first audio position as `startMs`, so the dashboard can show chapters and seek to a question. Paused time is not part of the recorded audio clock.
-- **The file is attached to the first entry.** The server's existing `Recording.entryKey` must point to an entry. Using the first entry lets one interview-level file fit the existing database model without a migration; the detail response also exposes it at the interview level for the player and chapter list.
-- **Old interviews stay readable.** `startMs` is optional, so interviews with separate files per question remain valid and keep their old playback and download names.
-- **An unfinished file may be lost if FieldNotes closes before Stop.** The app warns the interviewer and keeps the screen awake during an active or paused recording. Stopping saves the file in the app's private folder before the interview is queued for upload.
-- **File names show the whole interview:** `DW-001_2026-11-26_interview-1.m4a`. The zip download remains available and contains that one file. The chapter list uses the guide position (`Q2`) or follow-up path (`Q2-followup-1`), the question text and its time in the audio.
+### Recorded interview audio (Phase 11)
+- **One recording for the whole interview.** The interview screen has one recording bar at the top (Start, Pause or Resume, Stop, a big clock); no question has a button of its own. Under it the questions are a **checklist**: a notes box, a "Done" tick and "Add a follow-up question" each.
+- **Times come from what the interviewer does.** Tapping or ticking a question while recording notes where it began (`startMs`, counted from the start of the interview's recording; pauses don't count). Any order works, the first time counts, and without a recording ticking still works, only with no time. Ticking one question makes the next open one "the question being asked". If the app moved on to a question by itself and you leave it untouched within 10 seconds, its time is taken back: it was skipped, not asked.
+- **An interview can't be finished, or left, while it is being recorded.** The screen says so and offers to stop the recording.
+- **Why the sound survives a crash.** A normal `.m4a` file gets its index (the list of where everything is) only when the recording is stopped. If the phone dies before that, the whole hour is unreadable. `expo-audio` can't save a checkpoint or move to a new file by itself, and stopping and starting every 20 minutes would lose a moment of talk each time, and still up to 20 minutes in a crash. So the app records **raw AAC (`.aac`, "ADTS")**: each piece of about 23 thousandths of a second stands on its own, so whatever has reached the phone's storage can be read, and a cut-off costs about the last second.
+  - On Stop, the app writes those same pieces, with nothing re-compressed, into a normal `.m4a` with its index **at the front**, so the dashboard can jump around in it at once (`apps/mobile/src/recording`: `adts.ts` reads, `m4a.ts` writes, `join.ts` plans).
+  - Pausing, a cut-off and "Record more" can leave several raw pieces; they become **one** file, with no gap. Only a recording over 90 minutes is split, each file with its own `startMs`.
+  - The raw pieces stay on the phone until the interview is finished, so a failed save can be tried again.
+- **If the app was closed, or the battery died, while recording:** Home says "A recording was cut off". Opening the interview saves what there is, and "Record more" adds to it.
+- **Phone calls and other apps:** on Android the app plays silence while it records, because a call takes the sound from whoever is playing; that is how it notices. The recording is paused (not stopped), the phone vibrates and the screen offers **Resume**. iPhones pause the recorder themselves, which the app notices. Unplugging headphones can pause it too.
+- **The screen stays on**, and recording continues if the screen is locked or another app is opened (a "microphone in use" notification shows it). *For Google Play, a microphone service has to be declared in the Play Console; a directly installed APK needs nothing.*
+- **Warnings** below 20% battery, and when there is room for less than 2 hours of recording. With room for under 15 minutes, a recording can't be started.
+- **The server's side:** a recording may carry its own `startMs` (one nullable column, migration `20261217120000_recording_start`). The API puts an interview's files in order and gives every question its time on one timeline. Older interviews keep working: several files, such as takes under question 1, are shown as **parts** in the order they were recorded, and a question whose files are known gets the time of its first one.
+- **In the dashboard:** one player per interview, with the questions beside it and the transcript under it. Clicking a question goes to that moment; the one being answered is highlighted. With several parts, the next starts by itself, and parts the phone hasn't sent yet say so.
+- **Names:** `DW-001_2026-11-26_interview-1.m4a`, and `..._interview-1_part-2.m4a` when there are several. One download per interview: the file, or a zip (`..._interview-1_recordings.zip`) of the parts.
+- **Sending long recordings:** the app's 20-second limit for a request no longer applies to audio, the file is sent from storage instead of being loaded into memory, and the API allows an upload 60 minutes to arrive (Node's own limit is 5). Nginx needs no change. A recording the server couldn't take is tried again with **Send now**.
+- **After an independent security review of the uploads** (no way found around the access rules; these were fixed):
+  - One account's recordings are only ever sent with that account's own sign-in. Signing out stops an upload that is running; before, the next file could have gone out with the next person's sign-in.
+  - The phone counts a recording as uploaded only when FieldNotes itself says it has that very file. A Wi-Fi sign-in page also answers "OK", and the phone deletes uploaded recordings after 30 days.
+  - If a raw piece can't be read any more, the recording made from it earlier is never replaced: new sound is added after it.
+  - Only audio uploads may take an hour; any other request still has 5 minutes, and a refused upload is cut off at once (`apps/api/src/slow-requests.ts`). One person can send at most 3 recordings at the same time, a repeated upload replaces the one that hangs, and half-received files of uploads that died are removed after 2 hours.
+  - An upload that doesn't move for 2 minutes is tried again later, after the others, so one file can't hold up the rest. Raw sound is deleted from the phone once its interview is finished, and sound files that belong to no interview are cleaned up.
+  - The database rule "a recording never changes" covers the start time too.
+- **What tests can't show.** The file format, the pauses, the recovery and the screens are tested on a computer (real AAC files, an interrupted file, a pretend phone, Edge playing the result). A real call, a locked screen, a killed app and a full phone are not: try them once on a real phone (checklist under "The Android app").
 
 ### Data and versioning
 - **Database rules back up the API.** These rules are enforced by Postgres itself as well as by the API, so no bug or script can break them:
@@ -935,6 +968,14 @@ Choices made where the requirements left room. Each one names the safer option, 
 
   Accepted and documented: a taken email is revealed at sign-up (rate limited), and rate limits are kept in memory per API process, as since Phase 2f.
 
+### The mobile app's design (Phase 11)
+- The design plan is [apps/mobile/DESIGN.md](apps/mobile/DESIGN.md): the list of screens, navigation, and the **design tokens** (named sizes and colours every screen uses, in `src/ui/tokens.ts`, so nothing is made up per screen).
+- **Four tabs** at the bottom (Home, Participants, Sync, Account) and a **menu** for rarer actions (Update forms, Join a project, About, Sign out). Home shows only a greeting, one sync line and a card per project with one button.
+- One main button per screen; what deletes something is red, apart from the rest, and asks first.
+- Every button is at least 48 points high and wide, and every text colour has a contrast of at least 4.5:1 in light and dark (a test checks both).
+- **Pictures of every screen:** `pnpm --filter @fieldnotes/mobile screens` builds the app for the web and photographs about 50 screens each in light, dark and extra-large text, into `apps/mobile/test-results/screens`. It uses a made-up server inside the test: no data, no account.
+- In the app, a **survey** is a form you fill in and an **interview** is a recorded conversation. Before, both were called interviews.
+
 ### Participants, consent and recorded interviews (Phase 6)
 - **Participants, not names.** A participant is a code, `PREFIX-NNN` (`TO-001`). Each field worker has their own **prefix** in a project, set by the research lead on the Team page (unique in the project, 1-6 letters or digits). No names are stored.
   - The phone counts the numbers itself, so participants can be added offline. It starts after the highest number the server knows for that prefix (sent with `GET /sync/forms`), and after the phone's own. On a new or reset phone, `GET /sync/participants` brings back the account's participants, so codes aren't given out twice.
@@ -944,26 +985,25 @@ Choices made where the requirements left room. Each one names the safer option, 
 - **Two kinds of form**, fixed when the form is created: **survey** (the forms so far) and **interview guide**. A guide holds open questions only (long text), checked when it is published. A form's kind can never change (trigger).
 - **Surveys for a participant:** a submission may name a participant (`participantId`). It must be in the same project as the form (checked by the API and by a trigger), and a field worker may only use their own participants. Research leads may use any in their project.
   - Projects where a field worker has **no prefix** keep working as before: the app lists the surveys to fill in on their own. With a prefix, work starts from a participant.
-- **Recorded interviews** follow a guide version. Each **entry** is a guide question asked, or a **follow-up** added on the spot (its `parentKey` is the entry it follows), with the field worker's typed notes. New phone interviews use one continuous file; its `startMs` chapter markers sit on the entries, and the file is attached to the first entry. Earlier interviews with separate files per question and multiple takes remain supported.
+- **Recorded interviews** follow a guide version. Each **entry** is a guide question asked, or a **follow-up** added on the spot (its `parentKey` is the entry it follows), with the field worker's typed notes. New interviews have one recording with a start time per entry (`startMs`); see "Recorded interview audio (Phase 11)".
   - On finishing, guide questions with nothing (no recording, notes or follow-up) are left out as "not asked".
   - The interview's details are sent first (`POST /sync/interviews`, small), then each audio file on its own (`PUT /sync/recordings/:id`, the raw bytes).
   - **Each file is checked:** the interview says each recording's size and SHA-256 (a fingerprint of the exact bytes). The upload is counted as it arrives and refused past the size (413), and kept only if the fingerprint matches (422). It is written to a temporary file and renamed into place, so a half-received file is never served. Only the interviewer, still a member of the project, may upload it. Uploading again is harmless.
   - Interviews never change once sent; a recording may only gain its upload time, once (trigger).
   - Files are stored in `RECORDINGS_DIR` (default `storage/recordings/`, ignored by Git), outside the database. **Back that folder up with the database.**
-- **Listening in the dashboard:** the participant's page shows consent, surveys and interviews with their entries, follow-ups and notes. Continuous interviews have one player with clickable chapters; older interviews keep a player beside each entry. Audio streams through the web server (the browser still never talks to the API), with `Range` passed on so you can skip around, and is never cached.
-- **Downloading recordings** (for transcribing with other tools): each recording on the participant's page has a download link, and each interview a **Download all recordings (zip)** link.
-  - New continuous files are named for the participant, date and interview: `DW-001_2026-11-26_interview-1.m4a`. Older per-entry files keep names such as `DW-001_2026-11-26_interview-1_Q2-followup-1_take-1.m4a`. The zip is `DW-001_2026-11-26_interview-1_recordings.zip` and still works for either format.
-  - The API makes the names (shared rules in `packages/shared`), so the dashboard and the zip always agree. Older takes are numbered in the order they were recorded: the app gives recordings time-ordered ids (UUID v7). Recordings made before that change have random ids, so their take numbers may not follow recording order.
+- **Listening in the dashboard:** the participant's page shows consent, surveys and interviews; each interview has one player with its questions beside it. Audio streams through the web server (the browser still never talks to the API), with `Range` passed on so you can skip around, and is never cached.
+- **Downloading recordings** (for transcribing with other tools): one link per interview, for the file or, when there are several, a zip of them.
+  - The API makes the names (shared rules in `packages/shared`), so the dashboard and the zip always agree. Parts without a `startMs` are put in the order of their questions, then of their ids: the app gives recordings time-ordered ids (UUID v7). Recordings made before that have random ids, so takes of the same question may not follow recording order.
   - The zip is built by the API as it is sent (stored, not compressed: audio is already compressed), so a long interview doesn't fill the server's memory. It has the same two locks as every project route (in the isolation test, and two more mutation checks: 44 in all).
-- **Listening back on the phone:** play/pause, back 3 s and 10 s, forward 10 s, and where you are, for each take.
+- **Listening back on the phone:** play/pause, 10 s back or forward, and from any question's time, in the recording bar.
 - **Who sees what:** research leads see every participant of their project; field workers only their own (list, page, audio). Project isolation works as in Phase 5: both locks, on every new route.
 - **On the phone:**
-  - Recording uses `expo-audio`: one channel, AAC at 64 kbit/s, about 30 MB an hour. One continuous file is moved from the phone's temporary folder into the app's own folder and fingerprinted when Stop is pressed. The screen stays on until the recording is stopped, including while paused.
+  - Recording uses `expo-audio`: one channel, AAC at 64 kbit/s, about 30 MB an hour, written into the app's own folder from the first second.
   - Sending, in order: participants, surveys, recorded interviews, then audio files one at a time. Everything has an id made on the phone, so every step can be repeated safely.
   - Sent interviews whose audio is all uploaded leave the phone after 30 days, files included. Ones with a refused file stay.
   - The web build (for testing) records in the browser's memory, so a recording there must be sent before the page is reloaded.
 - **Automatic transcription is not built** (the user's decision): recordings are downloaded, transcribed with other tools, and the transcripts brought back (Phase 7).
-- **Tests:** `apps/api/test/participants.e2e.test.ts` (prefixes, consent, surveys, guides, interviews, chapter offsets, uploads, playback with ranges, who sees what, database rules, isolation). Phone storage and sending tests run on Node's SQLite. `pnpm smoke` uses Edge's fake microphone to record one file across two questions and a follow-up, then checks the chapter list and seeking in the dashboard. Smoke previews AI data but never starts a paid analysis.
+- **Tests:** `apps/api/test/participants.e2e.test.ts` (prefixes, consent, surveys, guides, interviews, start times, uploads, playback with ranges, who sees what, database rules, isolation). Phone storage and sending tests run on Node's SQLite. `pnpm smoke` uses Edge's fake microphone to record one interview across two questions and a follow-up, then checks the player and its questions in the dashboard. Smoke previews AI data but never starts a paid analysis.
 
 ### Transcripts and themes across interviews (Phase 7)
 - **One transcript per interview** (the user's choice), shown **beside the interview** on the participant's page (stacked on narrow screens).

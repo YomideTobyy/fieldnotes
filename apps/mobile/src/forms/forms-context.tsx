@@ -4,15 +4,24 @@ import { AppState } from 'react-native';
 import { OfflineError } from '../api/client';
 import { useSession, useSessionState } from '../auth/session-context';
 import { migrate, oneTransactionAtATime, type SqlDb } from '../db/sql';
+import { documentFolder } from '../participants/audio-files';
+import { relocateFiles } from '../participants/recorded-interview-store';
 import { listForms, listProjects, type LocalForm, type LocalProject } from './form-store';
 import { lastFormsSync, syncForms } from './sync-forms';
 
 // The phone's database, and the forms in it, for every screen.
 
+async function prepare(raw: unknown) {
+  const db = raw as SqlDb;
+  await migrate(db);
+  const folder = documentFolder();
+  if (folder) await relocateFiles(db, folder);
+}
+
 /** Opens the phone's database (fieldnotes.db) and brings its tables up to date before any screen uses it. */
 export function DatabaseProvider({ children }: { children: ReactNode }) {
   return (
-    <SQLiteProvider databaseName="fieldnotes.db" onInit={(db) => migrate(db as unknown as SqlDb)}>
+    <SQLiteProvider databaseName="fieldnotes.db" onInit={prepare}>
       {children}
     </SQLiteProvider>
   );

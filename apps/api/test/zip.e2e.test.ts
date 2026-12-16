@@ -24,14 +24,14 @@ describe('writeZip', () => {
     writeFileSync(join(dir, 'b'), big);
     writeFileSync(join(dir, 'c'), '');
     const zip = await zipToBuffer([
-      { name: 'DW-001_2026-11-26_interview-1_Q1_take-1.m4a', path: join(dir, 'a') },
-      { name: 'DW-001_2026-11-26_interview-1_Q1-followup-1_take-1.m4a', path: join(dir, 'b') },
+      { name: 'DW-001_2026-11-26_interview-1_part-1.m4a', path: join(dir, 'a') },
+      { name: 'DW-001_2026-11-26_interview-1_part-2.m4a', path: join(dir, 'b') },
       { name: 'empty.m4a', path: join(dir, 'c') },
     ]);
     const files = readZip(zip);
     expect(files.map((f) => f.name)).toEqual([
-      'DW-001_2026-11-26_interview-1_Q1_take-1.m4a',
-      'DW-001_2026-11-26_interview-1_Q1-followup-1_take-1.m4a',
+      'DW-001_2026-11-26_interview-1_part-1.m4a',
+      'DW-001_2026-11-26_interview-1_part-2.m4a',
       'empty.m4a',
     ]);
     expect(files[0]!.data.toString()).toBe('first recording');

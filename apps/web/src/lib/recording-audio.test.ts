@@ -56,8 +56,8 @@ describe('playing a recording through the web server', () => {
 describe('downloading recordings through the web server', () => {
   it('one recording: saved under its plain name; a name that could break the header is ignored', async () => {
     const ok = deps(new Response('voice', { status: 200, headers: { 'content-type': 'audio/mp4' } }));
-    const res = await proxyRecordingAudio(ok.d, 'session', projectId, recordingId, null, 'DW-001_2026-11-26_interview-1_Q1_take-1.m4a');
-    expect(res.headers.get('content-disposition')).toBe('attachment; filename="DW-001_2026-11-26_interview-1_Q1_take-1.m4a"');
+    const res = await proxyRecordingAudio(ok.d, 'session', projectId, recordingId, null, 'DW-001_2026-11-26_interview-1_part-1.m4a');
+    expect(res.headers.get('content-disposition')).toBe('attachment; filename="DW-001_2026-11-26_interview-1_part-1.m4a"');
     expect(res.headers.get('cache-control')).toBe('no-store');
     const bad = deps(new Response('voice', { status: 200 }));
     const res2 = await proxyRecordingAudio(bad.d, 'session', projectId, recordingId, null, 'x"\r\nSet-Cookie: a=b');

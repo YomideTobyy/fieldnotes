@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -12,13 +12,17 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
+  type OnModuleDestroy,
+  type OnModuleInit,
   PayloadTooLargeException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   entryLabels,
+  interviewTimeline,
   interviewZipFileName,
   parseParticipantCode,
   recordingFileName,
@@ -43,40 +47,29 @@ import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { ZipFile } from './zip.js';
 
+/** Audio files one person may be sending at the same time (the app sends one at a time). */
+const MAX_UPLOADS_AT_ONCE = 3;
+/** A half-received file this old belongs to an upload that died (uploads have an hour at most). */
+const ABANDONED_AFTER_MS = 2 * 60 * 60_000;
+
 type StoredEntry = { key: string; questionId: string | null; parentKey: string | null; prompt: string | null; notes: string; startMs?: number | null };
-type StoredRecording = { id: string; entryKey: string; mimeType: string; uploadedAt: Date | null };
+type StoredRecording = { id: string; entryKey: string; mimeType: string; durationMs: number; startMs: number | null; uploadedAt: Date | null };
 
 /**
- * Each recording's download name. Takes are numbered per entry in the order
- * they were recorded: recording ids made by the app are time-ordered
- * (UUID v7), so sorting by id gives that order.
+ * An interview's audio in the order it is played, each file with where it
+ * begins and its download name, and where each question begins (see
+ * interviewTimeline in the shared package).
  */
-function recordingNames(
-  code: string,
-  interview: { startedAt: Date; number: number; entries: StoredEntry[]; guideQuestionIds: string[] },
-  recordings: StoredRecording[],
-): Map<string, string> {
-  const labels = entryLabels(interview.entries, interview.guideQuestionIds);
-  const continuous = recordings.length === 1 && interview.entries.some((entry) => entry.startMs != null);
-  const names = new Map<string, string>();
-  const takes = new Map<string, number>();
-  for (const r of [...recordings].sort((a, b) => a.id.localeCompare(b.id))) {
-    const take = (takes.get(r.entryKey) ?? 0) + 1;
-    takes.set(r.entryKey, take);
-    names.set(
-      r.id,
-      recordingFileName({
-        code,
-        startedAt: interview.startedAt.toISOString(),
-        interviewNumber: interview.number,
-        entryLabel: labels.get(r.entryKey) ?? 'entry',
-        take,
-        mimeType: r.mimeType,
-        continuous,
-      }),
-    );
-  }
-  return names;
+function audioOf<R extends StoredRecording>(code: string, interview: { startedAt: Date; number: number; entries: StoredEntry[] }, recordings: R[]) {
+  const { parts, starts } = interviewTimeline(interview.entries, recordings);
+  const name = { code, startedAt: interview.startedAt.toISOString(), interviewNumber: interview.number };
+  return {
+    starts,
+    parts: parts.map((r, index) => ({
+      ...r,
+      fileName: recordingFileName({ ...name, mimeType: r.mimeType, ...(parts.length > 1 ? { part: index + 1 } : {}) }),
+    })),
+  };
 }
 
 function toTranscriptView(t: { text: string; updatedAt: Date; updatedBy: { id: string; name: string } }): TranscriptView {
@@ -129,8 +122,12 @@ const visibleParticipants = (m: Membership): Prisma.ParticipantWhereInput => ({
 });
 
 @Injectable()
-export class ParticipantsService {
+export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(ParticipantsService.name);
   private readonly recordingsDir: string;
+  /** The audio files arriving now, by recording id. */
+  private readonly uploads = new Map<string, { userId: string; stop: AbortController }>();
+  private cleaning: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -330,7 +327,9 @@ export class ParticipantsService {
       canonicalJson(stored.entriesJson) === canonicalJson(item.entries) &&
       canonicalJson(
         stored.recordings
-          .map(({ id, entryKey, mimeType, durationMs, byteSize, sha256 }) => ({ id, entryKey, mimeType, durationMs, byteSize, sha256 }))
+          .map(({ id, entryKey, mimeType, durationMs, byteSize, sha256, startMs }) => ({
+            id, entryKey, mimeType, durationMs, byteSize, sha256, ...(startMs === null ? {} : { startMs }),
+          }))
           .sort((a, b) => a.id.localeCompare(b.id)),
       ) === canonicalJson([...item.recordings].sort((a, b) => a.id.localeCompare(b.id)));
     return same
@@ -361,6 +360,28 @@ export class ParticipantsService {
       body.resume();
       return { id, uploaded: true };
     }
+    // Sent again while an earlier try is still open (a phone that lost its
+    // connection): the new one counts. And only a few at once for each person.
+    this.uploads.get(id)?.stop.abort();
+    if ([...this.uploads].filter(([other, u]) => other !== id && u.userId === userId).length >= MAX_UPLOADS_AT_ONCE) {
+      body.resume();
+      throw new HttpException('Too many recordings are being sent at once. Try again in a moment.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const upload = { userId, stop: new AbortController() };
+    this.uploads.set(id, upload);
+    try {
+      await this.storeRecording(recording, body, upload.stop.signal);
+    } finally {
+      if (this.uploads.get(id) === upload) this.uploads.delete(id);
+    }
+    // Only the first upload sets it (another may have finished meanwhile: the same file).
+    await this.prisma.recording.updateMany({ where: { id, uploadedAt: null }, data: { uploadedAt: new Date() } });
+    return { id, uploaded: true };
+  }
+
+  /** Writes the file beside its place, checks it, and only then moves it there. */
+  private async storeRecording(recording: { id: string; byteSize: number; sha256: string }, body: Readable, signal: AbortSignal): Promise<void> {
+    const { id } = recording;
     await mkdir(this.recordingsDir, { recursive: true });
     const temporary = join(this.recordingsDir, `${id}.${randomUUID()}.part`);
     const hash = createHash('sha256');
@@ -377,18 +398,42 @@ export class ParticipantsService {
       },
     });
     try {
-      await pipeline(body, counter, createWriteStream(temporary));
+      await pipeline(body, counter, createWriteStream(temporary), { signal });
       if (size !== recording.byteSize || hash.digest('hex') !== recording.sha256) {
         throw new UnprocessableEntityException("The file doesn't match the recording (size or checksum): send it again.");
       }
       await rename(temporary, join(this.recordingsDir, id));
     } catch (e) {
       await rm(temporary, { force: true });
+      if (signal.aborted) throw new ConflictException('This recording is being sent again.');
       throw e;
     }
-    // Only the first upload sets it (another may have finished meanwhile: the same file).
-    await this.prisma.recording.updateMany({ where: { id, uploadedAt: null }, data: { uploadedAt: new Date() } });
-    return { id, uploaded: true };
+  }
+
+  /** Deletes half-received files left behind when the API was stopped in the middle of an upload. */
+  async removeAbandonedUploads(now = Date.now()): Promise<number> {
+    let removed = 0;
+    for (const name of await readdir(this.recordingsDir).catch(() => [] as string[])) {
+      if (!/^[0-9a-f-]{36}\.[0-9a-f-]{36}\.part$/.test(name)) continue;
+      const path = join(this.recordingsDir, name);
+      const info = await stat(path).catch(() => null);
+      if (!info || now - info.mtimeMs < ABANDONED_AFTER_MS) continue;
+      await rm(path, { force: true });
+      removed += 1;
+    }
+    if (removed > 0) this.logger.log(`Removed ${removed} half-received recording(s)`);
+    return removed;
+  }
+
+  onModuleInit() {
+    const clean = () => void this.removeAbandonedUploads().catch((e: Error) => this.logger.warn(`Could not clean up: ${e.message}`));
+    clean();
+    this.cleaning = setInterval(clean, 60 * 60_000);
+    this.cleaning.unref();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.cleaning);
   }
 
   // -------------------------------------------------------------------------
@@ -472,12 +517,7 @@ export class ParticipantsService {
         const entries = i.entriesJson as StoredEntry[];
         const chapters = entryLabels(entries, questions.map((q) => q.id));
         const number = numbers.get(i.id) ?? 1;
-        const continuousRecording = i.recordings.length === 1 && entries.some((entry) => entry.startMs != null);
-        const fileNames = recordingNames(
-          p.code,
-          { startedAt: i.startedAt, number, entries, guideQuestionIds: questions.map((q) => q.id) },
-          i.recordings,
-        );
+        const { parts, starts } = audioOf(p.code, { startedAt: i.startedAt, number, entries }, i.recordings);
         return {
           id: i.id,
           number,
@@ -490,18 +530,16 @@ export class ParticipantsService {
           interviewer: i.interviewer,
           startedAt: i.startedAt.toISOString(),
           endedAt: i.endedAt.toISOString(),
-          recordings:
-            continuousRecording
-              ? i.recordings.map((r) => ({
-                  id: r.id,
-                  entryKey: r.entryKey,
-                  mimeType: r.mimeType,
-                  durationMs: r.durationMs,
-                  byteSize: r.byteSize,
-                  uploaded: r.uploadedAt !== null,
-                  fileName: fileNames.get(r.id)!,
-                }))
-              : [],
+          recordings: parts.map((r) => ({
+            id: r.id,
+            entryKey: r.entryKey,
+            mimeType: r.mimeType,
+            durationMs: r.durationMs,
+            byteSize: r.byteSize,
+            uploaded: r.uploadedAt !== null,
+            startMs: r.startMs,
+            fileName: r.fileName,
+          })),
           entries: entries.map((e) => ({
             key: e.key,
             questionId: e.questionId,
@@ -509,19 +547,7 @@ export class ParticipantsService {
             question: e.questionId ? (labels.get(e.questionId) ?? e.questionId) : (e.prompt ?? 'Follow-up'),
             chapterLabel: chapters.get(e.key) ?? 'Q',
             notes: e.notes,
-            startMs: e.startMs ?? null,
-            recordings: continuousRecording ? [] : i.recordings
-              .filter((r) => r.entryKey === e.key)
-              .sort((a, b) => a.id.localeCompare(b.id))
-              .map((r) => ({
-                id: r.id,
-                entryKey: r.entryKey,
-                mimeType: r.mimeType,
-                durationMs: r.durationMs,
-                byteSize: r.byteSize,
-                uploaded: r.uploadedAt !== null,
-                fileName: fileNames.get(r.id)!,
-              })),
+            startMs: starts.get(e.key) ?? null,
           })),
         };
       }),
@@ -631,30 +657,20 @@ export class ParticipantsService {
       include: {
         participant: { select: { id: true, code: true } },
         recordings: true,
-        formVersion: { select: { schemaJson: true } },
       },
     });
     if (!interview) throw new NotFoundException('Interview not found.');
-    const uploaded = interview.recordings.filter((r) => r.uploadedAt !== null);
-    if (uploaded.length === 0) throw new GoneException('No recording of this interview has been uploaded from the phone yet.');
     const number = (await this.interviewNumbers(interview.participant.id)).get(interview.id) ?? 1;
-    const names = recordingNames(
+    const { parts } = audioOf(
       interview.participant.code,
-      {
-        startedAt: interview.startedAt,
-        number,
-        entries: interview.entriesJson as StoredEntry[],
-        guideQuestionIds: (interview.formVersion.schemaJson as FormDefinition).questions.map((q) => q.id),
-      },
+      { startedAt: interview.startedAt, number, entries: interview.entriesJson as StoredEntry[] },
       interview.recordings,
     );
-    // In the order of the interview (question, its follow-ups, the next...), then by take.
-    const place = new Map((interview.entriesJson as StoredEntry[]).map((e, index) => [e.key, index]));
-    const ordered = [...uploaded].sort(
-      (a, b) => (place.get(a.entryKey) ?? 0) - (place.get(b.entryKey) ?? 0) || a.id.localeCompare(b.id),
-    );
+    // A part still on the phone keeps its number, so the names never change later.
+    const uploaded = parts.filter((r) => r.uploadedAt !== null);
+    if (uploaded.length === 0) throw new GoneException('No recording of this interview has been uploaded from the phone yet.');
     const files: ZipFile[] = [];
-    for (const r of ordered) {
+    for (const r of uploaded) {
       // Named by the recording's id, never by user input.
       const path = join(this.recordingsDir, r.id);
       try {
@@ -662,7 +678,7 @@ export class ParticipantsService {
       } catch {
         throw new GoneException('A file of this interview is missing on the server.');
       }
-      files.push({ name: names.get(r.id)!, path });
+      files.push({ name: r.fileName, path });
     }
     return {
       fileName: interviewZipFileName({ code: interview.participant.code, startedAt: interview.startedAt.toISOString(), interviewNumber: number }),

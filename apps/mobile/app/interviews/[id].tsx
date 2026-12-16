@@ -1,9 +1,8 @@
 import { formatAnswer, type AnswerError, type Answers, type FormDefinition, validateAnswers } from '@fieldnotes/shared';
 import * as Crypto from 'expo-crypto';
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { BackHandler, Text, View, type ScrollViewInstance } from 'react-native';
 import { useSessionState } from '../../src/auth/session-context';
 import { getVersion, type LocalFormVersion } from '../../src/forms/form-store';
 import { useDb } from '../../src/forms/forms-context';
@@ -18,7 +17,9 @@ import {
 } from '../../src/interviews/interview-store';
 import { useInterviews } from '../../src/interviews/interviews-context';
 import { QuestionInput } from '../../src/interviews/question-input';
-import { usePalette, useStyles } from '../../src/ui/theme';
+import { Banner, Button, ConfirmSheet, Empty, goBack, LoadingScreen, Screen } from '../../src/ui/kit';
+import { useStyles } from '../../src/ui/theme';
+import { space } from '../../src/ui/tokens';
 import { t } from '../../src/i18n';
 
 /** How long after the last change the draft is saved (and always on leaving). */
@@ -39,10 +40,7 @@ export default function InterviewScreen() {
   const reloadLists = useRef(interviews.reload);
   reloadLists.current = interviews.reload;
   const styles = useStyles();
-  const palette = usePalette();
   const scroll = useRef<ScrollViewInstance>(null);
-  // Back to the home screen underneath (never a second copy of it on top).
-  const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
   const [interview, setInterview] = useState<Interview | null | undefined>(undefined);
   const [form, setForm] = useState<LocalFormVersion | null>(null);
@@ -78,14 +76,18 @@ export default function InterviewScreen() {
     return () => void flush();
   }, [db, id, flush]);
 
+  // Saved (and listed) before leaving.
+  const leave = useCallback(() => void flush().then(() => goBack()), [flush]);
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      leave();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [leave]);
+
   if (state.status === 'signed_out') return <Redirect href="/sign-in" />;
-  if (interview === undefined) {
-    return (
-      <View style={[styles.screen, { justifyContent: 'center' }]}>
-        <ActivityIndicator color={palette.accent} />
-      </View>
-    );
-  }
+  if (interview === undefined) return <LoadingScreen title={t('survey.title')} back={() => goBack()} />;
 
   const definition = form?.definition as FormDefinition | undefined;
   const editable = interview !== null && isEditable(interview);
@@ -113,7 +115,7 @@ export default function InterviewScreen() {
     interviews.setLastFinished(result.interview.formTitle);
     await interviews.reload();
     void interviews.sendNow();
-    back();
+    goBack();
   }
 
   async function remove() {
@@ -122,155 +124,88 @@ export default function InterviewScreen() {
     pending.current = null;
     await deleteInterview(db, interview.id);
     await interviews.reload();
-    back();
+    goBack();
   }
   const errorFor = (questionId: string) => errors?.find((e) => e.questionId === questionId);
 
+  if (!interview || !definition) {
+    return (
+      <Screen title={interview?.formTitle ?? t('survey.title')} back={() => goBack()}>
+        <Empty icon="folder-open" title={t('survey.gone')} text={interview ? t('survey.formGone') : t('survey.goneText')} />
+      </Screen>
+    );
+  }
+  const subtitle = editable
+    ? t('survey.savedAsYouGo')
+    : interview.status === 'queued'
+      ? t('survey.finishedWaiting')
+      : interview.sentAt
+        ? t('survey.sentAt', { when: t.when(interview.sentAt) })
+        : t('survey.sent');
+
   return (
-    <SafeAreaView style={styles.screen}>
-      <ScrollView ref={scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={t('survey.backHome')}
-          onPress={async () => {
-            await flush(); // saved (and listed) before leaving
-            back();
-          }}
-        >
-          <Text style={styles.link}>{t('survey.home')}</Text>
-        </Pressable>
+    <Screen title={interview.formTitle} subtitle={subtitle} back={leave} scrollRef={scroll}>
+      {interview.status === 'rejected' && interview.problems.length > 0 && (
+        <Banner
+          tone="danger"
+          title={t('survey.serverDidNotAcceptThis')}
+          text={[...interview.problems.map((p) => `• ${p.message}`), t('survey.fixBelowFinishAgain')].join('\n')}
+          testID="server-problems"
+        />
+      )}
+      {errors && errors.length > 0 && (
+        <Banner
+          tone="danger"
+          title={t('survey.answersNeedAttention', { count: errors.length })}
+          text={errors
+            .filter((e) => e.questionId === null)
+            .map((e) => e.message)
+            .join('\n')}
+          testID="finish-problems"
+        />
+      )}
 
-        {!interview || !definition ? (
-          <Text style={styles.text}>
-            {interview
-              ? t('survey.formThisInterviewNotPhone')
-              : t('survey.thisInterviewNotPhoneAny')}
-          </Text>
-        ) : (
-          <>
-            <Text style={styles.title} accessibilityRole="header">
-              {interview.formTitle}
+      {definition.questions.map((question, index) => {
+        const problem = errorFor(question.id);
+        return (
+          <View key={question.id} style={[styles.question, problem && styles.questionProblem]} testID="question">
+            <Text style={styles.strong}>
+              {`${index + 1}. ${question.label}`}
+              {question.required ? <Text style={{ color: styles.warning.color }}> *</Text> : null}
             </Text>
-            <Text style={styles.muted}>
-              {editable
-                ? t('survey.savedThisPhoneAsYou')
-                : interview.status === 'queued'
-                  ? t('survey.finishedWillBeSentWhen')
-                  : interview.sentAt
-                    ? t('survey.sentAt', { when: t.when(interview.sentAt) })
-                    : t('survey.sent')}
-            </Text>
-
-            {interview.status === 'rejected' && interview.problems.length > 0 && (
-              <View style={styles.errorBox} accessibilityRole="alert" testID="server-problems">
-                <Text style={styles.errorTitle}>{t('survey.serverDidNotAcceptThis')}</Text>
-                {interview.problems.map((p, index) => (
-                  <Text key={index} style={styles.errorText}>{`• ${p.message}`}</Text>
-                ))}
-                <Text style={styles.errorText}>{t('survey.fixBelowFinishAgain')}</Text>
-              </View>
+            {editable ? (
+              <QuestionInput question={question} value={answers[question.id]} onChange={(value) => change(question.id, value)} />
+            ) : (
+              <Text style={styles.text}>{String(formatAnswer(question, answers[question.id])) || '—'}</Text>
             )}
-
-            {errors && errors.length > 0 && (
-              <View style={styles.errorBox} accessibilityRole="alert" testID="finish-problems">
-                <Text style={styles.errorTitle}>
-                  {t('survey.answersNeedAttention', { count: errors.length })}
-                </Text>
-                {errors
-                  .filter((e) => e.questionId === null)
-                  .map((e, index) => (
-                    <Text key={index} style={styles.errorText}>
-                      {e.message}
-                    </Text>
-                  ))}
-              </View>
+            {problem && (
+              <Text style={styles.warning} testID="question-problem">
+                {problem.message}
+              </Text>
             )}
+          </View>
+        );
+      })}
 
-            {definition.questions.map((question, index) => {
-              const problem = errorFor(question.id);
-              return (
-                <View
-                  key={question.id}
-                  style={[styles.questionCard, problem && styles.questionCardError]}
-                  testID="question"
-                >
-                  <Text style={styles.cardTitle}>
-                    {`${index + 1}. ${question.label}`}
-                    {question.required ? <Text style={styles.warning}> *</Text> : null}
-                  </Text>
-                  {editable ? (
-                    <QuestionInput
-                      question={question}
-                      value={answers[question.id]}
-                      onChange={(value) => change(question.id, value)}
-                    />
-                  ) : (
-                    <Text style={styles.text}>{String(formatAnswer(question, answers[question.id])) || '—'}</Text>
-                  )}
-                  {problem && (
-                    <Text style={styles.warning} testID="question-problem">
-                      {problem.message}
-                    </Text>
-                  )}
-                </View>
-              );
-            })}
-
-            {editable && (
-              <>
-                <Text style={styles.muted}>{t('survey.required')}</Text>
-                <Pressable
-                  style={styles.button}
-                  onPress={finish}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('survey.finishInterview')}
-                  accessibilityState={{ busy, disabled: busy }}
-                >
-                  {busy ? (
-                    <ActivityIndicator color={palette.accentText} />
-                  ) : (
-                    <Text style={styles.buttonText}>{t('survey.finishInterview')}</Text>
-                  )}
-                </Pressable>
-
-                {confirmDelete ? (
-                  <View style={styles.errorBox} testID="confirm-delete">
-                    <Text style={styles.errorTitle}>{t('survey.deleteThisInterview')}</Text>
-                    <Text style={styles.errorText}>{t('survey.itsAnswersRemovedFromThis')}</Text>
-                    <View style={styles.row}>
-                      <Pressable
-                        style={[styles.button, { flexGrow: 1, backgroundColor: palette.danger }]}
-                        onPress={remove}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('survey.yesDelete')}
-                      >
-                        <Text style={[styles.buttonText, { color: palette.dangerBg }]}>{t('survey.yesDelete')}</Text>
-                      </Pressable>
-                      <Pressable
-                        style={[styles.secondaryButton, { flexGrow: 1 }]}
-                        onPress={() => setConfirmDelete(false)}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('survey.keep')}
-                      >
-                        <Text style={styles.secondaryButtonText}>{t('survey.keep')}</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                ) : (
-                  <Pressable
-                    onPress={() => setConfirmDelete(true)}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('survey.deleteInterview')}
-                  >
-                    <Text style={[styles.link, { color: palette.danger, textAlign: 'center' }]}>{t('survey.deleteInterview')}</Text>
-                  </Pressable>
-                )}
-              </>
-            )}
-          </>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+      {editable && (
+        <>
+          <Text style={styles.muted}>{t('survey.required')}</Text>
+          <Button label={t('survey.finish')} onPress={() => void finish()} busy={busy} />
+          <View style={{ marginTop: space.l }}>
+            <Button kind="dangerQuiet" icon="delete-outline" label={t('survey.delete')} onPress={() => setConfirmDelete(true)} />
+          </View>
+          <ConfirmSheet
+            open={confirmDelete}
+            testID="confirm-delete"
+            title={t('survey.deleteTitle')}
+            text={t('survey.deleteText')}
+            yes={t('survey.deleteYes')}
+            no={t('survey.keep')}
+            onYes={() => void remove()}
+            onNo={() => setConfirmDelete(false)}
+          />
+        </>
+      )}
+    </Screen>
   );
 }

@@ -3,7 +3,7 @@
     "name": "FieldNotes",
     "slug": "fieldnotes",
     "scheme": "fieldnotes",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -12,8 +12,9 @@
     },
     "android": {
       "package": "org.fieldnotes.app",
-      "versionCode": 1,
-      "allowBackup": false
+      "versionCode": 2,
+      "allowBackup": false,
+      "permissions": ["android.permission.VIBRATE"]
     },
     "web": {
       "bundler": "metro",
@@ -27,9 +28,9 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "FieldNotes records interviews, only when you tap Record and only with the participant's consent.",
+          "microphonePermission": "FieldNotes records interviews, only after you tap Start recording and only with the participant's consent.",
           "recordAudioAndroid": true,
-          "enableBackgroundRecording": false
+          "enableBackgroundRecording": true
         }
       ],
       [

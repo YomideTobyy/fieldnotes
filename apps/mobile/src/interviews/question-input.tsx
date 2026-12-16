@@ -1,6 +1,7 @@
 import type { AnswerValue, Question } from '@fieldnotes/shared';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { TextInput, View } from 'react-native';
 import { Option } from '../ui/field';
+import { Button } from '../ui/kit';
 import { usePalette, useStyles } from '../ui/theme';
 import { numberAnswer, todayIso } from './answer-text';
 import { t } from '../i18n';
@@ -67,14 +68,7 @@ export function QuestionInput({
             keyboardType="numbers-and-punctuation"
             accessibilityLabel={label}
           />
-          <Pressable
-            style={[styles.secondaryButton, { marginTop: 0, paddingHorizontal: 16 }]}
-            onPress={() => onChange(todayIso())}
-            accessibilityRole="button"
-            accessibilityLabel={t('survey.todayLabel', { label })}
-          >
-            <Text style={styles.secondaryButtonText}>{t('survey.today')}</Text>
-          </Pressable>
+          <Button kind="secondary" label={t('survey.today')} spoken={t('survey.todayLabel', { label })} onPress={() => onChange(todayIso())} />
         </View>
       );
 

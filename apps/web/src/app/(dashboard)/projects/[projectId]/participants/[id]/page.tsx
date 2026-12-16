@@ -3,16 +3,11 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { load, requireProject } from '../../../../../../lib/server';
-import { ContinuousRecording } from './continuous-recording';
+import { InterviewPlayer } from './interview-player';
 import { TranscriptEditor } from './transcript-editor';
 import { getT } from '../../../../../../i18n/server';
 
-function duration(ms: number): string {
-  const s = Math.round(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
-
-/** One participant: their consent, their surveys and every interview, question by question, with audio and notes. */
+/** One participant: their consent, their surveys and every interview: its recording, questions, notes and transcript. */
 export default async function ParticipantPage({ params }: { params: Promise<{ projectId: string; id: string }> }) {
   const t = await getT();
   const { projectId, id } = await params;
@@ -75,78 +70,31 @@ async function Interview({
 }) {
   const t = await getT();
   const minutes = Math.round((Date.parse(interview.endedAt) - Date.parse(interview.startedAt)) / 60_000);
-  const continuous = interview.recordings.length === 1 && interview.entries.some((entry) => entry.startMs !== null);
-  const uploaded = continuous
-    ? interview.recordings.some((recording) => recording.uploaded)
-    : interview.entries.some((e) => e.recordings.some((r) => r.uploaded));
+  const uploaded = interview.recordings.filter((r) => r.uploaded);
+  const audio = (id: string) => `${base}/recordings/${id}/audio`;
+  // One download for the whole interview: the file itself, or a zip when there are several.
+  const only = interview.recordings.length === 1 ? uploaded[0] : undefined;
+  const download = only
+    ? { href: `${audio(only.id)}?download=${encodeURIComponent(only.fileName)}`, fileName: only.fileName }
+    : uploaded.length > 0
+      ? { href: `${base}/interviews/${interview.id}/recordings.zip`, fileName: interview.zipFileName }
+      : null;
   return (
     <section className="card" data-testid="interview">
       <h4>{t('participants.interviewNumberGuidetitleVVersion', { number: interview.number, guideTitle: interview.guideTitle, version: interview.version })}</h4>
       <p className="muted">{t('participants.byInterviewernameStartedatMinutes', { interviewerName: interview.interviewer.name, startedAt: t.when(interview.startedAt), minutes })}</p>
-      {uploaded && (
-        <p>
-          {/* A plain link: the web server streams the zip from the API. */}
-          <a href={`${base}/interviews/${interview.id}/recordings.zip`} download={interview.zipFileName} data-testid="download-all">
-            {t('participants.downloadAllRecordingsZip')}
-          </a>
-          <span className="muted">{` ${interview.zipFileName}`}</span>
-        </p>
-      )}
-      {/* The interview on the left, its transcript beside it (stacked on narrow screens). */}
-      <div className="interview-columns">
-        <div className="interview-entries">
-          {continuous && interview.recordings[0]!.uploaded && (
-            <div className="entry">
-              <ContinuousRecording
-                src={`${base}/recordings/${interview.recordings[0]!.id}/audio`}
-                label={t('participants.continuousInterviewRecordingDurationms', { durationMs: duration(interview.recordings[0]!.durationMs) })}
-                chapters={interview.entries.flatMap((entry) =>
-                  entry.startMs === null
-                    ? []
-                    : [{ key: entry.key, label: entry.chapterLabel, question: entry.question, startMs: entry.startMs }],
-                )}
-              />
-              <p className="muted">
-                <a
-                  href={`${base}/recordings/${interview.recordings[0]!.id}/audio?download=${encodeURIComponent(interview.recordings[0]!.fileName)}`}
-                  download={interview.recordings[0]!.fileName}
-                  data-testid="download-recording"
-                >
-                  {t('participants.downloadFilename', { fileName: interview.recordings[0]!.fileName })}
-                </a>
-              </p>
-            </div>
-          )}
-          {interview.entries.map((e) => (
-            <div key={e.key} className={`entry${e.parentKey ? ' follow-up' : ''}`} data-testid="interview-entry">
-              <p>
-                <strong>{e.parentKey ? t('participants.followUpQuestion', { question: e.question }) : e.question}</strong>
-              </p>
-              {!continuous && e.recordings.map((r) =>
-                r.uploaded ? (
-                  <figure key={r.id}>
-                    <audio controls preload="none" src={`${base}/recordings/${r.id}/audio`} aria-label={t('participants.recordingDurationms', { durationMs: duration(r.durationMs) })} />
-                    <figcaption className="muted">
-                      {`${duration(r.durationMs)} · `}
-                      <a
-                        href={`${base}/recordings/${r.id}/audio?download=${encodeURIComponent(r.fileName)}`}
-                        download={r.fileName}
-                        data-testid="download-recording"
-                      >
-                        {t('participants.downloadFilename', { fileName: r.fileName })}
-                      </a>
-                    </figcaption>
-                  </figure>
-                ) : (
-                  <p key={r.id} className="muted">
-                    {t('participants.recordingDurationmsNotUploadedFrom', { durationMs: duration(r.durationMs) })}
-                  </p>
-                ),
-              )}
-              {e.notes && <p className="notes">{e.notes}</p>}
-            </div>
-          ))}
-        </div>
+      <InterviewPlayer
+        parts={interview.recordings.map((r) => ({ id: r.id, src: audio(r.id), fileName: r.fileName, durationMs: r.durationMs, uploaded: r.uploaded }))}
+        questions={interview.entries.map((e) => ({
+          key: e.key,
+          label: e.chapterLabel,
+          question: e.question,
+          followUp: e.parentKey !== null,
+          notes: e.notes,
+          startMs: e.startMs,
+        }))}
+        download={download}
+      >
         <TranscriptEditor
           projectId={projectId}
           participantId={participantId}
@@ -155,7 +103,7 @@ async function Interview({
           downloadHref={`${base}/interviews/${interview.id}/transcript.txt`}
           fileName={interview.transcriptFileName}
         />
-      </div>
+      </InterviewPlayer>
     </section>
   );
 }

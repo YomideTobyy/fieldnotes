@@ -1,4 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { request as httpRequest, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
   participantDetailSchema,
@@ -8,7 +12,9 @@ import {
 } from '@fieldnotes/shared';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { ConfigService } from '@nestjs/config';
 import { RateLimiter } from '../src/auth/rate-limiter.service.js';
+import { ParticipantsService } from '../src/participants/participants.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { addMember, createAccount, createProject, startApp, type TestAccount } from './helpers.js';
 import { readZip } from './read-zip.js';
@@ -238,6 +244,10 @@ describe('participants and interviews (e2e)', () => {
       const [first, follow] = interview.item.recordings;
       // Wrong bytes, too many bytes, wrong type, someone else.
       expect((await upload(worker, first!.id, audio('not the same'))).status).toBe(422);
+      // The right size, one byte changed.
+      const changed = Buffer.from(interview.files[0]!);
+      changed[5]! ^= 1;
+      expect((await upload(worker, first!.id, changed)).status).toBe(422);
       expect((await upload(worker, first!.id, Buffer.concat([interview.files[0]!, Buffer.from('extra')]))).status).toBe(413);
       expect((await upload(worker, first!.id, interview.files[0]!, 'text/plain')).status).toBe(415);
       expect((await upload(other, first!.id, interview.files[0]!)).status).toBe(404);
@@ -251,6 +261,53 @@ describe('participants and interviews (e2e)', () => {
       expect(stored.every((r) => r.uploadedAt)).toBe(true);
     });
 
+    it('a recording sent again while an earlier try hangs: the new one counts; only a few at once', async () => {
+      const server = app.getHttpServer() as Server;
+      if (!server.listening) await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+      const { port } = server.address() as AddressInfo;
+      /** An upload whose phone went silent after the first bytes. */
+      const hang = (id: string, bytes: Buffer) => {
+        const req = httpRequest({ port, host: '127.0.0.1', method: 'PUT', path: `/sync/recordings/${id}`, headers: { ...as(worker), 'content-type': 'audio/mp4', 'content-length': bytes.length } });
+        const ended = new Promise<void>((done) => req.on('close', () => done()));
+        req.on('error', () => undefined);
+        req.write(bytes.subarray(0, 4));
+        return { req, ended };
+      };
+      const service = app.get(ParticipantsService) as unknown as { uploads: Map<string, unknown> };
+      const someone = participantItem(projectId, 'TO-090');
+      await sendParticipants(worker, [someone]);
+      const sets = [interviewItem(someone.id), interviewItem(someone.id)];
+      await sendInterviews(worker, sets.map((s) => s.item));
+      const all = sets.flatMap((s) => s.item.recordings.map((r, i) => ({ id: r.id, bytes: s.files[i]! })));
+      const hanging = all.slice(0, 3).map(({ id, bytes }) => hang(id, bytes));
+      await expect.poll(() => service.uploads.size).toBe(3);
+
+      expect((await upload(worker, all[3]!.id, all[3]!.bytes)).status).toBe(429);
+      await upload(worker, all[0]!.id, all[0]!.bytes).expect(200);
+      await hanging[0]!.ended;
+      await expect.poll(() => service.uploads.size).toBe(2);
+      await upload(worker, all[3]!.id, all[3]!.bytes).expect(200);
+      hanging.forEach(({ req }) => req.destroy());
+      await expect.poll(() => service.uploads.size).toBe(0);
+      await upload(worker, all[1]!.id, all[1]!.bytes).expect(200);
+    });
+
+    it('half-received files of uploads that died are cleaned up; nothing else is touched', async () => {
+      const dir = app.get(ConfigService).get<string>('RECORDINGS_DIR')!;
+      mkdirSync(dir, { recursive: true });
+      const file = (name: string, hoursAgo: number) => {
+        const path = join(dir, name);
+        writeFileSync(path, 'x');
+        utimesSync(path, new Date(), new Date(Date.now() - hoursAgo * 3_600_000));
+        return path;
+      };
+      const dead = file(`${randomUUID()}.${randomUUID()}.part`, 3);
+      const arriving = file(`${randomUUID()}.${randomUUID()}.part`, 1);
+      const recording = file(randomUUID(), 100);
+      expect(await app.get(ParticipantsService).removeAbandonedUploads()).toBe(1);
+      expect([dead, arriving, recording].map(existsSync)).toEqual([false, true, true]);
+    });
+
     it('the research lead sees the participant with surveys, interviews, entries and recordings, and can play them', async () => {
       const list = participantSummarySchema.array().parse((await api().get(`/projects/${projectId}/participants`).set(as(lead)).expect(200)).body);
       expect(list.find((p) => p.code === 'TO-020')).toMatchObject({ interviewCount: 1, createdBy: { name: 'Taiwo Ojo' } });
@@ -258,9 +315,13 @@ describe('participants and interviews (e2e)', () => {
         (await api().get(`/projects/${projectId}/participants/${participant.id}`).set(as(lead)).expect(200)).body,
       );
       expect(detail.interviews[0]!.entries).toEqual([
-        expect.objectContaining({ key: 'q1', question: 'How did you come to Cape Town?', notes: 'Smiled, relaxed', recordings: [expect.objectContaining({ uploaded: true })] }),
+        expect.objectContaining({ key: 'q1', question: 'How did you come to Cape Town?', notes: 'Smiled, relaxed' }),
         expect.objectContaining({ key: 'f1', parentKey: 'q1', question: 'Who helped you then?', notes: 'Mentioned a cousin' }),
       ]);
+      // An older interview, with a file per question: one timeline, each question where its file begins.
+      const [one, two] = detail.interviews[0]!.recordings;
+      expect([one!.uploaded, two!.uploaded, one!.startMs, two!.startMs]).toEqual([true, true, 0, one!.durationMs]);
+      expect(detail.interviews[0]!.entries.map((e) => e.startMs)).toEqual([0, one!.durationMs]);
       const id = interview.item.recordings[0]!.id;
       const whole = await api().get(`/projects/${projectId}/recordings/${id}/audio`).set(as(lead)).buffer(true).parse(binary as never).expect(200);
       expect(Buffer.compare(whole.body as Buffer, interview.files[0]!)).toBe(0);
@@ -272,15 +333,15 @@ describe('participants and interviews (e2e)', () => {
       await api().get(`/projects/${projectId}/recordings/${id}/audio`).set(as(lead)).set('Range', 'bytes=999999-').expect(416);
     });
 
-    it('downloads: each recording is named for whose it is and what it answers; the zip holds them all, in order', async () => {
+    it("downloads: an older interview's files are numbered parts; the zip holds them all, in order", async () => {
       const detail = participantDetailSchema.parse(
         (await api().get(`/projects/${projectId}/participants/${participant.id}`).set(as(lead)).expect(200)).body,
       );
       const shown = detail.interviews[0]!;
       expect(shown.number).toBe(1);
       expect(shown.zipFileName).toBe('TO-020_2026-11-24_interview-1_recordings.zip');
-      const names = ['TO-020_2026-11-24_interview-1_Q1_take-1.m4a', 'TO-020_2026-11-24_interview-1_Q1-followup-1_take-1.m4a'];
-      expect(shown.entries.flatMap((e) => e.recordings.map((r) => r.fileName))).toEqual(names);
+      const names = ['TO-020_2026-11-24_interview-1_part-1.m4a', 'TO-020_2026-11-24_interview-1_part-2.m4a'];
+      expect(shown.recordings.map((r) => r.fileName)).toEqual(names);
 
       const zipPath = `/projects/${projectId}/interviews/${interview.item.id}/recordings.zip`;
       const res = await api().get(zipPath).set(as(lead)).buffer(true).parse(binary as never).expect(200);
@@ -331,7 +392,6 @@ describe('participants and interviews (e2e)', () => {
         { question: 'Who helped?', startMs: 245_000 },
         { question: 'How did you find your first job here?', startMs: 310_000 },
       ]);
-      expect(shown.entries.every(({ recordings }) => recordings.length === 0)).toBe(true);
       const recording = item.recordings[0]!;
       await upload(worker, recording.id, bytes).expect(200);
       const zip = await api()
@@ -342,6 +402,42 @@ describe('participants and interviews (e2e)', () => {
         .expect(200);
       expect(readZip(zip.body as Buffer).map((file) => file.name)).toEqual(['TO-020_2026-11-26_interview-3.m4a']);
       expect(Buffer.compare(readZip(zip.body as Buffer)[0]!.data, bytes)).toBe(0);
+    });
+
+    it('a very long interview in two files: numbered parts on one timeline, and a retry is still a duplicate', async () => {
+      const files = [audio(`part-a-${randomUUID()}`), audio(`part-b-${randomUUID()}`)];
+      const meta = (bytes: Buffer, startMs: number, durationMs: number) => ({ id: randomUUID(), entryKey: 'q1', mimeType: 'audio/mp4', durationMs, byteSize: bytes.length, sha256: sha(bytes), startMs });
+      const item = {
+        id: randomUUID(),
+        participantId: participant.id,
+        formVersionId: guideVersion,
+        startedAt: '2026-11-27T09:00:00.000Z',
+        endedAt: '2026-11-27T11:00:00.000Z',
+        entries: [
+          { key: 'q1', questionId: 'arrival', parentKey: null, prompt: null, notes: '', startMs: 0 },
+          { key: 'q2', questionId: 'first_job', parentKey: null, prompt: null, notes: '', startMs: 5_500_000 },
+        ],
+        // The second one listed first: the order is in the times.
+        recordings: [meta(files[1]!, 5_400_000, 600_000), meta(files[0]!, 0, 5_400_000)],
+      };
+      expect((await sendInterviews(worker, [item])).body.results[0].status).toBe('created');
+      expect((await sendInterviews(worker, [item])).body.results[0].status).toBe('duplicate');
+      const moved = { ...item, recordings: item.recordings.map((r) => ({ ...r, startMs: r.startMs + 1 })) };
+      expect((await sendInterviews(worker, [moved])).body.results[0]).toMatchObject({ status: 'rejected', errors: [{ code: 'id_conflict' }] });
+      const broken = { ...item, id: randomUUID(), recordings: [{ ...item.recordings[0]!, id: randomUUID(), startMs: -1 }] };
+      expect((await sendInterviews(worker, [broken])).body.results[0].status).toBe('rejected');
+
+      // Only the second part has arrived: it keeps its number.
+      await upload(worker, item.recordings[0]!.id, files[1]!).expect(200);
+      const zip = await api().get(`/projects/${projectId}/interviews/${item.id}/recordings.zip`).set(as(lead)).buffer(true).parse(binary as never).expect(200);
+      expect(readZip(zip.body as Buffer).map((f) => f.name)).toEqual([expect.stringMatching(/^TO-020_2026-11-27_interview-\d+_part-2\.m4a$/)]);
+      const detail = participantDetailSchema.parse((await api().get(`/projects/${projectId}/participants/${participant.id}`).set(as(lead)).expect(200)).body);
+      const shown = detail.interviews.find((i) => i.id === item.id)!;
+      expect(shown.recordings.map(({ id, startMs, uploaded }) => ({ id, startMs, uploaded }))).toEqual([
+        { id: item.recordings[1]!.id, startMs: 0, uploaded: false },
+        { id: item.recordings[0]!.id, startMs: 5_400_000, uploaded: true },
+      ]);
+      expect(shown.entries.map((e) => e.startMs)).toEqual([0, 5_500_000]);
     });
 
     it('transcripts: one per interview, by the lead or the interviewer, never overwriting a newer version', async () => {
@@ -438,6 +534,13 @@ describe('participants and interviews (e2e)', () => {
       await expect(prisma.participant.update({ where: { id: participant.id }, data: { recordingConsent: false } })).rejects.toThrow();
       await expect(prisma.interview.delete({ where: { id: interview.item.id } })).rejects.toThrow();
       await expect(prisma.recording.update({ where: { id: interview.item.recordings[0]!.id }, data: { sha256: 'a'.repeat(64) } })).rejects.toThrow();
+      // Nor its start time, not even together with the upload time.
+      const someone = participantItem(projectId, 'TO-091');
+      await sendParticipants(worker, [someone]);
+      const waiting = interviewItem(someone.id);
+      await sendInterviews(worker, [waiting.item]);
+      const { id } = waiting.item.recordings[0]!;
+      await expect(prisma.recording.update({ where: { id }, data: { uploadedAt: new Date(), startMs: 5 } })).rejects.toThrow(/only uploadedAt/);
     });
   });
 

@@ -7,6 +7,8 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
 import { configureApp } from './configure-app.js';
 
+const UPLOAD_TIME_LIMIT_MS = 60 * 60_000;
+
 /** This computer's IPv4 addresses on its networks (e.g. the Wi-Fi), for the startup message. */
 function networkAddresses(): string[] {
   return Object.values(networkInterfaces())
@@ -20,6 +22,10 @@ async function bootstrap() {
   configureApp(app);
   // On Ctrl+C / shutdown, run onModuleDestroy hooks (e.g. close DB connections).
   app.enableShutdownHooks();
+  // Node ends any request that takes longer than 5 minutes to arrive. An hour's
+  // recording (about 30 MB) needs longer on a weak phone signal. Every other
+  // request keeps the 5 minutes (see slow-requests.ts).
+  app.getHttpServer().requestTimeout = UPLOAD_TIME_LIMIT_MS;
 
   const config = app.get(ConfigService);
   // Values from .env are always strings, so convert explicitly.

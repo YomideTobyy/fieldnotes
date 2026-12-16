@@ -294,6 +294,9 @@ model Recording {
   durationMs  Int
   byteSize    Int
   sha256      String
+  /// Where this file begins in the interview's recording (Phase 11). Null: the
+  /// only file of its interview, or one from an older app.
+  startMs     Int?
   uploadedAt  DateTime? @db.Timestamptz(3)
 
   interview Interview @relation(fields: [interviewId], references: [id], onDelete: Restrict)

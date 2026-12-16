@@ -73,6 +73,8 @@ export const RECORDING_MIME_TYPES = [
 /** The largest single recording accepted (an hour of good-quality speech is ~30 MB). */
 export const MAX_RECORDING_BYTES = 200 * 1024 * 1024;
 const MAX_DURATION_MS = 6 * 60 * 60 * 1000;
+/** Fits the database's whole numbers (about 24 days). */
+const MAX_TIMELINE_MS = 2_000_000_000;
 
 const entryKeySchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'Letters, digits, "_" and "-" only');
 
@@ -106,6 +108,12 @@ export const recordingMetaSchema = z.strictObject({
   byteSize: z.number().int().min(1).max(MAX_RECORDING_BYTES),
   /** SHA-256 of the file, lower-case hex: the upload must match it. */
   sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Must be a lower-case hex SHA-256'),
+  /**
+   * Where this file begins in the interview's recording, in milliseconds.
+   * Sent when one recording became several files (a very long interview);
+   * entries' startMs then count from the start of the first. (Phase 11)
+   */
+  startMs: z.number().int().min(0).max(MAX_TIMELINE_MS).optional(),
 });
 export type RecordingMeta = z.infer<typeof recordingMetaSchema>;
 
@@ -205,7 +213,9 @@ export const recordingViewSchema = z.object({
   byteSize: z.number().int(),
   /** false until the phone has uploaded the file. */
   uploaded: z.boolean(),
-  /** The name it downloads as, e.g. "DW-001_2026-11-26_interview-1_Q2-followup-1_take-1.m4a". */
+  /** Where it begins when the interview's files are played one after another. */
+  startMs: z.number().int().nonnegative(),
+  /** The name it downloads as: "DW-001_2026-11-26_interview-1.m4a" ("..._part-2.m4a" when there are several). */
   fileName: z.string(),
 });
 export type RecordingView = z.infer<typeof recordingViewSchema>;
@@ -226,7 +236,7 @@ export const interviewViewSchema = z.object({
   interviewer: person,
   startedAt: z.iso.datetime(),
   endedAt: z.iso.datetime(),
-  /** Present for continuous recordings; legacy recordings remain attached to entries. */
+  /** The interview's audio, in order: normally one file. Played one after another. */
   recordings: z.array(recordingViewSchema),
   entries: z.array(
     z.object({
@@ -238,8 +248,8 @@ export const interviewViewSchema = z.object({
       /** Position in the guide, or its follow-up path, such as Q2-followup-1. */
       chapterLabel: z.string(),
       notes: z.string(),
+      /** Where it begins in the interview's audio (across all its files), or null: not known. */
       startMs: z.number().int().min(0).nullable(),
-      recordings: z.array(recordingViewSchema),
     }),
   ),
 });
@@ -307,23 +317,69 @@ export function entryLabels(
   return labels;
 }
 
+interface TimedEntry {
+  key: string;
+  startMs?: number | null;
+}
+interface TimedRecording {
+  id: string;
+  entryKey: string;
+  durationMs: number;
+  startMs?: number | null;
+}
+
+/**
+ * An interview's audio as one timeline (Phase 11): its files in order, each
+ * with the moment it begins, and the moment each question begins (null: not
+ * known, so nothing offers to jump there).
+ *
+ * Three kinds of interview exist:
+ * - new ones: one recording, normally one file; the questions' times count
+ *   from its start;
+ * - the first ones (Phase 6): a file per question, so a question begins where
+ *   its first file does;
+ * - in between: usually one file, as now. If the recording was stopped and
+ *   started again there are several, all under question 1, and the phone
+ *   counted from the start of whichever file was running, so which moment is
+ *   meant can't be known: the files are parts in order, without jumps.
+ */
+export function interviewTimeline<R extends TimedRecording>(
+  entries: TimedEntry[],
+  recordings: R[],
+): { parts: (R & { startMs: number })[]; starts: Map<string, number | null> } {
+  const placed = recordings.length > 0 && recordings.every((r) => r.startMs != null);
+  const place = new Map(entries.map((e, index) => [e.key, index]));
+  // Ids made by the app sort in the order they were recorded (UUID v7).
+  const ordered = [...recordings].sort(
+    (a, b) =>
+      (placed ? a.startMs! - b.startMs! : (place.get(a.entryKey) ?? 0) - (place.get(b.entryKey) ?? 0)) || a.id.localeCompare(b.id),
+  );
+  let at = 0;
+  const parts = ordered.map((recording) => {
+    const part = { ...recording, startMs: at };
+    at += recording.durationMs;
+    return part;
+  });
+  const timed = (placed || recordings.length === 1) && entries.some((e) => e.startMs != null);
+  const starts = new Map(
+    entries.map((e) => [e.key, (timed ? e.startMs : parts.find((part) => part.entryKey === e.key)?.startMs) ?? null] as const),
+  );
+  return { parts, starts };
+}
+
 const day = (iso: string) => iso.slice(0, 10);
 
-/** "DW-001_2026-11-26_interview-1_Q2-followup-1_take-1.m4a" */
+/** "DW-001_2026-11-26_interview-1.m4a", or "..._interview-1_part-2.m4a" when the interview has several files. */
 export function recordingFileName(input: {
   code: string;
   startedAt: string;
   interviewNumber: number;
-  entryLabel: string;
-  take: number;
   mimeType: string;
-  /** A single file for the whole interview has no question or take suffix. */
-  continuous?: boolean;
+  /** 1 for the first of several files. Left out when there is only one. */
+  part?: number;
 }): string {
-  if (input.continuous) {
-    return `${input.code}_${day(input.startedAt)}_interview-${input.interviewNumber}.${recordingExtension(input.mimeType)}`;
-  }
-  return `${input.code}_${day(input.startedAt)}_interview-${input.interviewNumber}_${input.entryLabel}_take-${input.take}.${recordingExtension(input.mimeType)}`;
+  const part = input.part ? `_part-${input.part}` : '';
+  return `${input.code}_${day(input.startedAt)}_interview-${input.interviewNumber}${part}.${recordingExtension(input.mimeType)}`;
 }
 
 /** "DW-001_2026-11-26_interview-1_recordings.zip" */

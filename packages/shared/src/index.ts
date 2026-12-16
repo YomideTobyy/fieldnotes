@@ -9,6 +9,7 @@ export * from './forms.js';
 export * from './i18n.js';
 export * from './jobs.js';
 export * from './participants.js';
+export * from './timeline.js';
 export * from './preferences.js';
 export * from './projects.js';
 export * from './redaction.js';

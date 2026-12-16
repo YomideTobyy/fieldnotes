@@ -4,6 +4,7 @@ import {
   projectSummarySchema,
   publicUserSchema,
   readPreferences,
+  recordingUploadResponseSchema,
   recoveryOptionsSchema,
   syncFormsResponseSchema,
   syncParticipantsResponseSchema,
@@ -21,6 +22,7 @@ import {
   type UpdatePreferencesInput,
 } from '@fieldnotes/shared';
 import { t } from '../i18n';
+import type { FileOutcome } from '../participants/upload-fieldwork';
 
 // Talking to the FieldNotes API from the phone. Plain functions over fetch,
 // so they can be tested without a phone (tests pass a fake fetch).
@@ -97,7 +99,7 @@ export interface ApiClient {
    * PUT /sync/recordings/:id: one audio file. 'uploaded' (now or before);
    * 'rejected' (the server can't take this file: mismatch, too large, gone).
    */
-  uploadRecording(accessToken: string, id: string, bytes: Uint8Array, mimeType: string): Promise<'uploaded' | 'rejected' | null>;
+  uploadRecording(accessToken: string, recording: { id: string; uri: string; mimeType: string }, signal?: AbortSignal): Promise<FileOutcome>;
   /** PATCH /me (Phase 9): your name. null: the token is not accepted. */
   renameMe(accessToken: string, name: string): Promise<AccountReply<PublicUser> | null>;
   /** POST /me/password: your other sign-ins end, this one stays. */
@@ -140,7 +142,29 @@ export function normalizeServerUrl(input: string): string | null {
   }
 }
 
-export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, timeoutMs = 20_000): ApiClient {
+/**
+ * Sends a file as the body of a PUT. Null: the file is not on this phone any
+ * more. Throws when the server can't be reached. Not subject to the time limit
+ * below: an hour's recording takes minutes on a weak signal, and gives up only
+ * when nothing moves any more.
+ */
+export type SendFile = (url: string, uri: string, headers: Record<string, string>, signal?: AbortSignal) => Promise<{ status: number; body: string } | null>;
+
+const noFiles: SendFile = async () => {
+  throw new Error('This client was made without a way to send files.');
+};
+
+/** Does this answer say that the server has the whole recording? */
+function confirms(body: string, id: string): boolean {
+  try {
+    const answer = recordingUploadResponseSchema.safeParse(JSON.parse(body));
+    return answer.success && answer.data.id === id.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, timeoutMs = 20_000, sendFile: SendFile = noFiles): ApiClient {
   async function call(path: string, init: RequestInit): Promise<Response> {
     // A time limit, so a dead connection doesn't hang the app. (AbortController
     // plus a timer, rather than AbortSignal.timeout(), which not every phone's
@@ -306,18 +330,29 @@ export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, tim
       if (!res.ok) throw new ServerError(await messageOf(res), res.status);
       return syncSubmissionsResponseSchema.parse(await res.json());
     },
-    async uploadRecording(accessToken, id, bytes, mimeType) {
-      const res = await call(`/sync/recordings/${id}`, {
-        method: 'PUT',
-        headers: { authorization: `Bearer ${accessToken}`, 'content-type': mimeType },
-        body: bytes as unknown as BodyInit,
-      });
-      if (res.status === 401) return null;
-      if (res.ok) return 'uploaded';
+    async uploadRecording(accessToken, { id, uri, mimeType }, signal) {
+      let answer: Awaited<ReturnType<SendFile>>;
+      try {
+        answer = await sendFile(`${serverUrl}/sync/recordings/${id}`, uri, { authorization: `Bearer ${accessToken}`, 'content-type': mimeType }, signal);
+      } catch (error) {
+        throw new OfflineError(serverUrl, error);
+      }
+      if (!answer) return 'gone';
+      const { status, body } = answer;
+      if (status === 401) return null;
+      if (status >= 200 && status < 300) {
+        // Only FieldNotes' own answer about this very recording counts. A page
+        // in between (a Wi-Fi sign-in page, say) also answers "200 OK", and the
+        // phone deletes uploaded recordings after a while.
+        if (confirms(body, id)) return 'uploaded';
+        throw new OfflineError(serverUrl, new Error('Something else than FieldNotes answered.'));
+      }
+      // 408: it took too long. 5xx: a busy server. Both: try again later.
+      if (status >= 500 || status === 408) throw new OfflineError(serverUrl, new Error(`HTTP ${status}`));
       // 404 (not this account's, or the interview never arrived), 413, 415, 422:
       // sending the same file again won't help.
-      if ([404, 413, 415, 422].includes(res.status)) return 'rejected';
-      throw new ServerError(await messageOf(res), res.status);
+      if ([404, 413, 415, 422].includes(status)) return 'rejected';
+      throw new ServerError(await messageOf(new Response(body, { status })), status);
     },
     async submit(accessToken, submissions) {
       const res = await call('/sync/submissions', {

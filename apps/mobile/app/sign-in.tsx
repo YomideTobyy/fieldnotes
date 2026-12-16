@@ -1,13 +1,15 @@
-import { Link, Redirect } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useSession, useSessionState } from '../src/auth/session-context';
+import { Text, View } from 'react-native';
 import { signInMessage } from '../src/auth/session';
+import { useSession, useSessionState } from '../src/auth/session-context';
+import { ServerField } from '../src/config/server-field';
 import { useServerAddress } from '../src/config/use-server-address';
-import { Field, ProblemBox, type Problem } from '../src/ui/field';
-import { usePalette, useStyles } from '../src/ui/theme';
 import { t } from '../src/i18n';
+import { Field, ProblemBox, type Problem } from '../src/ui/field';
+import { Button, Icon, Screen } from '../src/ui/kit';
+import { usePalette, useStyles } from '../src/ui/theme';
+import { space } from '../src/ui/tokens';
 
 export default function SignIn() {
   const session = useSession();
@@ -35,74 +37,48 @@ export default function SignIn() {
   }
 
   return (
-    <SafeAreaView style={styles.screen}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Text style={styles.title} accessibilityRole="header">
-            {t('signIn.fieldnotes')}
-          </Text>
-          <Text style={styles.muted}>{t('signIn.signOnceConnectionAfterThat')}</Text>
+    <Screen>
+      <View style={{ alignItems: 'center', gap: space.s, paddingVertical: space.xl }}>
+        <View style={{ width: 64, height: 64, borderRadius: 16, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="edit-note" size={40} color={palette.accentText} />
+        </View>
+        <Text style={styles.title} accessibilityRole="header">
+          {t('signIn.fieldnotes')}
+        </Text>
+        <Text style={[styles.muted, { textAlign: 'center' }]}>{t('signIn.signOnceConnectionAfterThat')}</Text>
+      </View>
 
-          {error && <ProblemBox problem={error} testID="sign-in-error" />}
+      <Field
+        id="email"
+        label={t('signIn.email')}
+        value={email}
+        onChangeText={setEmail}
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="email"
+        keyboardType="email-address"
+        textContentType="username"
+      />
+      <Field
+        id="password"
+        label={t('signIn.password')}
+        value={password}
+        onChangeText={setPassword}
+        secureTextEntry
+        autoCapitalize="none"
+        autoComplete="password"
+        textContentType="password"
+        onSubmitEditing={() => void submit()}
+      />
+      <ServerField value={server} onChange={setServer} />
+      {error && <ProblemBox problem={error} testID="sign-in-error" />}
+      <Button label={t('signIn.sign')} onPress={() => void submit()} busy={busy} />
+      <Button kind="quiet" link label={t('signIn.forgotPassword')} onPress={() => router.push('/forgot-password')} />
 
-          <Field
-            id="server"
-            label={t('signIn.serverAddress')}
-            value={server}
-            onChangeText={setServer}
-            placeholder={t('signIn.eG1921681')}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-          />
-          <Field
-            id="email"
-            label={t('signIn.email')}
-            value={email}
-            onChangeText={setEmail}
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="email"
-            keyboardType="email-address"
-            textContentType="username"
-          />
-          <Field
-            id="password"
-            label={t('signIn.password')}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            autoCapitalize="none"
-            autoComplete="password"
-            textContentType="password"
-            onSubmitEditing={submit}
-          />
-
-          <Pressable
-            style={styles.button}
-            onPress={submit}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel={t('signIn.sign')}
-            accessibilityState={{ busy, disabled: busy }}
-          >
-            {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>{t('signIn.sign')}</Text>}
-          </Pressable>
-
-          <Link href="/forgot-password" asChild>
-            <Pressable accessibilityRole="link">
-              <Text style={styles.link}>{t('signIn.forgotPassword')}</Text>
-            </Pressable>
-          </Link>
-
-          <Text style={[styles.muted, { marginTop: 16 }]}>{t('signIn.newHereCreateAccountThen')}</Text>
-          <Link href="/sign-up" asChild>
-            <Pressable style={styles.secondaryButton} accessibilityRole="link" accessibilityLabel={t('signIn.createAccount')}>
-              <Text style={styles.secondaryButtonText}>{t('signIn.createAccount')}</Text>
-            </Pressable>
-          </Link>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+      <View style={{ marginTop: space.l, gap: space.s }}>
+        <Text style={[styles.muted, { textAlign: 'center' }]}>{t('signIn.newHere')}</Text>
+        <Button kind="secondary" link label={t('signIn.createAccount')} onPress={() => router.push('/sign-up')} />
+      </View>
+    </Screen>
   );
 }

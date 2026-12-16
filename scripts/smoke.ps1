@@ -284,7 +284,7 @@ try {
     Write-Host 'Setup: building the mobile app for the web (for the browser test)...'
     Set-TempEnv 'EXPO_PUBLIC_API_URL' "http://127.0.0.1:$apiPort"
     $mobileLog = Join-Path $logDir 'mobile-build.log'
-    cmd /c "pnpm --filter @fieldnotes/mobile export:web > `"$mobileLog`" 2>&1"
+    cmd /c "pnpm --filter @fieldnotes/mobile export:web --clear > `"$mobileLog`" 2>&1"
     if ($LASTEXITCODE -ne 0) { throw "The mobile web build failed. See $mobileLog" }
     $mobileProcess = Start-Process node -ArgumentList 'scripts/serve-web.mjs', "$mobilePort" `
       -WorkingDirectory (Join-Path $root 'apps/mobile') -PassThru -NoNewWindow `
@@ -784,7 +784,7 @@ try {
     $d = $detail.Json
     if ($d.code -ne 'FR-001' -or @($d.surveys).Count -ne 1 -or @($d.interviews).Count -ne 1) { return "detail: $($detail.Text)" }
     $entries = @(@($d.interviews)[0].entries)
-    if ($entries.Count -ne 2 -or $entries[1].question -ne 'Who helped you?' -or -not @($entries[1].recordings)[0].uploaded) { return "entries: $($detail.Text)" }
+    if ($entries.Count -ne 2 -or $entries[1].question -ne 'Who helped you?' -or -not @(@($d.interviews)[0].recordings)[0].uploaded) { return "entries: $($detail.Text)" }
     # (Audio comes back as bytes, not text.)
     $play = Invoke-WebRequest -Uri "$script:baseUrl$P/recordings/$recordingId/audio" -Headers @{ Authorization = "Bearer $($admin.accessToken)" } -UseBasicParsing -TimeoutSec 60
     $played = if ($play.Content -is [byte[]]) { [Text.Encoding]::ASCII.GetString($play.Content) } else { [string]$play.Content }
@@ -866,8 +866,8 @@ try {
     if ($list.Status -ne 200 -or $list.Text -notmatch 'FR-001') { return "the participants page: HTTP $($list.Status)" }
     $page = Invoke-Web GET "/projects/$projectA/participants/$participantId" -Cookie $webCookie
     if ($page.Status -ne 200 -or $page.Text -notmatch 'Who helped you\?' -or $page.Text -notmatch 'A cousin') { return "the participant's page: HTTP $($page.Status)" }
-    $fileName = 'FR-001_2026-11-24_interview-1_Q1-followup-1_take-1.m4a'
-    if ($page.Text -notmatch [regex]::Escape($fileName) -or $page.Text -notmatch 'Download all recordings') { return "the page lacks the download links ($fileName)" }
+    $fileName = 'FR-001_2026-11-24_interview-1.m4a'
+    if ($page.Text -notmatch [regex]::Escape($fileName) -or $page.Text -notmatch 'Download the recording') { return "the page lacks the download link ($fileName)" }
     $audio = Invoke-Web GET "/projects/$projectA/recordings/$recordingId/audio" -Cookie $webCookie
     if ($audio.Status -ne 200 -or $audio.Text -ne $audioText) { return "the recording: HTTP $($audio.Status)" }
     $download = Invoke-Web GET "/projects/$projectA/recordings/$recordingId/audio?download=$fileName" -Cookie $webCookie
@@ -911,7 +911,7 @@ FROM people, LATERAL (SELECT CASE WHEN "email" LIKE 'lock%' THEN now() - interva
       Set-TempEnv 'E2E_TRANSCRIPT_PAGE' "/projects/$projectA/participants/$participantId"
       Set-TempEnv 'E2E_TRANSCRIPT_FILE_NAME' 'FR-001_2026-11-24_interview-1_transcript.txt'
       $browserLog = Join-Path $logDir 'browser.log'
-      cmd /c "pnpm --filter @fieldnotes/web exec playwright test --grep-invert `"continuous interview has one player`" --output `"$logDir\playwright`" > `"$browserLog`" 2>&1"
+      cmd /c "pnpm --filter @fieldnotes/web exec playwright test --grep-invert `"(an interview has one player|in several files plays as one)`" --output `"$logDir\playwright`" > `"$browserLog`" 2>&1"
       if ($LASTEXITCODE -ne 0) {
         $tail = (Get-Content $browserLog -Tail 15) -join ' | '
         return "the browser test failed (see $browserLog): $tail"
@@ -944,7 +944,7 @@ FROM people, LATERAL (SELECT CASE WHEN "email" LIKE 'lock%' THEN now() - interva
         $tail = (Get-Content $mobileTestLog -Tail 15) -join ' | '
         return "the mobile browser test failed (see $mobileTestLog): $tail"
       }
-      if (-not (Select-String -Path $mobileTestLog -Pattern '\b4 passed\b' -Quiet) -or (Select-String -Path $mobileTestLog -Pattern '\bskipped\b' -Quiet)) {
+      if (-not (Select-String -Path $mobileTestLog -Pattern '\b8 passed\b' -Quiet) -or (Select-String -Path $mobileTestLog -Pattern '\bskipped\b' -Quiet)) {
         return "the mobile browser tests did not all run (see $mobileTestLog)"
       }
       $true
@@ -972,33 +972,58 @@ FROM people, LATERAL (SELECT CASE WHEN "email" LIKE 'lock%' THEN now() - interva
       $entries = @($shown.entries)
       # Both guide questions and the follow-up are present; the third, unasked question is left out.
       if ($entries.Count -ne 3 -or $entries[2].question -ne 'Who helped you find the work?' -or $entries[2].notes -ne 'Mentioned an uncle') { return "entries: $(ConvertTo-Json $entries -Depth 6 -Compress)" }
-      if (@($shown.recordings).Count -ne 1 -or @($entries | Where-Object { @($_.recordings).Count -gt 0 }).Count -ne 0) { return "expected one interview-level audio file: $(ConvertTo-Json $shown -Depth 6 -Compress)" }
-      if ($entries[0].startMs -ne 0 -or $null -eq $entries[1].startMs -or $null -eq $entries[2].startMs) { return "chapter offsets are missing: $(ConvertTo-Json $entries -Depth 6 -Compress)" }
+      if (@($shown.recordings).Count -ne 1) { return "expected one audio file for the interview: $(ConvertTo-Json $shown -Depth 6 -Compress)" }
+      if ($entries[0].startMs -ne 0 -or $null -eq $entries[1].startMs -or $null -eq $entries[2].startMs) { return "the times of the questions are missing: $(ConvertTo-Json $entries -Depth 6 -Compress)" }
       $recording = @($shown.recordings)[0]
       if (-not $recording -or -not $recording.uploaded) { return "the recording was not uploaded: $(ConvertTo-Json $shown -Depth 6 -Compress)" }
       # Edge's fake microphone produces WebM; real phone recordings use M4A.
       $extension = if ($recording.mimeType -eq 'audio/webm') { 'webm' } else { 'm4a' }
-      if ($recording.fileName -notmatch "^FR-002_\d{4}-\d{2}-\d{2}_interview-1\.$extension`$") { return "unexpected continuous recording name: $($recording.fileName)" }
+      if ($recording.fileName -notmatch "^FR-002_\d{4}-\d{2}-\d{2}_interview-1\.$extension`$") { return "unexpected recording name: $($recording.fileName)" }
       $play = Invoke-Api GET "$P/recordings/$($recording.id)/audio" $null $admin.accessToken
       if ($play.Status -ne 200) { return "playing it: HTTP $($play.Status)" }
       $script:stepNote = "recording: $($recording.mimeType), $($recording.byteSize) bytes, $([math]::Round($recording.durationMs / 1000, 1)) s"
       $true
     }
 
-    Step 'Web: the continuous interview has one player and chapters that seek in its recording' {
-      if ($SkipBrowser) { return $true }
+    Step 'Web: one player per interview, the questions beside it; older interviews in several files play as one' {
       $list = Invoke-Api GET "$P/participants" $null $admin.accessToken
       $fr = @($list.Json) | Where-Object { $_.code -eq 'FR-002' }
       if (-not $fr) { return 'FR-002 is missing' }
+      # An interview as older versions of the app sent it: a file per take, no times. The last file is not sent.
+      $old = @{ id = [guid]::NewGuid().ToString(); projectId = $projectA; code = 'FR-003'; consentDate = '2026-11-25'; recordingConsent = $true; consentNote = $null; createdAt = $collectedAt }
+      $r = Invoke-Api POST '/sync/participants' @{ participants = @($old) } $recorder.accessToken
+      if (@($r.Json.results)[0].status -ne 'created') { return "FR-003: $($r.Text)" }
+      $guide = Invoke-Api GET "$P/forms/$($script:guideFormId)" $null $admin.accessToken
+      $bytes = [Text.Encoding]::ASCII.GetBytes('fake-audio: an older take')
+      $sha = [System.Security.Cryptography.SHA256]::Create()
+      $hash = -join ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+      $takes = @('q1', 'q1', 'q2', 'f1') | ForEach-Object { $n = 0 } { $n++; @{ id = "0000000$n" + [guid]::NewGuid().ToString().Substring(8); entryKey = $_; mimeType = 'audio/mp4'; durationMs = 3000; byteSize = $bytes.Length; sha256 = $hash } }
+      $interview = @{
+        id = [guid]::NewGuid().ToString(); participantId = $old.id; formVersionId = @($guide.Json.versions)[0].id
+        startedAt = '2026-11-25T09:00:00.000Z'; endedAt = '2026-11-25T09:40:00.000Z'
+        entries = @(
+          @{ key = 'q1'; questionId = 'arrival'; parentKey = $null; prompt = $null; notes = '' },
+          @{ key = 'q2'; questionId = 'work'; parentKey = $null; prompt = $null; notes = '' },
+          @{ key = 'f1'; questionId = $null; parentKey = 'q2'; prompt = 'Since when?'; notes = '' }
+        )
+        recordings = @($takes)
+      }
+      $sent = Invoke-Api POST '/sync/interviews' @{ interviews = @($interview) } $recorder.accessToken
+      if (@($sent.Json.results)[0].status -ne 'created') { return "the older interview: $($sent.Text)" }
+      foreach ($take in @($takes)[0..2]) {
+        $put = Invoke-RawPut "/sync/recordings/$($take.id)" $bytes 'audio/mp4' $recorder.accessToken
+        if ($put -ne 200) { return "upload: HTTP $put" }
+      }
       Set-TempEnv 'E2E_BASE_URL' $script:webUrl
-      Set-TempEnv 'E2E_CONTINUOUS_PAGE' "/projects/$projectA/participants/$($fr.id)"
-      $log = Join-Path $logDir 'continuous-recording-browser.log'
-      cmd /c "pnpm --filter @fieldnotes/web exec playwright test e2e/continuous-recording.spec.ts --output `"$logDir\playwright-continuous`" > `"$log`" 2>&1"
+      Set-TempEnv 'E2E_RECORDING_PAGE' "/projects/$projectA/participants/$($fr.id)"
+      Set-TempEnv 'E2E_PARTS_PAGE' "/projects/$projectA/participants/$($old.id)"
+      $log = Join-Path $logDir 'interview-player-browser.log'
+      cmd /c "pnpm --filter @fieldnotes/web exec playwright test e2e/interview-player.spec.ts --output `"$logDir\playwright-player`" > `"$log`" 2>&1"
       if ($LASTEXITCODE -ne 0) {
         $tail = (Get-Content $log -Tail 15) -join ' | '
-        return "the continuous recording browser test failed (see $log): $tail"
+        return "the interview player's browser test failed (see $log): $tail"
       }
-      if (-not (Select-String -Path $log -Pattern '\b1 passed\b' -Quiet) -or (Select-String -Path $log -Pattern '\bskipped\b' -Quiet)) { return "the continuous recording browser test did not run (see $log)" }
+      if (-not (Select-String -Path $log -Pattern '\b2 passed\b' -Quiet) -or (Select-String -Path $log -Pattern '\bskipped\b' -Quiet)) { return "the interview player's browser tests did not run (see $log)" }
       $true
     }
   }

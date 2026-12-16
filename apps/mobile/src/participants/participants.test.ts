@@ -24,16 +24,23 @@ import {
 import {
   addFollowUp,
   addRecording,
-  deleteRecording,
+  captureStarted,
+  captureStopped,
+  deleteRecordings,
   discardRecordedInterview,
   finishRecordedInterview,
   forgetOldRecorded,
+  forgetPieces,
   getRecordedInterview,
+  interruptedInterviews,
+  listPieces,
   listRecordings,
-  markEntryShown,
+  namedFiles,
   pendingRecordings,
   queuedRecordedInterviews,
   recordedSummary,
+  relocateFiles,
+  retryFailedRecordings,
   saveEntries,
   startRecordedInterview,
   type RecordedEntry,
@@ -191,14 +198,15 @@ describe('recorded interviews on the phone', () => {
     const interview = await startRecordedInterview(ctx.db, { userId: TAIWO, participantId: participant.id, guide: ctx.guide, newId: randomUUID, now: new Date('2026-09-30T10:00:00Z') });
     const take = (entryKey: string, bytes = 1000) =>
       addRecording(ctx.db, {
+        id: randomUUID(),
         interviewId: interview.id,
         entryKey,
+        startMs: null,
         uri: `file:///recordings/${randomUUID()}.m4a`,
         mimeType: 'audio/mp4',
         durationMs: 61_500.4,
         byteSize: bytes,
         sha256: 'a'.repeat(64),
-        newId: randomUUID,
       });
     return { ...ctx, participant, interview, take };
   }
@@ -220,21 +228,62 @@ describe('recorded interviews on the phone', () => {
     expect(entries[1]).toEqual({ key: 'f1', questionId: null, parentKey: 'a', prompt: 'Who helped?', notes: '', startMs: null });
   });
 
-  it('stores the first time each entry was reached in the continuous recording', async () => {
+  it('what only this phone needs (ticks) is not sent; the times are', async () => {
     const { db, interview } = await started();
     const [first, second] = interview.entries;
-    expect(await markEntryShown(db, interview.id, first!.key, 0)).toBe(true);
-    expect(await markEntryShown(db, interview.id, first!.key, 50)).toBe(false);
-    const followUp = addFollowUp((await getRecordedInterview(db, interview.id))!.entries, first!.key, 'Who helped?', 'f-1');
-    expect(await saveEntries(db, interview.id, followUp)).toBe(true);
-    expect(await markEntryShown(db, interview.id, 'f-1', 245_000)).toBe(true);
-    expect(await markEntryShown(db, interview.id, second!.key, 310_000)).toBe(true);
-    expect(await finishRecordedInterview(db, interview.id)).toBe(true);
-    expect((await queuedRecordedInterviews(db, TAIWO))[0]?.entries.map(({ key, startMs }) => ({ key, startMs }))).toEqual([
-      { key: first!.key, startMs: 0 },
-      { key: 'f-1', startMs: 245_000 },
-      { key: second!.key, startMs: 310_000 },
+    await saveEntries(db, interview.id, [{ ...first!, startMs: 0, auto: true }, { ...second!, done: true }, interview.entries[2]!]);
+    expect(await finishRecordedInterview(db, interview.id)).toBe('finished');
+    const [queued] = await queuedRecordedInterviews(db, TAIWO);
+    // The third was never reached; the second was ticked, so it was asked.
+    expect(queued?.entries).toEqual([
+      { key: first!.key, questionId: 'arrival', parentKey: null, prompt: null, notes: '', startMs: 0 },
+      { key: second!.key, questionId: 'first_job', parentKey: null, prompt: null, notes: '' },
     ]);
+    expect(syncInterviewItemSchema.safeParse(queued).success).toBe(true);
+  });
+
+  it('can not be finished while the recording is not stopped', async () => {
+    const { db, interview } = await started();
+    await saveEntries(db, interview.id, interview.entries.map((e) => ({ ...e, done: true })));
+    await captureStarted(db, interview.id, { number: 1, uri: 'file:///Audio/1.aac' });
+    expect(await finishRecordedInterview(db, interview.id)).toBe('recording');
+    expect((await getRecordedInterview(db, interview.id))?.status).toBe('recording');
+    expect(await interruptedInterviews(db, TAIWO)).toEqual([{ id: interview.id, guideTitle: interview.guideTitle, participantCode: 'TO-001' }]);
+    expect(await interruptedInterviews(db, SADE)).toEqual([]);
+    await captureStopped(db, interview.id);
+    expect(await finishRecordedInterview(db, interview.id)).toBe('finished');
+    // Its raw pieces can go now; those of an unfinished interview never.
+    // One whose sound is in no finished recording stays.
+    expect(await forgetPieces(db)).toEqual([]);
+    await db.runAsync('UPDATE recording_pieces SET saved = 1');
+    expect(await forgetPieces(db)).toEqual(['file:///Audio/1.aac']);
+    expect(await forgetPieces(db)).toEqual([]);
+  });
+
+  it('deleting the recording keeps the notes and ticks, not the times', async () => {
+    const { db, interview, take } = await started();
+    const [first] = interview.entries;
+    await saveEntries(db, interview.id, interview.entries.map((e) => (e.key === first!.key ? { ...e, notes: 'Smiled', done: true, startMs: 4000 } : e)));
+    const t = await take(first!.key);
+    await captureStarted(db, interview.id, { number: 1, uri: 'file:///Audio/1.aac' });
+    expect(await deleteRecordings(db, interview.id)).toEqual([t.uri, 'file:///Audio/1.aac']);
+    const now = await getRecordedInterview(db, interview.id);
+    expect(now).toMatchObject({ capture: 'idle', status: 'recording' });
+    expect(now!.entries[0]).toMatchObject({ notes: 'Smiled', done: true, startMs: null });
+    expect(await listRecordings(db, interview.id)).toEqual([]);
+    expect(await listPieces(db, interview.id)).toEqual([]);
+  });
+
+  it('a recording in several files says where each begins; a single one does not (older servers refuse it)', async () => {
+    const { db, interview } = await started();
+    const file = (startMs: number) => ({ id: randomUUID(), interviewId: interview.id, entryKey: interview.entries[0]!.key, uri: `file:///${startMs}.m4a`, mimeType: 'audio/mp4', durationMs: 5_400_000, byteSize: 10, sha256: 'a'.repeat(64), startMs });
+    await addRecording(db, file(0));
+    await finishRecordedInterview(db, interview.id);
+    expect((await queuedRecordedInterviews(db, TAIWO))[0]!.recordings[0]).not.toHaveProperty('startMs');
+    await addRecording(db, file(5_400_000));
+    const [queued] = await queuedRecordedInterviews(db, TAIWO);
+    expect(queued!.recordings.map((r) => r.startMs)).toEqual([0, 5_400_000]);
+    expect(syncInterviewItemSchema.safeParse(queued).success).toBe(true);
   });
 
   it('finishing leaves out questions not asked, and the result is what the server accepts', async () => {
@@ -244,17 +293,16 @@ describe('recorded interviews on the phone', () => {
     entries = addFollowUp(entries, arrival!.key, 'Who helped you?', 'f-1');
     expect(await saveEntries(db, interview.id, entries)).toBe(true);
     await take('f-1');
-    const thrownAway = await take(arrival!.key);
-    expect(await deleteRecording(db, thrownAway.id)).toBe(true);
 
-    expect(await finishRecordedInterview(db, interview.id, new Date('2026-11-24T10:00:00Z'))).toBe(true);
+    expect(await finishRecordedInterview(db, interview.id, new Date('2026-11-24T10:00:00Z'))).toBe('finished');
     const done = await getRecordedInterview(db, interview.id);
     // "arrival" stays (its follow-up was asked); "now" was never asked.
     expect(done?.entries.map((e) => e.key)).toEqual([arrival!.key, 'f-1', firstJob!.key]);
     expect(done?.status).toBe('queued');
     // No more changes once finished.
     expect(await saveEntries(db, interview.id, [])).toBe(false);
-    expect(await deleteRecording(db, (await listRecordings(db, interview.id))[0]!.id)).toBe(false);
+    expect(await deleteRecordings(db, interview.id)).toEqual([]);
+    expect(await listRecordings(db, interview.id)).toHaveLength(1);
 
     const [queued] = await queuedRecordedInterviews(db, TAIWO);
     const check = syncInterviewItemSchema.safeParse(queued);
@@ -271,9 +319,11 @@ describe('recorded interviews on the phone', () => {
 
   it('nothing asked: nothing to finish; discarding removes it and returns the files to delete', async () => {
     const { db, interview, take } = await started();
-    expect(await finishRecordedInterview(db, interview.id)).toBe(false);
+    expect(await finishRecordedInterview(db, interview.id)).toBe('empty');
     const t = await take(interview.entries[0]!.key);
-    expect((await discardRecordedInterview(db, interview.id)).map((r) => r.uri)).toEqual([t.uri]);
+    await captureStarted(db, interview.id, { number: 1, uri: 'file:///Audio/1.aac' });
+    expect(await discardRecordedInterview(db, interview.id)).toEqual([t.uri, 'file:///Audio/1.aac']);
+    expect(await listPieces(db, interview.id)).toEqual([]);
     expect(await getRecordedInterview(db, interview.id)).toBeNull();
     expect(await listRecordings(db, interview.id)).toEqual([]);
   });
@@ -286,28 +336,55 @@ describe('recorded interviews on the phone', () => {
     const refused = await take(key);
     await finishRecordedInterview(db, interview.id);
 
-    // Before the details are sent, no audio goes.
+    // Before the details are sent, no audio goes (but it counts as waiting).
+    expect(await recordedSummary(db, TAIWO)).toMatchObject({ waiting: 1, audioWaiting: 3 });
     expect(await pendingRecordings(db, TAIWO)).toEqual([]);
     expect(await uploadRecordedInterviews(db, TAIWO, async (items) => accepted(items))).toEqual({ sent: 1, rejected: 0, sessionEnded: false });
     expect(await recordedSummary(db, TAIWO)).toMatchObject({ waiting: 0, audioWaiting: 3 });
 
     const put: string[] = [];
-    const result = await uploadRecordingFiles(
-      db,
-      TAIWO,
-      async (uri) => {
-        if (uri === gone.uri) throw new Error('missing');
-        return new Uint8Array([1, 2, 3]);
-      },
-      async (id) => {
-        put.push(id);
-        return id === refused.id ? 'rejected' : 'uploaded';
-      },
-    );
+    const result = await uploadRecordingFiles(db, TAIWO, async ({ id }) => {
+      put.push(id);
+      return id === gone.id ? 'gone' : id === refused.id ? 'rejected' : 'uploaded';
+    });
     expect(result).toEqual({ sent: 1, rejected: 2, sessionEnded: false });
-    expect(put).toEqual([ok.id, refused.id]);
+    expect(put).toEqual([ok.id, gone.id, refused.id]);
     expect((await listRecordings(db, interview.id)).map((r) => r.status)).toEqual(['uploaded', 'failed', 'failed']);
-    expect((await recordedSummary(db, TAIWO)).audioWaiting).toBe(0);
+    expect(await recordedSummary(db, TAIWO)).toMatchObject({ audioWaiting: 0, audioFailed: 2 });
+    // "Send now" tries those once more (never another account's).
+    await retryFailedRecordings(db, SADE);
+    expect((await recordedSummary(db, TAIWO)).audioFailed).toBe(2);
+    await retryFailedRecordings(db, TAIWO);
+    expect(await recordedSummary(db, TAIWO)).toMatchObject({ audioWaiting: 2, audioFailed: 0 });
+  });
+
+  it('a file that does not get through goes last next time, so it holds up nothing', async () => {
+    const { db, interview, take } = await started();
+    const big = await take(interview.entries[0]!.key);
+    const small = await take(interview.entries[0]!.key);
+    await finishRecordedInterview(db, interview.id);
+    await uploadRecordedInterviews(db, TAIWO, async (items) => accepted(items));
+    const late = new Set<string>();
+    const tried: string[] = [];
+    const send = async ({ id }: { id: string }) => {
+      tried.push(id);
+      if (id === big.id) throw new OfflineError('http://x', new Error('HTTP 408'));
+      return 'uploaded' as const;
+    };
+    await expect(uploadRecordingFiles(db, TAIWO, send, late)).rejects.toThrow(OfflineError);
+    await expect(uploadRecordingFiles(db, TAIWO, send, late)).rejects.toThrow(OfflineError);
+    expect(tried).toEqual([big.id, small.id, big.id]);
+    expect((await pendingRecordings(db, TAIWO)).map((r) => r.id)).toEqual([big.id]);
+  });
+
+  it('knows which sound files belong to an interview, also after the folder moved', async () => {
+    const { db, interview } = await started();
+    await captureStarted(db, interview.id, { number: 1, uri: 'file:///old/Documents/Audio/a.aac' });
+    expect([...(await namedFiles(db))]).toEqual(['a.aac']);
+    await relocateFiles(db, 'file:///new/Documents');
+    expect((await listPieces(db, interview.id))[0]!.uri).toBe('file:///new/Documents/Audio/a.aac');
+    await relocateFiles(db, 'file:///new/Documents/');
+    expect((await listPieces(db, interview.id))[0]!.uri).toBe('file:///new/Documents/Audio/a.aac');
   });
 
   it('a lost session stops the audio uploads, leaving the rest for later', async () => {
@@ -315,7 +392,7 @@ describe('recorded interviews on the phone', () => {
     await take(interview.entries[0]!.key);
     await finishRecordedInterview(db, interview.id);
     await uploadRecordedInterviews(db, TAIWO, async (items) => accepted(items));
-    expect(await uploadRecordingFiles(db, TAIWO, async () => new Uint8Array([1]), async () => null)).toEqual({ sent: 0, rejected: 0, sessionEnded: true });
+    expect(await uploadRecordingFiles(db, TAIWO, async () => null)).toEqual({ sent: 0, rejected: 0, sessionEnded: true });
     expect(await pendingRecordings(db, TAIWO)).toHaveLength(1);
   });
 
@@ -326,7 +403,7 @@ describe('recorded interviews on the phone', () => {
     await uploadRecordedInterviews(db, TAIWO, async (items) => accepted(items));
     // Not while the audio is still waiting.
     expect(await forgetOldRecorded(db, new Date('2026-11-24T10:00:00Z'))).toEqual([]);
-    await uploadRecordingFiles(db, TAIWO, async () => new Uint8Array([1]), async () => 'uploaded');
+    await uploadRecordingFiles(db, TAIWO, async () => 'uploaded');
     // Not too soon.
     expect(await forgetOldRecorded(db, new Date('2026-10-15T10:00:00Z'))).toEqual([]);
     expect(await forgetOldRecorded(db, new Date('2026-11-24T10:00:00Z'))).toEqual([t.uri]);

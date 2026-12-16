@@ -194,6 +194,13 @@ const mutations = [
   ["undo keeps links made by a thief in a lead's account", "src/email-change/email-change.service.ts", "        await tx.passwordResetToken.deleteMany({ where: { createdById: change.userId, usedAt: null } });\n", "",["test/email-change.e2e.test.ts"]],
   ["the previous address is not told about a lock", "src/email-change/email-change.service.ts", ".addEmailChange(changeId, 'locked')", ".addEmailChange(changeId, 'undone')",["test/email-change.e2e.test.ts"]],
   ["a repeated job switches off the undo link already sent", "../worker/src/jobs/email.ts", " || change.undoEmailSentAt) return null;", ") return null;",["../worker/test/email-change.test.ts"]],
+  // Phase 11: audio uploads.
+  ['recordings: a changed file is accepted', 'src/participants/participants.service.ts', "if (size !== recording.byteSize || hash.digest('hex') !== recording.sha256) {", 'if (size !== recording.byteSize) {', ['test/participants.e2e.test.ts']],
+  ['recordings: no limit on uploads at the same time', 'src/participants/participants.service.ts', '.length >= MAX_UPLOADS_AT_ONCE) {', '.length < 0) {', ['test/participants.e2e.test.ts']],
+  ['recordings: a hanging upload is not replaced by the next try', 'src/participants/participants.service.ts', '    this.uploads.get(id)?.stop.abort();\n', '', ['test/participants.e2e.test.ts']],
+  ['recordings: cleaning up removes files that are still arriving', 'src/participants/participants.service.ts', 'if (!info || now - info.mtimeMs < ABANDONED_AFTER_MS) continue;', 'if (!info) continue;', ['test/participants.e2e.test.ts']],
+  ['slow requests: everything may take an hour', 'src/slow-requests.ts', '    if (!isAudioUpload(req)) cutOffAfter(usualLimitMs);\n', '', ['test/slow-requests.e2e.test.ts']],
+  ['slow requests: a refused upload keeps its connection', 'src/slow-requests.ts', '      if (!req.complete) cutOffAfter(afterAnswerMs);\n', '', ['test/slow-requests.e2e.test.ts']],
   ['migration: a deactivated admin can become platform owner', '../../packages/db/prisma/migrations/20261124180000_projects/migration.sql', 'ORDER BY u."isActive" DESC, u."createdAt", u."id"', 'ORDER BY u."createdAt", u."id"', ['test/projects-migration.e2e.test.ts']],
 ];
 

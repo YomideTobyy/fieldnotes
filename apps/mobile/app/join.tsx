@@ -1,12 +1,12 @@
-import { Redirect, router } from 'expo-router';
+import { Redirect } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Text } from 'react-native';
 import { useSession, useSessionState } from '../src/auth/session-context';
 import { useForms } from '../src/forms/forms-context';
-import { Field, ProblemBox, type Problem } from '../src/ui/field';
-import { usePalette, useStyles } from '../src/ui/theme';
 import { t } from '../src/i18n';
+import { Field, ProblemBox, type Problem } from '../src/ui/field';
+import { Button, Empty, goBack, Screen } from '../src/ui/kit';
+import { useStyles } from '../src/ui/theme';
 
 /**
  * Join a project with the code its research lead gives out (on the Team page
@@ -18,77 +18,50 @@ export default function JoinProject() {
   const state = useSessionState();
   const { update } = useForms();
   const styles = useStyles();
-  const palette = usePalette();
   const [code, setCode] = useState('');
   const [problem, setProblem] = useState<Problem | null>(null);
-  const [joined, setJoined] = useState<string | null>(null);
+  const [joined, setJoined] = useState<{ name: string; role: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   if (state.status === 'signed_out') return <Redirect href="/sign-in" />;
-
-  const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
   async function submit() {
     setBusy(true);
     setProblem(null);
     const result = await session.joinProject(code);
     if (result.ok) {
-      setJoined(t('join.projectAs', { projectName: result.project.name, role: t(result.project.role === 'OWNER' ? 'labels.asResearchLead' : 'labels.asFieldWorker') }));
       await update(); // its forms, now
+      setJoined({ name: result.project.name, role: t(result.project.role === 'OWNER' ? 'labels.asResearchLead' : 'labels.asFieldWorker') });
     } else {
       setProblem({ title: result.title, detail: result.detail });
     }
     setBusy(false);
   }
 
+  if (joined) {
+    return (
+      <Screen title={t('join.joinProject')} back={() => goBack()}>
+        <Empty icon="check-circle" title={t('join.joined', { project: joined.name })} text={t('join.joinedText', { role: joined.role })} testID="join-done">
+          <Button label={t('join.done')} onPress={() => goBack()} />
+        </Empty>
+      </Screen>
+    );
+  }
   return (
-    <SafeAreaView style={styles.screen}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Pressable accessibilityRole="link" accessibilityLabel={t('join.backHome')} onPress={back}>
-            <Text style={styles.link}>{t('join.home')}</Text>
-          </Pressable>
-          <Text style={styles.title} accessibilityRole="header">
-            {t('join.joinProject')}
-          </Text>
-          <Text style={styles.muted}>
-            {t('join.typeJoinCodeYourResearch')}
-          </Text>
-
-          {problem && <ProblemBox problem={problem} testID="join-error" />}
-          {joined && (
-            <View style={styles.note} testID="join-done">
-              <Text style={styles.noteText}>{t('join.youJoinedJoinedItsForms', { joined })}</Text>
-            </View>
-          )}
-
-          <Field
-            id="code"
-            label={t('join.joinCode')}
-            value={code}
-            onChangeText={setCode}
-            placeholder={t('join.eGK7mpQ2xr')}
-            autoCapitalize="characters"
-            autoCorrect={false}
-            onSubmitEditing={submit}
-          />
-          <Pressable
-            style={styles.button}
-            onPress={submit}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel={t('join.join')}
-            accessibilityState={{ busy, disabled: busy }}
-          >
-            {busy ? <ActivityIndicator color={palette.accentText} /> : <Text style={styles.buttonText}>{t('join.join')}</Text>}
-          </Pressable>
-          {joined && (
-            <Pressable style={styles.secondaryButton} onPress={back} accessibilityRole="button" accessibilityLabel={t('join.done')}>
-              <Text style={styles.secondaryButtonText}>{t('join.done')}</Text>
-            </Pressable>
-          )}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+    <Screen title={t('join.joinProject')} back={() => goBack()}>
+      <Text style={styles.muted}>{t('join.intro')}</Text>
+      <Field
+        id="code"
+        label={t('join.joinCode')}
+        value={code}
+        onChangeText={setCode}
+        placeholder={t('join.eGK7mpQ2xr')}
+        autoCapitalize="characters"
+        autoCorrect={false}
+        onSubmitEditing={() => void submit()}
+      />
+      {problem && <ProblemBox problem={problem} testID="join-error" />}
+      <Button label={t('join.join')} onPress={() => void submit()} busy={busy} />
+    </Screen>
   );
 }

@@ -1,38 +1,11 @@
 import { TEXT_SCALE } from '@fieldnotes/shared';
 import { StyleSheet, useColorScheme } from 'react-native';
 import { usePreferences } from '../preferences/use-preferences';
+import { palettes, radius, space, TAP, type Palette } from './tokens';
 
-// Colours for light and dark mode, and shared styles. The person's preferences
-// decide: light, dark or the phone's setting, and how big text is.
-
-const palettes = {
-  light: {
-    bg: '#f6f7f5',
-    surface: '#ffffff',
-    text: '#1d2420',
-    muted: '#5d6862',
-    border: '#d5dad6',
-    accent: '#2f6b4f',
-    accentText: '#ffffff',
-    accentSoft: '#e3efe8',
-    danger: '#8a2323',
-    dangerBg: '#fbeaea',
-  },
-  dark: {
-    bg: '#141816',
-    surface: '#1c211e',
-    text: '#e7ebe8',
-    muted: '#9aa69f',
-    border: '#2f3632',
-    accent: '#6fbf95',
-    accentText: '#0f1a14',
-    accentSoft: '#1f3329',
-    danger: '#f3b5b5',
-    dangerBg: '#3a1d1d',
-  },
-};
-
-export type Palette = (typeof palettes)['light'];
+// Colours for light and dark mode, and shared styles (see DESIGN.md). The
+// person's preferences decide: light, dark or the phone's setting, and how big
+// text is.
 
 /** Dark or light: the person's choice, or the phone's setting. */
 export function useIsDark(): boolean {
@@ -49,69 +22,109 @@ export function useStyles() {
   const c = usePalette();
   const scale = TEXT_SCALE[usePreferences().textSize];
   const size = (points: number) => Math.round(points * scale);
+  const type = (points: number) => ({ fontSize: size(points), lineHeight: Math.round(size(points) * 1.4) });
   return StyleSheet.create({
+    // --- Screens ---
     screen: { flex: 1, backgroundColor: c.bg },
-    content: { padding: 20, gap: 12, maxWidth: 520, width: '100%', alignSelf: 'center' },
-    title: { fontSize: size(26), fontWeight: '700', color: c.text },
-    text: { fontSize: size(16), color: c.text },
-    muted: { fontSize: size(15), color: c.muted },
-    label: { fontSize: size(15), fontWeight: '600', color: c.text, marginTop: 8 },
+    content: { padding: space.l, paddingBottom: space.xxl, gap: space.m, maxWidth: 560, width: '100%', alignSelf: 'center', flexGrow: 1 },
+    footer: { paddingHorizontal: space.l, paddingVertical: space.m, backgroundColor: c.bg, borderTopWidth: 1, borderTopColor: c.border },
+    footerInner: { maxWidth: 560 - 2 * space.l, width: '100%', alignSelf: 'center' },
+    center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.m, padding: space.xl },
+    empty: { alignItems: 'center', gap: space.m, paddingHorizontal: space.l, paddingVertical: space.xxl },
+    header: { flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: space.s, gap: space.xs, maxWidth: 560, width: '100%', alignSelf: 'center' },
+    headerTitles: { flex: 1, paddingHorizontal: space.s },
+
+    // --- Text ---
+    title: { ...type(24), lineHeight: Math.round(size(24) * 1.35), fontWeight: '700', color: c.text },
+    headerTitle: { ...type(20), lineHeight: Math.round(size(20) * 1.35), fontWeight: '700', color: c.text },
+    sectionTitle: { ...type(18), fontWeight: '700', color: c.text, marginTop: space.m },
+    text: { ...type(16), color: c.text },
+    strong: { ...type(16), fontWeight: '600', color: c.text },
+    muted: { ...type(14), color: c.muted },
+    label: { ...type(16), fontWeight: '600', color: c.text },
+    warning: { ...type(14), color: c.danger },
+    clock: { fontSize: size(36), lineHeight: size(44), fontWeight: '700', color: c.text, fontVariant: ['tabular-nums'] },
+    code: { fontSize: size(32), lineHeight: size(40), fontWeight: '700', color: c.text },
+
+    // --- Cards and rows ---
+    card: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: radius, padding: space.l, gap: space.s },
+    list: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: radius, overflow: 'hidden' },
+    listRow: { flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 56, paddingVertical: space.m, paddingHorizontal: space.l },
+    listRowBorder: { borderTopWidth: 1, borderTopColor: c.border },
+    row: { flexDirection: 'row', gap: space.s, flexWrap: 'wrap', alignItems: 'center' },
+    badge: { borderRadius: 999, paddingHorizontal: space.s, paddingVertical: 2 },
+    badgeText: { ...type(14), fontWeight: '600' },
+
+    // --- Buttons ---
+    button: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: space.s,
+      minHeight: 52,
+      borderRadius: radius,
+      borderWidth: 1,
+      borderColor: 'transparent',
+      paddingHorizontal: space.l,
+      paddingVertical: space.s,
+    },
+    buttonText: { ...type(16), fontWeight: '700', textAlign: 'center', flexShrink: 1 },
+    iconButton: { width: TAP, height: TAP, borderRadius: TAP / 2, alignItems: 'center', justifyContent: 'center' },
+
+    // --- Boxes to fill in ---
     input: {
       borderWidth: 1,
-      borderColor: c.border,
+      borderColor: c.line,
       backgroundColor: c.surface,
       color: c.text,
-      borderRadius: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 12,
+      borderRadius: radius,
+      minHeight: TAP,
+      paddingHorizontal: space.m,
+      paddingVertical: space.m,
       fontSize: size(16),
     },
-    button: {
-      backgroundColor: c.accent,
-      borderRadius: 8,
-      paddingVertical: 14,
-      alignItems: 'center',
-      marginTop: 12,
-    },
-    buttonText: { color: c.accentText, fontSize: size(16), fontWeight: '700' },
-    secondaryButton: {
-      borderWidth: 1,
-      borderColor: c.accent,
-      borderRadius: 8,
-      paddingVertical: 12,
-      alignItems: 'center',
-      marginTop: 12,
-    },
-    secondaryButtonText: { color: c.accent, fontSize: size(16), fontWeight: '600' },
-    error: { backgroundColor: c.dangerBg, color: c.danger, padding: 12, borderRadius: 8, fontSize: size(15) },
-    errorBox: { backgroundColor: c.dangerBg, padding: 12, borderRadius: 8, gap: 4, borderLeftWidth: 4, borderLeftColor: c.danger },
-    errorTitle: { color: c.danger, fontSize: size(16), fontWeight: '700' },
-    errorText: { color: c.danger, fontSize: size(15) },
-    card: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 16, gap: 6 },
-    cardTitle: { fontSize: size(17), fontWeight: '600', color: c.text },
-    warning: { fontSize: size(15), color: c.danger },
-    link: { fontSize: size(16), color: c.accent, fontWeight: '600', paddingVertical: 6 },
-    sectionTitle: { fontSize: size(18), fontWeight: '700', color: c.text, marginTop: 16 },
-    row: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', alignItems: 'center' },
-    // A choice in a question: a row you tap; selected ones are filled in.
+    // A choice: a row you tap; chosen ones are filled in.
     option: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
+      gap: space.m,
+      minHeight: TAP,
       borderWidth: 1,
-      borderColor: c.border,
+      borderColor: c.line,
       backgroundColor: c.surface,
-      borderRadius: 8,
-      paddingVertical: 12,
-      paddingHorizontal: 12,
+      borderRadius: radius,
+      paddingVertical: space.s,
+      paddingHorizontal: space.m,
     },
     optionSelected: { borderColor: c.accent, backgroundColor: c.accentSoft },
-    optionMark: { width: 22, height: 22, borderWidth: 2, borderColor: c.accent, alignItems: 'center', justifyContent: 'center' },
-    optionMarkText: { color: c.accent, fontWeight: '700', fontSize: size(14) },
-    optionText: { fontSize: size(16), color: c.text, flexShrink: 1 },
-    questionCard: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 16, gap: 10 },
-    questionCardError: { borderColor: c.danger, borderWidth: 2 },
-    note: { backgroundColor: c.accentSoft, padding: 12, borderRadius: 8, gap: 4 },
-    noteText: { color: c.text, fontSize: size(15) },
+    optionMark: { width: 24, height: 24, borderWidth: 2, borderColor: c.accent, alignItems: 'center', justifyContent: 'center' },
+    optionText: { ...type(16), color: c.text, flexShrink: 1 },
+
+    // --- Messages ---
+    banner: { flexDirection: 'row', gap: space.m, borderRadius: radius, padding: space.m, alignItems: 'flex-start' },
+    bannerTitle: { ...type(16), fontWeight: '700' },
+    bannerText: { ...type(14) },
+
+    // --- Sheets (from the bottom) ---
+    sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.5)', justifyContent: 'flex-end' },
+    sheet: {
+      backgroundColor: c.surface,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      padding: space.xl,
+      gap: space.m,
+      maxWidth: 560,
+      width: '100%',
+      maxHeight: '85%',
+      alignSelf: 'center',
+    },
+
+    // --- The interview ---
+    recordingBar: { borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, borderRadius: radius, padding: space.m, gap: space.s },
+    recordingBarLive: { borderColor: c.record, borderWidth: 2 },
+    question: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: radius, padding: space.m, gap: space.s },
+    questionCurrent: { borderColor: c.accent, borderWidth: 2 },
+    questionProblem: { borderColor: c.danger, borderWidth: 2 },
+    followUp: { borderLeftWidth: 3, borderLeftColor: c.accentSoft, paddingLeft: space.m, gap: space.s, marginTop: space.s },
   });
 }

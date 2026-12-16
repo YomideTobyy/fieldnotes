@@ -123,8 +123,12 @@ export interface Session {
    * (`call` returns null), refreshes once and tries again; if the session has
    * ended, the phone is signed out and this returns null. Throws OfflineError
    * when offline.
+   *
+   * `forUser`: only with this account's sign-in. If another account has signed
+   * in since, nothing is called and this returns null, so one person's work
+   * never goes out under another's name, or to another server.
    */
-  authorized<T>(call: (api: ApiClient, accessToken: string) => Promise<T | null>): Promise<T | null>;
+  authorized<T>(call: (api: ApiClient, accessToken: string) => Promise<T | null>, forUser?: string): Promise<T | null>;
   signOut(): Promise<void>;
 }
 
@@ -314,9 +318,11 @@ export function createSession(deps: {
 
     accessToken,
 
-    async authorized(call) {
+    async authorized(call, forUser) {
+      const someoneElse = () => forUser !== undefined && (stored as Stored | null)?.user.id !== forUser;
+      if (someoneElse()) return null;
       const first = await accessToken();
-      if (!first || !stored) return null;
+      if (!first || !stored || someoneElse()) return null;
       const api = deps.apiFor(stored.serverUrl);
       const result = await call(api, first);
       if (result !== null) return result;
@@ -325,7 +331,7 @@ export function createSession(deps: {
       const current = stored as Stored | null;
       if (!current || current.accessToken !== first) return null;
       const second = await refreshOnce(current);
-      return second ? call(api, second) : null;
+      return second && !someoneElse() ? call(api, second) : null;
     },
 
     async signOut() {

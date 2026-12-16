@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { Env } from './config/env.js';
+import { limitSlowRequests } from './slow-requests.js';
 
 /** Largest JSON request body accepted. Bigger requests get 413 Payload Too Large. */
 export const JSON_BODY_LIMIT = '1mb';
@@ -11,6 +12,9 @@ export const JSON_BODY_LIMIT = '1mb';
  */
 export function configureApp(app: NestExpressApplication) {
   const config = app.get<ConfigService<Env, true>>(ConfigService);
+
+  // First of all, before anything reads a request.
+  app.use(limitSlowRequests());
 
   // Express's default limit is 100 kB, which a form with long choice lists
   // (e.g. every district in a country) can exceed. The form schema has its own

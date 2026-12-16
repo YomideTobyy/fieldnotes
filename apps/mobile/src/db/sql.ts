@@ -150,6 +150,21 @@ const MIGRATIONS: string[] = [
   CREATE INDEX recordings_by_interview ON recordings (interview_id);
   DELETE FROM meta WHERE key IN ('forms_since', 'forms_synced_at');
   `,
+  // 5: one recording per interview (Phase 11). "capture" says whether the
+  // recorder is running; if the app starts and finds 'recording' there, the
+  // recording was cut off. The pieces are the files the phone writes while
+  // recording (src/recording/adts.ts); "recordings" holds the finished ones.
+  `
+  ALTER TABLE recorded_interviews ADD COLUMN capture TEXT NOT NULL DEFAULT 'idle';
+  ALTER TABLE recordings ADD COLUMN start_ms INTEGER;  -- where the file begins; NULL: from an older app
+  CREATE TABLE recording_pieces (
+    interview_id TEXT NOT NULL,
+    number       INTEGER NOT NULL,
+    uri          TEXT NOT NULL,
+    saved        INTEGER NOT NULL DEFAULT 0,  -- 1: its sound is in a finished recording
+    PRIMARY KEY (interview_id, number)
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

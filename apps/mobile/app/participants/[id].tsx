@@ -1,8 +1,7 @@
 import * as Crypto from 'expo-crypto';
-import { Link, Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Text, View } from 'react-native';
 import { useSessionState } from '../../src/auth/session-context';
 import { getVersion, type LocalForm } from '../../src/forms/form-store';
 import { useDb, useForms } from '../../src/forms/forms-context';
@@ -11,7 +10,9 @@ import { useInterviews } from '../../src/interviews/interviews-context';
 import { getParticipant, type Participant } from '../../src/participants/participant-store';
 import { listRecordedInterviews, startRecordedInterview, type RecordedInterview } from '../../src/participants/recorded-interview-store';
 import { ProblemBox } from '../../src/ui/field';
+import { Badge, Button, Empty, goBack, Icon, List, ListRow, LoadingScreen, Screen, type Tone } from '../../src/ui/kit';
 import { usePalette, useStyles } from '../../src/ui/theme';
+import { space } from '../../src/ui/tokens';
 import { t } from '../../src/i18n';
 import { PARTICIPANT_STATUS, RECORDED_STATUS, SURVEY_STATUS } from '../../src/i18n/labels';
 
@@ -23,7 +24,6 @@ export default function ParticipantScreen() {
   const { forms } = useForms();
   const interviews = useInterviews();
   const styles = useStyles();
-  const palette = usePalette();
   const [participant, setParticipant] = useState<Participant | null | undefined>(undefined);
   const [surveys, setSurveys] = useState<Interview[]>([]);
   const [recorded, setRecorded] = useState<RecordedInterview[]>([]);
@@ -40,15 +40,17 @@ export default function ParticipantScreen() {
   );
 
   if (state.status === 'signed_out') return <Redirect href="/sign-in" />;
-  if (participant === undefined || state.status !== 'signed_in') {
+  const back = () => goBack('/participants');
+  if (participant === undefined || state.status !== 'signed_in') return <LoadingScreen title={t('participant.title')} back={back} />;
+  if (!participant) {
     return (
-      <View style={[styles.screen, { justifyContent: 'center' }]}>
-        <ActivityIndicator color={palette.accent} />
-      </View>
+      <Screen title={t('participant.title')} back={back}>
+        <Empty icon="person" title={t('participant.gone')} text={t('participant.goneText')} />
+      </Screen>
     );
   }
 
-  const own = participant ? forms.filter((f) => f.projectId === participant.projectId) : [];
+  const own = forms.filter((f) => f.projectId === participant.projectId);
   const surveyForms = own.filter((f) => f.kind === 'SURVEY');
   const guides = own.filter((f) => f.kind === 'INTERVIEW_GUIDE');
 
@@ -81,97 +83,111 @@ export default function ParticipantScreen() {
     setStarting(null);
   }
 
+  const open = recorded.find((r) => r.status === 'recording');
+  const started = [
+    ...recorded.map((r) => ({ key: r.id, kind: 'interview' as const, title: r.guideTitle, startedAt: r.startedAt, label: t(RECORDED_STATUS[r.status]), tone: TONE[r.status] })),
+    ...surveys.map((s) => ({ key: s.id, kind: 'survey' as const, title: s.formTitle, startedAt: s.startedAt, label: t(SURVEY_STATUS[s.status]), tone: TONE[s.status] })),
+  ].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+
   return (
-    <SafeAreaView style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Pressable accessibilityRole="link" accessibilityLabel={t('participant.back')} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
-          <Text style={styles.link}>{t('participant.back2')}</Text>
-        </Pressable>
-        {!participant ? (
-          <Text style={styles.text}>{t('participant.thisParticipantNotPhone')}</Text>
-        ) : (
-          <>
-            <Text style={styles.title} accessibilityRole="header" testID="participant-code">
-              {participant.code}
-            </Text>
-            <View style={styles.card}>
-              <Text style={styles.text}>{t('participant.consentGivenConsentdate', { consentDate: t.day(participant.consentDate) })}</Text>
-              <Text style={styles.text}>
-                {participant.recordingConsent ? t('participant.agreedBeAudioRecorded') : t('participant.didNotAgreeBeRecorded')}
-              </Text>
-              {participant.consentNote ? <Text style={styles.muted}>{participant.consentNote}</Text> : null}
-              <Text style={styles.muted}>{t('participant.serverParticipantstatustext', { participantStatusText: t(PARTICIPANT_STATUS[participant.status]) })}</Text>
-            </View>
-            {participant.status === 'rejected' && (
-              <ProblemBox
-                problem={{
-                  title: t('participant.serverDidNotAcceptThis'),
-                  detail: participant.problems.map((p) => p.message).join(' ') || t('participant.askYourResearchLead'),
-                }}
-                testID="participant-rejected"
-              />
-            )}
-
-            <Text style={styles.sectionTitle} accessibilityRole="header">
-              {t('participant.fillSurvey')}
-            </Text>
-            {surveyForms.length === 0 && <Text style={styles.muted}>{t('participant.noSurveysPublishedThisProject')}</Text>}
-            {surveyForms.map((form) => (
-              <Pressable
-                key={form.versionId}
-                style={styles.card}
-                onPress={() => void startSurvey(form)}
-                disabled={starting !== null}
-                accessibilityRole="button"
-                accessibilityLabel={t('participant.surveyTitle', { title: form.title })}
-              >
-                <Text style={styles.cardTitle}>{form.title}</Text>
-                <Text style={styles.muted}>{t('participant.surveyVersionVersionQuestioncountQuestions', { version: form.version, questionCount: form.questionCount })}</Text>
-              </Pressable>
-            ))}
-
-            <Text style={styles.sectionTitle} accessibilityRole="header">
-              {t('participant.startRecordedInterview')}
-            </Text>
-            {guides.length === 0 && <Text style={styles.muted}>{t('participant.noInterviewGuidesPublishedThis')}</Text>}
-            {guides.map((form) => (
-              <Pressable
-                key={form.versionId}
-                style={styles.card}
-                onPress={() => void startRecorded(form)}
-                disabled={starting !== null}
-                accessibilityRole="button"
-                accessibilityLabel={t('participant.interviewTitle', { title: form.title })}
-              >
-                <Text style={styles.cardTitle}>{form.title}</Text>
-                <Text style={styles.muted}>{t('participant.interviewGuideQuestioncountQuestions', { questionCount: form.questionCount })}</Text>
-              </Pressable>
-            ))}
-
-            {(surveys.length > 0 || recorded.length > 0) && (
-              <Text style={styles.sectionTitle} accessibilityRole="header">
-                {t('participant.doneThisParticipant')}
-              </Text>
-            )}
-            {recorded.map((r) => (
-              <Link key={r.id} href={{ pathname: '/recorded/[id]', params: { id: r.id } }} asChild>
-                <Pressable style={styles.card} accessibilityRole="button" accessibilityLabel={t('participant.interviewGuidetitle', { guideTitle: r.guideTitle })} testID="recorded-card">
-                  <Text style={styles.cardTitle}>{t('participant.interviewGuidetitle2', { guideTitle: r.guideTitle })}</Text>
-                  <Text style={styles.muted}>{`${t.when(r.startedAt)} · ${t(RECORDED_STATUS[r.status])}`}</Text>
-                </Pressable>
-              </Link>
-            ))}
-            {surveys.map((s) => (
-              <Link key={s.id} href={{ pathname: '/interviews/[id]', params: { id: s.id } }} asChild>
-                <Pressable style={styles.card} accessibilityRole="button" accessibilityLabel={t('participant.surveyFormtitle', { formTitle: s.formTitle })} testID="survey-card">
-                  <Text style={styles.cardTitle}>{t('participant.surveyFormtitle2', { formTitle: s.formTitle })}</Text>
-                  <Text style={styles.muted}>{`${t.when(s.startedAt)} · ${t(SURVEY_STATUS[s.status])}`}</Text>
-                </Pressable>
-              </Link>
-            ))}
-          </>
+    <Screen title={participant.code} titleTestID="participant-code" back={back}>
+      <View style={styles.card}>
+        <Fact icon="check-circle" text={t('participant.consentGivenConsentdate', { consentDate: t.day(participant.consentDate) })} />
+        <Fact icon={participant.recordingConsent ? 'mic' : 'mic-off'} text={participant.recordingConsent ? t('participant.agreedBeAudioRecorded') : t('participant.didNotAgreeBeRecorded')} />
+        {participant.consentNote ? <Text style={styles.muted}>{participant.consentNote}</Text> : null}
+        {participant.status === 'queued' && (
+          <View style={{ flexDirection: 'row' }}>
+            <Badge tone="info" text={t(PARTICIPANT_STATUS.queued)} />
+          </View>
         )}
-      </ScrollView>
-    </SafeAreaView>
+      </View>
+      {participant.status === 'rejected' && (
+        <ProblemBox
+          problem={{
+            title: t('participant.serverDidNotAcceptThis'),
+            detail: participant.problems.map((p) => p.message).join(' ') || t('participant.askYourResearchLead'),
+          }}
+          testID="participant-rejected"
+        />
+      )}
+
+      {open && <Button icon="mic" label={t('participant.continue')} onPress={() => router.push({ pathname: '/recorded/[id]', params: { id: open.id } })} />}
+
+      <Text style={styles.sectionTitle} accessibilityRole="header">
+        {t('participant.startNew')}
+      </Text>
+      {own.length === 0 ? (
+        <Text style={styles.muted}>{t('participant.nothingPublished')}</Text>
+      ) : (
+        <List>
+          {guides.map((form, index) => (
+            <ListRow
+              key={form.versionId}
+              first={index === 0}
+              icon="mic"
+              title={form.title}
+              detail={t('participant.interviewDetail', { questions: t('labels.questions', { count: form.questionCount }) })}
+              spoken={t('participant.startInterview', { title: form.title })}
+              onPress={() => void startRecorded(form)}
+              busy={starting !== null}
+            />
+          ))}
+          {surveyForms.map((form, index) => (
+            <ListRow
+              key={form.versionId}
+              first={index === 0 && guides.length === 0}
+              icon="assignment"
+              title={form.title}
+              detail={t('participant.surveyDetail', { questions: t('labels.questions', { count: form.questionCount }) })}
+              spoken={t('participant.startSurvey', { title: form.title })}
+              onPress={() => void startSurvey(form)}
+              busy={starting !== null}
+            />
+          ))}
+        </List>
+      )}
+
+      {started.length > 0 && (
+        <>
+          <Text style={styles.sectionTitle} accessibilityRole="header">
+            {t('participant.soFar')}
+          </Text>
+          <List>
+            {started.map((item, index) => (
+              <ListRow
+                key={item.key}
+                link
+                first={index === 0}
+                icon={item.kind === 'interview' ? 'mic' : 'assignment'}
+                title={item.title}
+                detail={t.when(item.startedAt)}
+                badge={<Badge tone={item.tone} text={item.label} />}
+                onPress={() => router.push({ pathname: item.kind === 'interview' ? '/recorded/[id]' : '/interviews/[id]', params: { id: item.key } })}
+                testID={item.kind === 'interview' ? 'recorded-card' : 'survey-card'}
+              />
+            ))}
+          </List>
+        </>
+      )}
+    </Screen>
+  );
+}
+
+const TONE: Record<Interview['status'] | RecordedInterview['status'], Tone> = {
+  draft: 'warn',
+  recording: 'warn',
+  queued: 'info',
+  sent: 'ok',
+  rejected: 'danger',
+};
+
+function Fact({ icon, text }: { icon: 'check-circle' | 'mic' | 'mic-off'; text: string }) {
+  const styles = useStyles();
+  const palette = usePalette();
+  return (
+    <View style={{ flexDirection: 'row', gap: space.s, alignItems: 'center' }}>
+      <Icon name={icon} size={20} color={icon === 'mic-off' ? palette.muted : palette.accent} />
+      <Text style={[styles.text, { flex: 1 }]}>{text}</Text>
+    </View>
   );
 }

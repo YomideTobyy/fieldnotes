@@ -110,23 +110,6 @@ h2 {
   color: var(--accent);
 }
 
-.chapter-button {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  padding: 0.25rem 0;
-  color: var(--accent);
-  font: inherit;
-  text-align: left;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.chapter-button:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  outline-offset: 2px;
-}
-
 .button:focus-visible,
 input:focus-visible {
   outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
@@ -611,42 +594,139 @@ fieldset.kind label {
   display: block;
   margin: 0.3rem 0;
 }
-.entry {
-  border-left: 3px solid var(--border);
-  padding: 0.2rem 0 0.2rem 0.8rem;
-  margin: 0.8rem 0;
+
+/* An interview: the player with the transcript under it, the questions beside them. */
+.interview-columns {
+  display: flex;
+  gap: 1.5rem;
 }
-.entry.follow-up {
-  margin-left: 1.5rem;
+.interview-main,
+.interview-questions {
+  flex: 1 1 0;
+  min-width: 0;
 }
-.entry audio {
+.interview-questions h5 {
+  margin: 0;
+  font-size: 1rem;
+}
+.interview-questions > p {
+  margin: 0.25rem 0 0;
+}
+/* Stays in view while you scroll through a long transcript or question list. */
+.interview-player {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0.25rem 0 0.75rem;
+  background: var(--surface);
+}
+.interview-player audio {
   display: block;
   width: 100%;
-  max-width: 28rem;
-  margin: 0.3rem 0;
 }
-.entry .notes {
+.interview-player p {
+  margin: 0.4rem 0 0;
+  overflow-wrap: anywhere;
+}
+.interview-player .parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.part {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.3rem 0.8rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.part[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.part:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.interview-questions ol {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.question {
+  border-left: 3px solid var(--border);
+  padding: 0.15rem 0 0.15rem 0.6rem;
+  margin: 0.6rem 0;
+}
+.question.follow-up {
+  margin-left: 1.5rem;
+}
+.question[aria-current='true'] {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.question-jump {
+  display: flex;
+  gap: 0.6rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.35rem 0.2rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+button.question-jump {
+  cursor: pointer;
+}
+button.question-jump:hover {
+  text-decoration: underline;
+}
+.question-jump:focus-visible,
+.part:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 2px;
+}
+.question-time {
+  flex: none;
+  min-width: 3rem;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.question .notes {
+  margin: 0.2rem 0 0.4rem;
+  padding: 0 0.2rem;
   white-space: pre-wrap;
 }
-
-/* Phase 7: an interview and its transcript, side by side. */
-.interview-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 1.5rem;
-  align-items: start;
-}
+/* On a narrow screen everything is in one column: player, questions, transcript. */
 @media (max-width: 900px) {
   .interview-columns {
-    grid-template-columns: minmax(0, 1fr);
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .interview-main {
+    display: contents;
+  }
+  .interview-questions {
+    flex: none;
+  }
+  .transcript {
+    order: 1;
   }
 }
 .transcript {
-  position: sticky;
-  top: 1rem;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  margin-top: 0.75rem;
 }
 .transcript-head {
   display: flex;
