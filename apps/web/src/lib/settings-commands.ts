@@ -108,7 +108,7 @@ export async function lockEmailChange(api: ApiClient, token: string, t: T = engl
 
 export type LockOutcome = 'locked' | 'too_early' | 'failed';
 
-/** The same on the page that just confirmed the change, with the token that page was given. `too_early`: less than 24 hours after it. */
+/** The same on the page that just confirmed the change, with the token that page was given. `too_early`: less than 24 hours after the undo link was sent. */
 export async function lockEmailChangeWithToken(api: ApiClient, lockToken: unknown, clientIp: string | null): Promise<LockOutcome> {
   const parsed = resetTokenSchema.safeParse(lockToken);
   if (!parsed.success) return 'failed';

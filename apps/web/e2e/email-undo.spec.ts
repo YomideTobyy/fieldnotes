@@ -48,7 +48,7 @@ test('the link sent to the previous address undoes the change, once, and nobody 
   }
 });
 
-test('"Lock this change now" on the Account page, 24 hours after the change, closes it, and the history shows it', async ({ page }) => {
+test('"Lock this change now" on the Account page, 24 hours after the email, closes it, and the history shows it', async ({ page }) => {
   test.skip(!token || !admin.password, 'Set E2E_UNDO_TOKEN (pnpm smoke does).');
   await fillLogin(page, 'lock.new@example.com', admin.password);
   await expect(page.getByRole('heading', { name: /^Welcome, / })).toBeVisible();

@@ -271,7 +271,7 @@ export const emailChangeStatusSchema = z.object({
   pending: z.object({ newEmail: z.email(), expiresAt: z.iso.datetime() }).nullable(),
   /** Until when the previous address can still undo the last change; null: it can't (any more). */
   undoUntil: z.iso.datetime().nullable().default(null),
-  /** From when that change can be locked (emailLockFrom); null when undoUntil is. */
+  /** From when that change can be locked (emailLockFrom); null with undoUntil set: the email to the previous address has not been sent yet. */
   lockFrom: z.iso.datetime().nullable().default(null),
 });
 export type EmailChangeStatus = z.infer<typeof emailChangeStatusSchema>;
@@ -302,7 +302,7 @@ export interface EmailChanged {
   platformOwner: boolean;
   /** Until when the previous address can undo the change. */
   undoUntil: string;
-  /** From when the change can be locked. */
+  /** The earliest moment the change can be locked: later if the email to the previous address is delayed. */
   lockFrom: string;
   /** For "Lock this change now" on this page (it may not be signed in). Given once, stored as a hash. */
   lockToken: string;
@@ -312,14 +312,15 @@ export interface EmailChanged {
 export const EMAIL_UNDO_DAYS = 3;
 
 /**
- * "Lock this change now" works only from this many hours after the change. A
- * thief who moved an account to their own address could otherwise switch the
- * undo link off before its owner has read the email.
+ * "Lock this change now" works only from this many hours after the email with
+ * the undo link was sent (EmailChange.undoEmailSentAt), and not before it is.
+ * A thief who moved an account to their own address could otherwise switch the
+ * link off before its owner has read the email, or while email is down.
  */
 export const EMAIL_LOCK_AFTER_HOURS = 24;
 
-/** From when a change made at this moment can be locked. */
-export const emailLockFrom = (changedAt: Date): Date => new Date(changedAt.getTime() + EMAIL_LOCK_AFTER_HOURS * 60 * 60_000);
+/** From when a change can be locked whose undo email was sent at this moment. */
+export const emailLockFrom = (sentAt: Date): Date => new Date(sentAt.getTime() + EMAIL_LOCK_AFTER_HOURS * 60 * 60_000);
 
 /** POST /auth/undo-email-change/check: is this undo link still good, and which address does it bring back? */
 export const undoEmailTokenStatusSchema = z.discriminatedUnion('valid', [

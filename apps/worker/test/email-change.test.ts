@@ -101,6 +101,7 @@ describe('email change emails (worker)', () => {
 
   it('"it was changed" carries a link that undoes it, stored only as a hash; a retry sends a new one, but never after one was sent', async () => {
     const row = await change({ usedAt: new Date('2099-12-16T10:00:00Z'), undoExpiresAt: new Date('2099-12-19T10:00:00Z') });
+    const sentAfter = Date.now();
     const down: Mailer = { send: async () => Promise.reject(new Error('not now')) };
     await expect(emailChangeJob({ db, mailer: down, publicWebUrl: 'https://fieldnotes.example.org' }).run({ changeId: row.id, email: 'changed' }, context)).rejects.toThrow('not now');
     const failed = await db.emailChange.findUniqueOrThrow({ where: { id: row.id } });
@@ -114,8 +115,9 @@ describe('email change emails (worker)', () => {
     expect(text).toContain("If this wasn't you, use the link below within 3 days.");
     expect(text.indexOf("If this wasn't you, use the link")).toBeLessThan(text.indexOf('#token='));
     expect(text).toContain('until 19 December 2099 at 10:00 (UTC)');
-    // When the link could be switched off: 24 hours after the change.
-    expect(text).toContain('from 17 December 2099 at 10:00 (UTC), whoever is signed in');
+    // When the link could be switched off: 24 hours after this email, not after the change.
+    const lockFrom = new Date(/from (.+) at (\d\d:\d\d) \(UTC\), whoever is signed in/.exec(text)!.slice(1).join(' ') + ' UTC').getTime();
+    expect(Math.abs(lockFrom - (sentAfter + 24 * 3_600_000))).toBeLessThan(120_000);
     expect(text).not.toContain(row.newEmail);
     expect(text).not.toContain('Planted name');
     const hashOf = (link: string) => createHash('sha256').update(tokenFromResetHash(new URL(link).hash)!).digest('hex');
@@ -130,14 +132,36 @@ describe('email change emails (worker)', () => {
     expect((await db.emailChange.findUniqueOrThrow({ where: { id: row.id } })).undoTokenHash).toBe(hashOf(first));
   });
 
-  it('an email that goes out late says how long is really left, and that the link can already be switched off', async () => {
+  it('two runs at once: an email whose link was replaced while it was being sent does not count as sent', async () => {
+    const row = await change({ usedAt: new Date(), undoExpiresAt: inThreeDays() });
+    const run = (m: Mailer) => emailChangeJob({ db, mailer: m, publicWebUrl: 'https://fieldnotes.example.org' }).run({ changeId: row.id, email: 'changed' }, context);
+    const failing: Mailer = { send: async () => Promise.reject(new Error('not now')) };
+    const overlapped: Mailer = {
+      send: async (message) => {
+        await expect(run(failing)).rejects.toThrow('not now'); // a second run makes a new link, and fails
+        sent.push(message);
+      },
+    };
+    await run(overlapped);
+    const sentAt = async () => (await db.emailChange.findUniqueOrThrow({ where: { id: row.id } })).undoEmailSentAt;
+    expect(await sentAt()).toBeNull();
+    // So the second run's retry still sends a link that works.
+    expect(await job().run({ changeId: row.id, email: 'changed' }, context)).toEqual({ sent: true });
+    expect(await sentAt()).not.toBeNull();
+    const token = tokenFromResetHash(new URL(undoLinkIn(sent.at(-1)!.text)!).hash)!;
+    expect((await db.emailChange.findUniqueOrThrow({ where: { id: row.id } })).undoTokenHash).toBe(createHash('sha256').update(token).digest('hex'));
+  });
+
+  it('an email that goes out late says how long is really left, and says nothing of a lock that can no longer happen', async () => {
     const until = new Date(Date.now() + 2 * 3_600_000);
     const row = await change({ usedAt: new Date(until.getTime() - 3 * 86_400_000), undoExpiresAt: until });
     expect(await job().run({ changeId: row.id, email: 'changed' }, context)).toEqual({ sent: true });
     const { text } = sent[0]!;
     expect(undoLinkIn(text)).not.toBeNull();
     expect(text).not.toContain('within 3 days');
-    expect(text).toMatch(/If this wasn't you, use the link below before .* \(UTC\)\. Don't wait: whoever is signed in to the account can already switch it off\./);
+    expect(text).toMatch(/If this wasn't you, use the link below before .* \(UTC\)\. Don't wait\.\n/);
+    expect(text).not.toContain('Lock this change now');
+    expect(text).not.toContain('switch');
   });
 
   it('a change already locked, or too old, is still told, without a link; an undone one is not', async () => {

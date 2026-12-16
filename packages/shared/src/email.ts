@@ -127,7 +127,7 @@ export function emailChangeNoticeEmail(): { subject: string; text: string } {
     text: [
       'Hello,',
       '',
-      `Someone who knows the password of your FieldNotes account asked to change its email address. Nothing has changed yet: the new address has to be confirmed first. If it is, we write to you here again, with a link that undoes it for ${EMAIL_UNDO_DAYS} days. But whoever did it could switch that link off after ${EMAIL_LOCK_AFTER_HOURS} hours.`,
+      `Someone who knows the password of your FieldNotes account asked to change its email address. Nothing has changed yet: the new address has to be confirmed first. If it is, we write to you here again, with a link that undoes it for ${EMAIL_UNDO_DAYS} days. But whoever did it could switch that link off ${EMAIL_LOCK_AFTER_HOURS} hours after that email.`,
       '',
       'If this was you, there is nothing to do here.',
       "If it wasn't you, somebody knows your password. Act now: sign in to FieldNotes and change your password on your Account page, or use \"Forgot password?\" on the sign-in page (it still works with this address). Either way this change is cancelled and everyone else is signed out.",
@@ -148,6 +148,8 @@ const utc = (date: Date) =>
  */
 export function emailChangedEmail(undo: { link: string; until: Date; lockFrom: Date } | null, now = new Date()): { subject: string; text: string } {
   const late = undo !== null && undo.until.getTime() - now.getTime() < (EMAIL_UNDO_DAYS * 24 - 1) * 60 * 60_000;
+  // So late that the undo ends by itself before anyone could switch the link off.
+  const lockable = undo !== null && undo.lockFrom < undo.until;
   return {
     subject: 'Your FieldNotes email address was changed',
     text: [
@@ -159,14 +161,14 @@ export function emailChangedEmail(undo: { link: string; until: Date; lockFrom: D
         ? [
             'If this was you, ignore this email and the link below: there is nothing to do.',
             '',
-            `If this wasn't you, use the link below ${late ? `before ${utc(undo.until)}` : `within ${EMAIL_UNDO_DAYS} days`}. Don't wait: ${undo.lockFrom <= now ? 'whoever is signed in to the account can already switch it off' : `from ${utc(undo.lockFrom)}, whoever is signed in to the account can switch it off`}.`,
+            `If this wasn't you, use the link below ${late ? `before ${utc(undo.until)}` : `within ${EMAIL_UNDO_DAYS} days`}. ${lockable ? `Don't wait: from ${utc(undo.lockFrom)}, whoever is signed in to the account can switch it off.` : "Don't wait."}`,
             '',
             `Open this link and press "Undo the change". It works once, without a password, until ${utc(undo.until)}:`,
             undo.link,
             '',
             'Undoing brings back this address and signs everyone out. The old password stops working, and a link to choose a new one is sent to this address. If you got this email more than once, use the newest one.',
             '',
-            `Never forward this link: whoever has it can undo the change. If the change was yours and other people can read this mailbox, you can switch the link off${undo.lockFrom <= now ? '' : ` from ${utc(undo.lockFrom)}`}: sign in and press "Lock this change now" on your Account page.`,
+            `Never forward this link: whoever has it can undo the change.${lockable ? ` If the change was yours and other people can read this mailbox, you can switch the link off from ${utc(undo.lockFrom)}: sign in and press "Lock this change now" on your Account page.` : ''}`,
           ]
         : [
             'If this was you, there is nothing to do.',

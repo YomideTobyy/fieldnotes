@@ -13,12 +13,15 @@ export function EmailLock({
   undoUntil,
   lockFrom,
   open: openAtFirst,
+  earliest = false,
   children,
 }: {
   undoUntil: string;
-  /** null: an API from before the waiting time; the button is always there. */
+  /** null: the email with the undo link has not been sent yet; the 24 hours start when it is. */
   lockFrom: string | null;
   open: boolean;
+  /** lockFrom is the earliest possible time, not the exact one (right after the change). */
+  earliest?: boolean;
   children: ReactNode;
 }) {
   const t = useT();
@@ -29,10 +32,13 @@ export function EmailLock({
     return () => clearTimeout(timer);
   }, [open, lockFrom]);
 
+  if (!lockFrom) return <p>{t('emailChange.lockNotSent', { until: t.when(undoUntil) })}</p>;
+  // So late that the undo ends by itself first: there is nothing to lock.
+  if (lockFrom >= undoUntil) return <p>{t('emailChange.undoPossible', { until: t.when(undoUntil) })}</p>;
   return (
     <>
       <p>{t('emailChange.undoPossible', { until: t.when(undoUntil) })}</p>
-      {open || !lockFrom ? (
+      {open ? (
         <>
           <p>{t('emailChange.lockHint')}</p>
           {children}
@@ -41,6 +47,7 @@ export function EmailLock({
         <>
           <p>
             <strong>{t('emailChange.lockFrom', { from: t.when(lockFrom) })}</strong>
+            {earliest && ` ${t('emailChange.lockMayBeLater')}`}
           </p>
           <p>{t('emailChange.lockLater')}</p>
         </>

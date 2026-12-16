@@ -894,8 +894,8 @@ WITH people AS (
   FROM "User" u, unnest(ARRAY['undo', 'lock']) AS who WHERE u."email" = '$adminEmail'
   RETURNING "id", "email"
 )
-INSERT INTO "EmailChange" ("id", "userId", "oldEmail", "newEmail", "sessionId", "expiresAt", "usedAt", "undoExpiresAt", "undoTokenHash")
-SELECT gen_random_uuid(), "id", replace("email", '.new@', '.old@'), "email", gen_random_uuid(), made, made, made + interval '3 days',
+INSERT INTO "EmailChange" ("id", "userId", "oldEmail", "newEmail", "sessionId", "expiresAt", "usedAt", "undoExpiresAt", "undoEmailSentAt", "undoTokenHash")
+SELECT gen_random_uuid(), "id", replace("email", '.new@', '.old@'), "email", gen_random_uuid(), made, made, made + interval '3 days', made,
   CASE WHEN "email" LIKE 'undo%' THEN '$undoHash' END
 FROM people, LATERAL (SELECT CASE WHEN "email" LIKE 'lock%' THEN now() - interval '25 hours' ELSE now() END AS made) AS changed;
 "@

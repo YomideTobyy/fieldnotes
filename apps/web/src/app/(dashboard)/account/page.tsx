@@ -44,7 +44,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         <LockEmailChange
           until={emailChange.undoUntil}
           lockFrom={emailChange.lockFrom}
-          open={!emailChange.lockFrom || new Date(emailChange.lockFrom) <= now}
+          open={emailChange.lockFrom !== null && new Date(emailChange.lockFrom) <= now}
         />
       ) : (
         emailChange.available && <EmailChangeForm email={user.email} pending={emailChange.pending} />

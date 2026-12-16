@@ -7,7 +7,7 @@ import { EmailLock } from '../../../components/email-lock';
 import { useT } from '../../../i18n/client';
 import { cancelEmailChangeAction, lockEmailChangeAction, requestEmailChangeAction, type AccountFormState } from './actions';
 
-/** After a change: the previous address can undo it for a few days, unless it is locked here (from 24 hours after the change). */
+/** After a change: the previous address can undo it for a few days, unless it is locked here (from 24 hours after that address was sent the link). */
 export function LockEmailChange({ until, lockFrom, open }: { until: string; lockFrom: string | null; open: boolean }) {
   const t = useT();
   return (

@@ -40,7 +40,7 @@ export function ConfirmEmailForm() {
   return <Confirm token={check.token} newEmail={check.status.newEmail} />;
 }
 
-/** The previous address can undo the change for a few days; this switches that off, from 24 hours after the change. */
+/** The previous address can undo the change for a few days; this switches that off, from 24 hours after that address was sent the link. */
 function LockNow({ lockToken, until, lockFrom }: { lockToken: string; until: string; lockFrom: string }) {
   const t = useT();
   const [outcome, setOutcome] = useState<'locked' | 'too_early' | 'failed' | null>(null);
@@ -49,11 +49,11 @@ function LockNow({ lockToken, until, lockFrom }: { lockToken: string; until: str
   return (
     <div data-testid="email-lock">
       {/* It has only just changed: the button comes later, if the page is still open then. */}
-      <EmailLock undoUntil={until} lockFrom={lockFrom} open={false}>
+      <EmailLock undoUntil={until} lockFrom={lockFrom} open={false} earliest>
         {(outcome === 'failed' || outcome === 'too_early') && (
           <p className="notice error" role="alert">
-            {/* Too early: this device's clock is ahead of the server's. */}
-            {outcome === 'too_early' ? t('emailChange.lockFrom', { from: t.when(lockFrom) }) : t('emailChange.lockOnAccountPage')}
+            {/* Too early: the email was delayed, or this device's clock is ahead. */}
+            {outcome === 'too_early' ? t('emailChange.lockTooEarly') : t('emailChange.lockOnAccountPage')}
           </p>
         )}
         <button

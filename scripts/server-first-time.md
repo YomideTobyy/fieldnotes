@@ -304,7 +304,7 @@ cd /opt/fieldnotes
 
 After someone changes their email address, the old address now gets a link that
 undoes it for 3 days. Whoever is signed in to the account can switch that link
-off ("Lock this change now"), but only from 24 hours after the change, so a
+off ("Lock this change now"), but only from 24 hours after the email was sent, so a
 stolen account is easiest to get back on the first day. If someone tells you their account was taken: press
 **Deactivate** on the Accounts page, let them use that link, and only then
 press **Reactivate**. If **you** undo a change of your own address, check that

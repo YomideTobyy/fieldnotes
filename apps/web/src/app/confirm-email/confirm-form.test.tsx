@@ -53,6 +53,7 @@ describe('the page that confirms a new email address', () => {
     expect(page.textContent).toContain('new@example.org');
     expect(page.textContent).toContain(`can undo this change until ${english.when(inHours(72))}`);
     expect(page.textContent).toContain(`You can lock this change from ${english.when(inHours(24))}.`);
+    expect(page.textContent).toContain('It can be later if the email to your previous address is delayed');
     expect(lockButton()).toBeUndefined();
     await act(async () => vi.advanceTimersByTime(24 * HOUR - 1));
     expect(lockButton()).toBeUndefined();
@@ -66,10 +67,10 @@ describe('the page that confirms a new email address', () => {
 
   it('says so when the server refuses', async () => {
     await act(async () => vi.advanceTimersByTime(24 * HOUR));
-    // This device's clock is ahead: the server says it is too early.
+    // The email was delayed, or this device's clock is ahead: too early.
     lock.mockResolvedValueOnce('too_early');
     await act(async () => lockButton()!.click());
-    expect(page.querySelector('[role=alert]')!.textContent).toBe(`You can lock this change from ${english.when(inHours(24))}.`);
+    expect(page.querySelector('[role=alert]')!.textContent).toContain("can't be locked yet");
     lock.mockResolvedValueOnce('failed');
     await act(async () => lockButton()!.click());
     expect(page.querySelector('[role=alert]')!.textContent).toContain('Account page');

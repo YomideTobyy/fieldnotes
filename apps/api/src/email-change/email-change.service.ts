@@ -46,9 +46,9 @@ const NOT_YOUR_PASSWORD = 'That is not your current password.';
 const LINK_GONE = 'This link has expired or was already used. Ask for a new one on your Account page.';
 const EMAIL_OFF = "Email addresses can't be changed on this server: it can't send the confirmation link (no SMTP_ settings).";
 const TAKEN = 'Another account already uses this email address.';
-const STILL_UNDOABLE = `Your email address was changed less than ${EMAIL_UNDO_DAYS} days ago, and the previous address can still undo that. To change it again sooner, first press "Lock this change now" on your Account page (on the dashboard); it works from ${EMAIL_LOCK_AFTER_HOURS} hours after the change.`;
+const STILL_UNDOABLE = `Your email address was changed less than ${EMAIL_UNDO_DAYS} days ago, and the previous address can still undo that. To change it again sooner, first press "Lock this change now" on your Account page (on the dashboard); it works from ${EMAIL_LOCK_AFTER_HOURS} hours after we emailed the previous address about it.`;
 const NOTHING_TO_LOCK = 'There is nothing to lock: the change was already locked or undone, or the time to undo it has passed.';
-const TOO_EARLY_TO_LOCK = `This change can't be locked yet. Locking works from ${EMAIL_LOCK_AFTER_HOURS} hours after the change; until then the previous address can always undo it.`;
+const TOO_EARLY_TO_LOCK = `This change can't be locked yet. Locking works from ${EMAIL_LOCK_AFTER_HOURS} hours after the email to the previous address was sent; until then the previous address can always undo it.`;
 /** One answer for every undo link that doesn't work: unknown, used, locked or too old. */
 const UNDO_LINK_GONE = 'This link no longer works.';
 
@@ -72,7 +72,7 @@ const fieldProblem = (path: string, message: string) =>
  *  4. then every other sign-in ends, and unused reset links stop working;
  *  5. for 3 days a link sent to the OLD address can undo it (undo), unless
  *     someone signed in at the new address locks the change (lock). That only
- *     works from 24 hours after the change, so that a thief can't switch the
+ *     works from 24 hours after the link was sent, so that a thief can't switch the
  *     link off before the account's owner has had a day to use it.
  *
  * Only for yourself: there is no route to change anyone else's address. The
@@ -104,11 +104,11 @@ export class EmailChangeService {
       orderBy: { createdAt: 'desc' },
       select: { newEmail: true, expiresAt: true },
     });
-    const done = await this.prisma.emailChange.findFirst({ where: { userId, ...stillUndoable() }, select: { usedAt: true, undoExpiresAt: true } });
+    const done = await this.prisma.emailChange.findFirst({ where: { userId, ...stillUndoable() }, select: { undoEmailSentAt: true, undoExpiresAt: true } });
     return {
       available: this.emailEnabled,
       undoUntil: done?.undoExpiresAt?.toISOString() ?? null,
-      lockFrom: done?.usedAt ? emailLockFrom(done.usedAt).toISOString() : null,
+      lockFrom: done?.undoEmailSentAt ? emailLockFrom(done.undoEmailSentAt).toISOString() : null,
       pending: pending && { newEmail: pending.newEmail, expiresAt: pending.expiresAt.toISOString() },
     };
   }
@@ -225,6 +225,7 @@ export class EmailChangeService {
           signedOut,
           platformOwner: user.isPlatformOwner,
           undoUntil: undoExpiresAt.toISOString(),
+          // At the earliest: the email goes out only after this.
           lockFrom: emailLockFrom(changedAt).toISOString(),
         };
       }, { timeout: 15_000 })
@@ -236,7 +237,7 @@ export class EmailChangeService {
     return { email: change.newEmail, ...result, lockToken };
   }
 
-  /** "Lock this change now" on your Account page: the undo link in the old mailbox stops working at once. From 24 hours after the change. */
+  /** "Lock this change now" on your Account page: the undo link in the old mailbox stops working at once. From 24 hours after that link was sent. */
   async lockMine(userId: string): Promise<EmailChangeStatus> {
     if (!(await this.lock(userId, { userId }))) throw new ConflictException(NOTHING_TO_LOCK);
     return this.status(userId);
@@ -257,9 +258,10 @@ export class EmailChangeService {
       // thief, who may still have the confirmation page open.
       const [user] = await tx.$queryRaw<{ isActive: boolean }[]>`SELECT "isActive" FROM "User" WHERE "id" = ${userId}::uuid FOR UPDATE`;
       if (!user?.isActive) return null;
-      const change = await tx.emailChange.findFirst({ where: { ...which, ...stillUndoable() }, select: { id: true, usedAt: true } });
-      if (!change?.usedAt) return null;
-      if (emailLockFrom(change.usedAt) > new Date()) throw new ConflictException(TOO_EARLY_TO_LOCK);
+      const change = await tx.emailChange.findFirst({ where: { ...which, ...stillUndoable() }, select: { id: true, undoEmailSentAt: true } });
+      if (!change) return null;
+      // Never before the previous address was sent its link, and had a day to use it.
+      if (!change.undoEmailSentAt || emailLockFrom(change.undoEmailSentAt) > new Date()) throw new ConflictException(TOO_EARLY_TO_LOCK);
       await tx.emailChange.update({
         where: { id: change.id },
         data: { lockedAt: new Date(), undoTokenHash: null, lockTokenHash: null },

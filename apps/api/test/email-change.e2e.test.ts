@@ -220,7 +220,7 @@ describe('email change (e2e)', () => {
     await confirm((await asked(platform)).token).expect(200);
     // Locked a day later (it can't be sooner), so that the address is free again.
     const lockNextDay = async (who: TestAccount) => {
-      await prisma.emailChange.updateMany({ where: { userId: who.id }, data: { usedAt: new Date(Date.now() - 24 * 3_600_000) } });
+      await prisma.emailChange.updateMany({ where: { userId: who.id }, data: { undoEmailSentAt: new Date(Date.now() - 24 * 3_600_000) } });
       await api().post('/me/email-change/lock').set(as(who)).expect(200);
     };
     await lockNextDay(platform);
@@ -303,10 +303,10 @@ describe('email change (e2e)', () => {
     async function makeOlder(who: TestAccount, ms: number) {
       const row = await prisma.emailChange.findFirstOrThrow({ where: { userId: who.id } });
       const earlier = (date: Date) => new Date(date.getTime() - ms);
-      await prisma.emailChange.update({ where: { id: row.id }, data: { usedAt: earlier(row.usedAt!), undoExpiresAt: earlier(row.undoExpiresAt!) } });
+      await prisma.emailChange.update({ where: { id: row.id }, data: { usedAt: earlier(row.usedAt!), undoExpiresAt: earlier(row.undoExpiresAt!), undoEmailSentAt: earlier(row.undoEmailSentAt!) } });
     }
     const A_DAY = 24 * 3_600_000;
-    /** Changed more than 24 hours ago: it can be locked. */
+    /** Changed, and the previous address told, 24 hours ago: it can be locked. */
     async function changedYesterday(name = 'Me') {
       const it = await changed(name);
       await makeOlder(it.me, A_DAY);
@@ -318,7 +318,7 @@ describe('email change (e2e)', () => {
       const { newEmail, token } = await asked(me);
       const { lockToken, undoUntil, lockFrom } = (await confirm(token).expect(200)).body as { lockToken: string; undoUntil: string; lockFrom: string };
       const undoToken = randomBytes(32).toString('base64url');
-      await prisma.emailChange.updateMany({ where: { userId: me.id }, data: { undoTokenHash: sha256(undoToken) } });
+      await prisma.emailChange.updateMany({ where: { userId: me.id }, data: { undoTokenHash: sha256(undoToken), undoEmailSentAt: new Date() } });
       return { me, newEmail, lockToken, undoToken, undoUntil, lockFrom };
     }
     /** What "Forgot password?" does, with the worker's part played here. */
@@ -400,8 +400,11 @@ describe('email change (e2e)', () => {
     it('for the first 24 hours it cannot be locked, on either page, and the undo link keeps working', async () => {
       const { me, undoToken, lockToken, lockFrom, undoUntil } = await changed();
       expect(Date.parse(undoUntil) - Date.parse(lockFrom)).toBe(2 * A_DAY);
-      const status = async () => (await api().get('/me/email-change').set(as(me)).expect(200)).body as unknown;
-      expect(await status()).toMatchObject({ undoUntil, lockFrom });
+      const sentAt = (await prisma.emailChange.findFirstOrThrow({ where: { userId: me.id } })).undoEmailSentAt!;
+      expect((await api().get('/me/email-change').set(as(me)).expect(200)).body).toMatchObject({
+        undoUntil,
+        lockFrom: new Date(sentAt.getTime() + A_DAY).toISOString(),
+      });
       const refused = async () => {
         for (const reply of [await lockMine(me), await lockWith(lockToken)]) {
           expect(reply.status).toBe(409);
@@ -410,7 +413,7 @@ describe('email change (e2e)', () => {
         expect(await check(undoToken)).toMatchObject({ valid: true });
       };
       await refused();
-      await makeOlder(me, A_DAY - 60_000); // 23 hours and 59 minutes after the change
+      await makeOlder(me, A_DAY - 60_000); // 23 hours and 59 minutes after the email
       await refused();
       expect(await events(me)).toEqual(['CHANGED']);
       expect(queued.filter(([, email]) => email === 'locked')).toEqual([]);
@@ -429,6 +432,27 @@ describe('email change (e2e)', () => {
       const c = await changedYesterday();
       await makeOlder(c.me, 2 * A_DAY - 60_000);
       await undo(c.undoToken).expect(200);
+    });
+
+    it('the 24 hours start when the undo link is sent, not when the address changed', async () => {
+      const { me, undoToken, lockToken } = await changedYesterday();
+      const sent = (at: Date | null) => prisma.emailChange.updateMany({ where: { userId: me.id }, data: { undoEmailSentAt: at } });
+      const refused = async () => {
+        await lockMine(me).expect(409);
+        await lockWith(lockToken).expect(409);
+        expect(await check(undoToken)).toMatchObject({ valid: true });
+      };
+      // Email has been down since the change, a day ago: nothing to wait for yet.
+      await sent(null);
+      expect((await api().get('/me/email-change').set(as(me)).expect(200)).body).toMatchObject({ undoUntil: expect.any(String), lockFrom: null });
+      await refused();
+      // It works again, and the link has just gone out: a whole day from now.
+      const now = new Date();
+      await sent(now);
+      expect((await api().get('/me/email-change').set(as(me)).expect(200)).body.lockFrom).toBe(new Date(now.getTime() + A_DAY).toISOString());
+      await refused();
+      await sent(new Date(Date.now() - A_DAY));
+      await lockMine(me).expect(200);
     });
 
     it('"Lock this change now" closes it at once: on the Account page, and on the confirmation page', async () => {

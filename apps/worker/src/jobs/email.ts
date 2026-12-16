@@ -178,11 +178,16 @@ export async function sendEmailChanged(db: PrismaClient, mailer: Mailer, publicW
     const undoable = !change.lockedAt && until !== null && until > new Date();
     // A retry makes a new token: the email that failed is worth nothing then.
     if (undoable) await tx.emailChange.update({ where: { id: changeId }, data: { undoTokenHash: hashResetToken(token) } });
-    return { to: change.oldEmail, ...emailChangedEmail(undoable ? { link: undoEmailLinkUrl(publicWebUrl, token), until, lockFrom: emailLockFrom(change.usedAt) } : null) };
+    const link = undoable ? { undoTokenHash: hashResetToken(token) } : {};
+    return { link, to: change.oldEmail, ...emailChangedEmail(undoable ? { link: undoEmailLinkUrl(publicWebUrl, token), until, lockFrom: emailLockFrom(new Date()) } : null) };
   }, { timeout: 20_000 });
   if (!message) return false;
-  await mailer.send(message);
-  await db.emailChange.updateMany({ where: { id: changeId }, data: { undoEmailSentAt: new Date() } });
+  const { link, ...email } = message;
+  await mailer.send(email);
+  // The 24 hours before the change can be locked start here, not a moment earlier.
+  // Only if this link is still the one that works: another run of this job may
+  // have replaced it meanwhile, and must then get its own email out.
+  await db.emailChange.updateMany({ where: { id: changeId, ...link }, data: { undoEmailSentAt: new Date() } });
   return true;
 }
 
