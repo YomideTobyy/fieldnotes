@@ -65,6 +65,13 @@ model User {
   emailHistory EmailChangeRecord[]
   aiRecords    ProjectAiRecord[]
   aiSettings   PlatformSettings[]
+
+  // Phase 11b: surveys and interviews they voided, items they erased, and the record of both.
+  voidedSubmissions Submission[]    @relation("VoidedSubmissions")
+  voidedInterviews  Interview[]     @relation("VoidedInterviews")
+  erasedItems       ErasedItem[]    @relation("ErasedBy")
+  erasedCollected   ErasedItem[]    @relation("ErasedCollector")
+  removals          RemovalRecord[]
 }
 
 // Phase 10: how one person likes FieldNotes to look, on the dashboard and in
@@ -105,6 +112,8 @@ model Project {
   participants Participant[]
   analyses     Analysis[]
   aiRecords    ProjectAiRecord[]
+  erasedItems  ErasedItem[]
+  removals     RemovalRecord[]
 }
 
 // Who belongs to a project, and as what. One row per (project, user).
@@ -208,22 +217,31 @@ model FormVersion {
   @@unique([formId], map: "FormVersion_one_draft_per_form", where: { publishedAt: null })
 }
 
-// Append-only: a database trigger (see the init migration) rejects UPDATE and DELETE.
+// Append-only: a database trigger rejects UPDATE and DELETE, except two
+// (Phase 11b, migration void_and_erase): voiding or restoring it (only the
+// three void columns change), and erasing it with erase_collected_item().
 // id has no default on purpose: the mobile client generates it, which makes sync retries idempotent.
 // Database CHECK (integrity_checks migration): answersJson is a JSON object.
 model Submission {
-  id            String   @id @db.Uuid
-  formVersionId String   @db.Uuid
-  enumeratorId  String   @db.Uuid
+  id            String    @id @db.Uuid
+  formVersionId String    @db.Uuid
+  enumeratorId  String    @db.Uuid
   answersJson   Json
-  collectedAt   DateTime @db.Timestamptz(3)
-  receivedAt    DateTime @default(now()) @db.Timestamptz(3)
+  collectedAt   DateTime  @db.Timestamptz(3)
+  receivedAt    DateTime  @default(now()) @db.Timestamptz(3)
   // Phase 6: the participant this survey was filled in for (null: none).
-  participantId String?  @db.Uuid
+  participantId String?   @db.Uuid
+  /// Phase 11b: voided by a research lead (test data, a duplicate): hidden
+  /// everywhere (read through notVoided), kept, and can be restored. All three
+  /// are set together, or none (a database CHECK).
+  voidedAt      DateTime? @db.Timestamptz(3)
+  voidedById    String?   @db.Uuid
+  voidReason    String?
 
   formVersion FormVersion  @relation(fields: [formVersionId], references: [id], onDelete: Restrict)
   enumerator  User         @relation(fields: [enumeratorId], references: [id], onDelete: Restrict)
   participant Participant? @relation(fields: [participantId], references: [id], onDelete: Restrict)
+  voidedBy    User?        @relation("VoidedSubmissions", fields: [voidedById], references: [id], onDelete: Restrict)
 
   @@index([formVersionId, collectedAt])
   @@index([enumeratorId, collectedAt])
@@ -260,21 +278,27 @@ model Participant {
 
 // One recorded interview with a participant, following an interview guide
 // (Phase 6). Entries (one per guide question asked, plus follow-ups, each
-// with notes) are JSON; each answer's audio is a Recording. Append-only.
+// with notes) are JSON; each answer's audio is a Recording. Append-only,
+// except voiding/restoring and erasing (Phase 11b), like a Submission.
 model Interview {
-  id            String   @id @db.Uuid
-  participantId String   @db.Uuid
-  formVersionId String   @db.Uuid
-  interviewerId String   @db.Uuid
-  startedAt     DateTime @db.Timestamptz(3)
-  endedAt       DateTime @db.Timestamptz(3)
+  id            String    @id @db.Uuid
+  participantId String    @db.Uuid
+  formVersionId String    @db.Uuid
+  interviewerId String    @db.Uuid
+  startedAt     DateTime  @db.Timestamptz(3)
+  endedAt       DateTime  @db.Timestamptz(3)
   // [{ key, questionId | null, parentKey | null, prompt | null, notes }]
   entriesJson   Json
-  receivedAt    DateTime @default(now()) @db.Timestamptz(3)
+  receivedAt    DateTime  @default(now()) @db.Timestamptz(3)
+  /// Phase 11b: voided (see Submission). Its audio files stay on disk.
+  voidedAt      DateTime? @db.Timestamptz(3)
+  voidedById    String?   @db.Uuid
+  voidReason    String?
 
   participant Participant @relation(fields: [participantId], references: [id], onDelete: Restrict)
   formVersion FormVersion @relation(fields: [formVersionId], references: [id], onDelete: Restrict)
   interviewer User        @relation(fields: [interviewerId], references: [id], onDelete: Restrict)
+  voidedBy    User?       @relation("VoidedInterviews", fields: [voidedById], references: [id], onDelete: Restrict)
   recordings  Recording[]
   transcript  Transcript?
 
@@ -394,6 +418,12 @@ model Analysis {
   inputTokens        Int?
   outputTokens       Int?
   error              String?
+  /// Phase 11b: something it read (or could have read) was voided, restored
+  /// or erased since: shown as "out of date, run again".
+  outdatedAt         DateTime?      @db.Timestamptz(3)
+  /// Phase 11b: an erased item may be quoted in it, so its quotes were removed
+  /// (or will be, when it finishes).
+  quotesRemoved      Boolean        @default(false)
 
   project     Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
   form        Form?   @relation(fields: [formId], references: [id], onDelete: Restrict)
@@ -581,4 +611,78 @@ model ProjectAiRecord {
   user    User    @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([projectId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 11b: voiding and erasing surveys and interviews
+// ---------------------------------------------------------------------------
+
+enum CollectedKind {
+  SURVEY
+  INTERVIEW
+}
+
+enum RemovalAction {
+  VOIDED
+  RESTORED
+  ERASED
+}
+
+// What is left of an erased survey or interview: no content at all, only that
+// the id (made on the phone) is gone for good. A phone that was offline and
+// sends it again is told to drop its copy (sync answers "erased").
+model ErasedItem {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  projectId   String        @db.Uuid
+  kind        CollectedKind
+  // The survey's or interview's own id, as the phone made it. Unique per
+  // kind: a survey and an interview are different tables, and their ids come
+  // from phones.
+  itemId      String        @db.Uuid
+  // Who collected it: only their phones are told to forget it.
+  collectorId String        @db.Uuid
+  erasedAt    DateTime      @default(now()) @db.Timestamptz(3)
+  erasedById  String        @db.Uuid
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  collector User    @relation("ErasedCollector", fields: [collectorId], references: [id], onDelete: Restrict)
+  erasedBy  User    @relation("ErasedBy", fields: [erasedById], references: [id], onDelete: Restrict)
+
+  @@unique([kind, itemId])
+  @@index([projectId, erasedAt])
+  @@index([collectorId, erasedAt])
+}
+
+// Who voided, restored or erased which survey or interview, and when. Never
+// its content. Append-only (a database trigger). Research leads see it.
+model RemovalRecord {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  projectId       String        @db.Uuid
+  action          RemovalAction
+  kind            CollectedKind
+  itemId          String        @db.Uuid
+  // The participant's code at that moment (null: a survey without a participant).
+  participantCode String?
+  // Why it was voided, as the research lead wrote it (VOIDED only).
+  reason          String?
+  actorId         String        @db.Uuid
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  actor   User    @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([projectId, createdAt])
+}
+
+// An audio file of an erased interview still to be deleted from
+// RECORDINGS_DIR. Written in the same transaction as the erase, so a file can
+// never outlive its row unnoticed; removed once the file is gone. The API
+// tries at once, the worker again every hour (job delete-files).
+model FileToDelete {
+  // The file's name: a recording id (a database CHECK allows nothing else).
+  name      String    @id
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  attempts  Int       @default(0)
+  lastError String?
+  triedAt   DateTime? @db.Timestamptz(3)
 }

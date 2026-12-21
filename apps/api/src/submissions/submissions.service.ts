@@ -12,7 +12,7 @@ import {
   type SubmissionView,
 } from '@fieldnotes/shared';
 import { z } from 'zod';
-import { csvExportLines, loadExportForm, Prisma } from '@fieldnotes/db';
+import { csvExportLines, loadExportForm, notVoided, Prisma } from '@fieldnotes/db';
 import type { Membership } from '../auth/authenticated-request.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
@@ -26,6 +26,7 @@ const viewSelect = {
   receivedAt: true,
   enumerator: { select: { name: true } },
   formVersion: { select: { version: true, formId: true, form: { select: { title: true } } } },
+  participant: { select: { id: true, code: true } },
 } satisfies Prisma.SubmissionSelect;
 
 type ViewRow = Prisma.SubmissionGetPayload<{ select: typeof viewSelect }>;
@@ -36,6 +37,7 @@ type ViewRow = Prisma.SubmissionGetPayload<{ select: typeof viewSelect }>;
  */
 function visibleTo(membership: Membership): Prisma.SubmissionWhereInput {
   return {
+    ...notVoided,
     formVersion: { form: { projectId: membership.projectId } },
     ...(membership.role === 'COLLECTOR' ? { enumeratorId: membership.userId } : {}),
   };
@@ -79,7 +81,7 @@ export class SubmissionsService {
 
     // One extra row tells us whether another page exists.
     const rows = await this.prisma.submission.findMany({
-      where,
+      where: { AND: [where, notVoided] },
       orderBy: [{ collectedAt: 'desc' }, { id: 'desc' }],
       take: query.limit + 1,
       select: viewSelect,
@@ -135,6 +137,7 @@ function toView(row: ViewRow): SubmissionView {
     answers: row.answersJson as Record<string, unknown>,
     collectedAt: row.collectedAt.toISOString(),
     receivedAt: row.receivedAt.toISOString(),
+    participant: row.participant,
   };
 }
 

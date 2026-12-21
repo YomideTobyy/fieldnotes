@@ -7,6 +7,7 @@ import { useDb } from '../forms/forms-context';
 import { audioFilesOlderThan, deleteRecordingFile } from '../participants/audio-files';
 import { queuedParticipants, rememberServerParticipants } from '../participants/participant-store';
 import { forgetOldRecorded, forgetPieces, interruptedInterviews, namedFiles, recordedSummary, retryFailedRecordings } from '../participants/recorded-interview-store';
+import { forgetRemoved } from '../participants/removed';
 import { uploadParticipants, uploadRecordedInterviews, uploadRecordingFiles } from '../participants/upload-fieldwork';
 import { forgetOldSent, summary, type InterviewSummary } from './interview-store';
 import { uploadQueued } from './upload';
@@ -120,10 +121,15 @@ export function InterviewsProvider({ children }: { children: ReactNode }) {
           total.rejected += r.rejected;
           return r.sessionEnded;
         };
+        const recorded = async () => {
+          const result = await uploadRecordedInterviews(db, userId, (items) => mine((api, token) => api.sendInterviews(token, items)));
+          for (const uri of result.dropFiles ?? []) deleteRecordingFile(uri);
+          return result;
+        };
         const ended =
           add(await uploadParticipants(db, userId, (items) => mine((api, token) => api.sendParticipants(token, items)))) ||
           add(await uploadQueued(db, userId, (items) => mine((api, token) => api.submit(token, items)))) ||
-          add(await uploadRecordedInterviews(db, userId, (items) => mine((api, token) => api.sendInterviews(token, items)))) ||
+          add(await recorded()) ||
           add(
             await uploadRecordingFiles(
               db,
@@ -132,6 +138,11 @@ export function InterviewsProvider({ children }: { children: ReactNode }) {
               late.current,
             ),
           );
+        // Phase 11b: sent work a research lead voided or erased leaves this phone.
+        if (!ended) {
+          const removed = await mine((api, token) => api.removedItems(token));
+          if (removed) for (const uri of (await forgetRemoved(db, userId, removed)).uris) deleteRecordingFile(uri);
+        }
         status(
           ended
             ? { kind: 'error', message: t('survey.yourSessionHasEndedSign') }

@@ -6,6 +6,7 @@ import {
   readPreferences,
   recordingUploadResponseSchema,
   recoveryOptionsSchema,
+  removedItemsSchema,
   syncFormsResponseSchema,
   syncParticipantsResponseSchema,
   syncSubmissionsResponseSchema,
@@ -15,6 +16,7 @@ import {
   type ProjectSummary,
   type PublicUser,
   type RecoveryOptions,
+  type RemovedItems,
   type SignedOutElsewhere,
   type SyncFormsResponse,
   type SyncParticipant,
@@ -93,6 +95,11 @@ export interface ApiClient {
   sendParticipants(accessToken: string, participants: unknown[]): Promise<SyncSubmissionsResponseParsed | null>;
   /** GET /sync/participants: the participants this account added (e.g. after a reset). */
   myParticipants(accessToken: string): Promise<SyncParticipant[] | null>;
+  /**
+   * GET /sync/removed (Phase 11b): ids of sent surveys and interviews that a
+   * research lead voided or erased. A server older than that: nothing.
+   */
+  removedItems(accessToken: string): Promise<RemovedItems | null>;
   /** POST /sync/interviews: finished recorded interviews (details; audio follows). */
   sendInterviews(accessToken: string, interviews: unknown[]): Promise<SyncSubmissionsResponseParsed | null>;
   /**
@@ -319,6 +326,13 @@ export function createApiClient(serverUrl: string, fetchImpl: Fetch = fetch, tim
       if (res.status === 401) return null;
       if (!res.ok) throw new ServerError(await messageOf(res), res.status);
       return syncParticipantsResponseSchema.parse(await res.json()).participants;
+    },
+    async removedItems(accessToken) {
+      const res = await call('/sync/removed', { headers: { authorization: `Bearer ${accessToken}` } });
+      if (res.status === 401) return null;
+      if (res.status === 404) return { voided: [], erased: [] };
+      if (!res.ok) throw new ServerError(await messageOf(res), res.status);
+      return removedItemsSchema.parse(await res.json());
     },
     async sendInterviews(accessToken, interviews) {
       const res = await call('/sync/interviews', {

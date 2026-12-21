@@ -1,6 +1,9 @@
 import { loginSchema, registerSchema } from '@fieldnotes/shared';
 import { ApiUnavailableError, type ApiClient } from './api';
 import type { SessionStore } from './session-store';
+import { safeNextPath } from './safe-path';
+
+export { safeNextPath };
 import { english, type Key, type T } from '../i18n/translate';
 
 // Signing in and out, as plain functions (the route handlers in app/auth are
@@ -32,21 +35,6 @@ export type LoginError = keyof typeof LOGIN_ERRORS;
 
 export function loginMessage(code: unknown, t: T = english): string | null {
   return typeof code === 'string' && Object.hasOwn(LOGIN_ERRORS, code) ? t(LOGIN_ERRORS[code as LoginError]) : null;
-}
-
-/**
- * Where to go after signing in: only a path on this site. "//evil.example"
- * or "https://evil.example" would send a freshly signed-in admin elsewhere.
- */
-export function safeNextPath(value: unknown): string {
-  if (typeof value !== 'string' || value.length > 512) return '/';
-  if (!value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return '/';
-  try {
-    const url = new URL(value, 'http://placeholder.invalid');
-    return url.host === 'placeholder.invalid' ? `${url.pathname}${url.search}` : '/';
-  } catch {
-    return '/';
-  }
 }
 
 /**

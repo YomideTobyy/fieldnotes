@@ -8,5 +8,6 @@ import { SyncParticipantsController } from './sync-participants.controller.js';
   imports: [PrismaModule],
   controllers: [SyncParticipantsController, ParticipantsController],
   providers: [ParticipantsService],
+  exports: [ParticipantsService],
 })
 export class ParticipantsModule {}

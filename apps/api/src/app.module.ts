@@ -19,6 +19,7 @@ import { MeModule } from './me/me.module.js';
 import { PasswordResetModule } from './password-reset/password-reset.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { QueuesModule } from './queues/queues.module.js';
+import { RemovalModule } from './removal/removal.module.js';
 import { SubmissionsModule } from './submissions/submissions.module.js';
 import { SyncModule } from './sync/sync.module.js';
 import { UsersModule } from './users/users.module.js';
@@ -51,6 +52,7 @@ import { UsersModule } from './users/users.module.js';
     SubmissionsModule,
     ExportsModule,
     AnalysesModule,
+    RemovalModule,
   ],
   // Registered here (not in main.ts) so Nest can inject their dependencies.
   providers: [

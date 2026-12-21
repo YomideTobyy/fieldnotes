@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@fieldnotes/db';
 import {
   CSV_EXPORT_JOB,
+  DELETE_FILES_JOB,
   EMAIL_CHANGE_JOB,
   EXPIRE_EXPORTS_JOB,
   PASSWORD_RESET_EMAIL_JOB,
@@ -15,6 +16,7 @@ import type { ThemeModel } from '../ai/theme-model.js';
 import type { Mailer } from '../email/mailer.js';
 import type { QueueHandlers } from '../job-handler.js';
 import { csvExportJob } from './csv-export.js';
+import { deleteFilesJob } from './delete-files.js';
 import { emailChangeJob, passwordResetEmailJob, testEmailJob } from './email.js';
 import { expireExportsJob } from './expire-exports.js';
 import { pingJob } from './ping.js';
@@ -24,6 +26,8 @@ import { themeAnalysisJob } from './theme-analysis.js';
 export interface JobDeps {
   db: PrismaClient;
   exportsDir: string;
+  /** Interview recordings (shared with the API): erased interviews' files are deleted here. */
+  recordingsDir?: string;
   retentionDays: number;
   /** The AI step of theme analysis. */
   themeModel: ThemeModel;
@@ -41,6 +45,7 @@ export function buildHandlers(deps: JobDeps): Record<QueueName, QueueHandlers> {
     [QUEUES.system]: {
       [PING_JOB]: pingJob,
       [EXPIRE_EXPORTS_JOB]: expireExportsJob(deps),
+      ...(deps.recordingsDir ? { [DELETE_FILES_JOB]: deleteFilesJob({ db: deps.db, recordingsDir: deps.recordingsDir }) } : {}),
     },
     [QUEUES.exports]: {
       [CSV_EXPORT_JOB]: csvExportJob(deps),

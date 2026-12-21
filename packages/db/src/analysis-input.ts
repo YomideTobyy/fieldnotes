@@ -87,12 +87,12 @@ export async function prepareAnalysisInput(
   const [{ count }] = await db.$queryRaw<{ count: number }[]>`
     SELECT count(*)::int AS count
     FROM "Submission" s JOIN "FormVersion" v ON v.id = s."formVersionId"
-    WHERE ${hasAnswer}`;
+    WHERE s."voidedAt" IS NULL AND ${hasAnswer}`;
 
   const rows = await db.$queryRaw<{ id: string; answers: Record<string, unknown> }[]>`
     SELECT s.id, s."answersJson" AS answers
     FROM "Submission" s JOIN "FormVersion" v ON v.id = s."formVersionId"
-    WHERE ${hasAnswer}
+    WHERE s."voidedAt" IS NULL AND ${hasAnswer}
     ORDER BY s."collectedAt" DESC, s.id DESC
     LIMIT ${limits.maxAnswers}`;
 

@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import {
   CSV_EXPORT_JOB,
   DEFAULT_JOB_OPTIONS,
+  DELETE_FILES_JOB,
+  DELETE_FILES_JOB_OPTIONS,
   EMAIL_CHANGE_JOB,
   EMAIL_JOB_OPTIONS,
   PASSWORD_RESET_EMAIL_JOB,
@@ -34,6 +36,7 @@ export class JobQueues implements OnModuleDestroy {
   private readonly exports: Queue;
   private readonly analysis: Queue;
   private readonly email: Queue;
+  private readonly system: Queue;
   private lastError = '';
 
   constructor(config: ConfigService<Env, true>) {
@@ -55,7 +58,9 @@ export class JobQueues implements OnModuleDestroy {
     this.exports = new Queue(QUEUES.exports, { connection: this.redis, prefix });
     this.analysis = new Queue(QUEUES.analysis, { connection: this.redis, prefix });
     this.email = new Queue(QUEUES.email, { connection: this.redis, prefix });
+    this.system = new Queue(QUEUES.system, { connection: this.redis, prefix });
     // Already reported by the client above.
+    this.system.on('error', () => undefined);
     this.exports.on('error', () => undefined);
     this.analysis.on('error', () => undefined);
     this.email.on('error', () => undefined);
@@ -93,6 +98,11 @@ export class JobQueues implements OnModuleDestroy {
     return this.addWithin(this.email.add(EMAIL_CHANGE_JOB, data, email === 'changed' ? UNDO_EMAIL_JOB_OPTIONS : EMAIL_JOB_OPTIONS));
   }
 
+  /** Phase 11b: the worker tries again to delete audio files of erased interviews (listed in FileToDelete). */
+  addDeleteFiles(): Promise<void> {
+    return this.addWithin(this.system.add(DELETE_FILES_JOB, {}, DELETE_FILES_JOB_OPTIONS));
+  }
+
   /**
    * While Redis is unreachable, BullMQ waits for it to come back. A request
    * should not wait that long, so give up after a few seconds (the caller
@@ -115,7 +125,7 @@ export class JobQueues implements OnModuleDestroy {
   async onModuleDestroy() {
     // Let the queues finish cleanly if Redis answers; either way, end the client.
     await Promise.race([
-      Promise.all([this.exports.close(), this.analysis.close(), this.email.close()]).catch(() => undefined),
+      Promise.all([this.exports.close(), this.analysis.close(), this.email.close(), this.system.close()]).catch(() => undefined),
       sleep(2_000),
     ]);
     this.redis.disconnect();

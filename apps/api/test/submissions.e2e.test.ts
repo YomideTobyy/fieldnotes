@@ -283,6 +283,7 @@ describe('submissions API (e2e)', () => {
         answers: { respondent: 'A', size: 3, water: 'well' },
         collectedAt: '2026-11-02T08:00:00.000Z',
         receivedAt: expect.any(String),
+        participant: null,
       });
     });
 

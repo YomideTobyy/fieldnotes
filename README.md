@@ -369,6 +369,33 @@ One migration, `20261217120000_recording_start`: one empty column; nothing that 
 
 **Update the server first, then the phones.** The older app keeps working with the new server; the new app sends start times that an older server doesn't know. Before installing the new app over the old one, finish and send open interviews (the phone's data stays either way). The Android app is version 0.2.0 (`versionCode` 2).
 
+### Upgrading to voiding and erasing (Phase 11b)
+
+One migration, `20261221120000_void_and_erase`: three empty columns on surveys and on interviews, two on analyses, three new tables, and new versions of the database rules that keep collected data append-only. Nothing that exists is changed or rewritten, and it is quick (it reads the surveys and interviews tables once, to check the new rules). Back up first, then run the same three commands as above; on the server, `./scripts/deploy.sh` does all of it. No new setting: the worker now also deletes audio files, and its image already knows where they are.
+
+**Update the server first, then the phones.** Older apps keep working, but they don't hide what was voided or erased after it was sent, and an erased item sent again shows there as "needs attention" with a message, instead of disappearing.
+
+### Voiding and erasing data
+
+Surveys and interviews are kept exactly as they arrived: the database refuses to change or delete them. A **research lead** of the project can still take one out, in two ways, from its menu (**More**) on the participant's page or the survey's page:
+
+| | **Void** | **Erase permanently** |
+|---|---|---|
+| For | test data, duplicates | withdrawn consent, real junk |
+| What happens | hidden everywhere (lists, counts, exports, AI themes, the phone after its next sync); kept in the database with the reason, who and when | answers, notes, transcript and audio are deleted for good |
+| Undo | **Restore**, under "Voided" on the participant's page | none |
+| Asks for | a reason (up to 200 characters) | the participant's code (a survey without a participant: its reference) **and** your password |
+
+Field workers can do neither (they get "not allowed"); the platform owner can't either, unless they are a research lead of that project. Every void, restore and erase is recorded (who, what kind, which participant, when, the reason), never the content. That record is kept for good, also after an erase, so **a void reason must say nothing about the person** ("test data", "sent twice", "consent withdrawn"; the dialog says so). Erasing is limited to 20 an hour per person.
+
+**The honest limits of erasing:**
+- **Backups** keep an erased item until they are deleted: after `BACKUP_KEEP_DAYS` (14 days by default). Restoring an older backup brings it back; erase it again.
+- **Export files made earlier** are not changed, and copies people downloaded are out of reach. The server deletes its export files after `EXPORT_RETENTION_DAYS` (7 by default); make a new export.
+- **AI theme results** that may have read the item are marked "out of date, run again"; when it was erased, quotes that may come from it are removed. Voiding keeps the quotes (nothing is gone, and only research leads see analyses): run the analysis again to leave the voided item out.
+- **A phone** that still holds an erased item (of the person who collected it) is told to delete it when it next sends, and it is never stored again. Work that is still waiting to be sent on a phone is never touched by what the server says.
+- **The server's administrator** (whoever can open the database or the storage volume) can technically read anything until it is erased, and backups until they expire.
+- Interview numbers in downloaded file names (`interview-2`) count the interviews that still exist, so they can shift after an erase.
+
 ### Recording a demo safely
 
 A screen recording is copied, shared and kept. So never record a project with real participants, not even "just the list": use the demo project, where every person, answer and transcript is made up.
@@ -556,6 +583,16 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
 Choices made where the requirements left room. Each one names the safer option, and why.
 
 (Phase 5 replaced the global ADMIN / ENUMERATOR roles with per-project roles: see "Research projects (Phase 5)" at the end. The earlier sections describe how things were decided at the time; where they say "admin", read "research lead of the project", or "platform owner" for account management.)
+
+### Voiding and erasing (Phase 11b)
+- **The append-only rules stay; they got two narrow exceptions.** `Submission` and `Interview` may be updated only to void or to restore: nothing but `voidedAt`, `voidedById` and `voidReason` may change (the trigger compares the whole row as JSON without those three, so a column added later is protected too), and an existing void can't be rewritten or backdated. A database CHECK makes a void complete (all three, a reason of 1 to 200 characters) or none of them. TRUNCATE (which skips row triggers) is refused on these tables and on the two record tables.
+- **Erase uses a transaction-local setting, not a SECURITY DEFINER function.** The SQL function `erase_collected_item(kind, id)` sets `fieldnotes.erasing` to that item's id, for its own transaction only, deletes the transcript, recordings and the item, then clears it. The triggers allow a DELETE only of the row whose id (for a recording: its interview's id) equals the setting, **and** whose tombstone (`ErasedItem`) is already written. So ordinary code still can't delete anything (tested), an erase can't reach another item, nothing can be deleted without leaving a tombstone, and the setting ends with the transaction. A SECURITY DEFINER function would run as its owner; but backups are restored with `--no-owner`, so after a restore the owner (and the function's rights) would quietly change. Code that can run any SQL as the app's database account could call either one, so neither is weaker against that; only `RemovalService` calls the function.
+- **One transaction** checks the password again under a lock of the account row (a password changed meanwhile, or a deactivated account, stops it), checks again that the person is still a research lead of the project (also for void and restore), locks the item within the project, writes the tombstone (`ErasedItem`: its id and kind, the project, who collected it, when, who erased it; no content; unique per kind, since ids come from phones), the record (`RemovalRecord`), the file list (`FileToDelete`), marks analyses and erases. **After it commits**, the API deletes the audio files; any it can't stay listed and the worker's `delete-files` job (queued at once, and every hour) tries again. File names are checked to be plain recording ids (also by a database CHECK), so no path can be built from them. A missing recordings folder (the storage volume not mounted) stops the deleting instead of counting every file as gone. An audio upload that finishes during an erase is deleted, not kept, and a recording id whose file still waits to be deleted can't be used again.
+- **No forgotten filter:** every read of surveys and interviews goes through `notVoided` (packages/db), and a test reads the code of the API, worker and db packages and fails on any read without it (or without a `// voided-ok: <why>` note, e.g. "a duplicate upload is still a duplicate").
+- **Analyses:** one that may have read a changed item (same form, or the whole project; running, or finished after the item arrived) gets `outdatedAt`. On erase, quotes are removed from themes that list the item or its participant; a running one keeps no quotes at all (the worker checks under the row's lock). Waiting analyses are locked during a void or erase, so none can take its snapshot halfway; and when the worker saves a result, an erase or void recorded in the project from a minute before its snapshot on also counts (no quotes, out of date).
+- **Platform owner / other leads:** they get "not found" (404), as for any project route of a project they are not in, so it doesn't even reveal that the project exists. Field workers of the project get "not allowed" (403).
+- **Phones:** `GET /sync/removed` lists the account's own voided and erased items (90 days, 5000 each); the app forgets them only if they were sent (a voided interview only once all its audio arrived, in case it is restored). An erased item sent again is answered with the code `erased`, and the app deletes it; this is checked only once the item is known to be in one of the sender's projects (otherwise it is just an id in use).
+- **An independent security review** (a separate agent, after the build) found no serious problem; its smaller findings are all fixed above: waiting analyses, void reasons kept for good (documented), tombstones per kind with the collector, recording ids waiting for deletion, a missing recordings folder, deletes only with a tombstone, voids can't be rewritten, the lead re-checked inside the transaction, a stricter static check (recordings and transcripts too, unsafe raw SQL refused, one excuse per read), only the collector's phone told, TRUNCATE refused.
 
 ### Recorded interview audio (Phase 11)
 - **One recording for the whole interview.** The interview screen has one recording bar at the top (Start, Pause or Resume, Stop, a big clock); no question has a button of its own. Under it the questions are a **checklist**: a notes box, a "Done" tick and "Add a follow-up question" each.

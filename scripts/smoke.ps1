@@ -808,6 +808,89 @@ try {
     $true
   }
 
+  # --- Phase 11b: voiding, restoring and erasing (a throwaway survey and interview of FR-001) ---
+
+  $extraSurveyId = [guid]::NewGuid().ToString()
+  $extraSurvey = @{ id = $extraSurveyId; formVersionId = $versionId; participantId = $participantId; answers = @{ household_size = 2; water_source = 'well' }; collectedAt = (Get-Date).ToUniversalTime().AddDays(-2).ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+  Step 'Void and restore: only the research lead can, with a reason; a voided survey is hidden, then comes back' {
+    $sent = Invoke-Api POST '/sync/submissions' @{ submissions = @($extraSurvey) } $recorder.accessToken
+    if (@($sent.Json.results)[0].status -ne 'created') { return "survey: $($sent.Text)" }
+    $path = "$P/submissions/$extraSurveyId"
+    $byWorker = Invoke-Api POST "$path/void" @{ reason = 'Mine' } $recorder.accessToken
+    if ($byWorker.Status -ne 403) { return "a field worker voiding: HTTP $($byWorker.Status)" }
+    $byOther = Invoke-Api POST "$path/void" @{ reason = 'Not mine' } $leadB.accessToken
+    if ($byOther.Status -ne 404) { return "lead B voiding: HTTP $($byOther.Status)" }
+    $noReason = Invoke-Api POST "$path/void" @{ reason = '  ' } $admin.accessToken
+    if ($noReason.Status -ne 400) { return "no reason: HTTP $($noReason.Status)" }
+    $void = Invoke-Api POST "$path/void" @{ reason = 'Smoke test: a duplicate' } $admin.accessToken
+    $ok = Expect $void 200; if ($ok -ne $true) { return "voiding: $ok" }
+    $detail = Invoke-Api GET "$P/participants/$participantId" $null $admin.accessToken
+    if (@($detail.Json.surveys).Count -ne 1 -or @($detail.Json.voided).Count -ne 1 -or @($detail.Json.voided)[0].reason -ne 'Smoke test: a duplicate') { return "the participant page: $($detail.Text)" }
+    $list = Invoke-Api GET "$P/submissions" $null $admin.accessToken
+    if (@($list.Json.items | Where-Object { $_.id -eq $extraSurveyId }).Count -ne 0) { return 'the voided survey is still listed' }
+    $csv = Invoke-Api GET "$P/submissions/export.csv?formId=$formId" $null $admin.accessToken
+    if ($csv.Text -match $extraSurveyId) { return 'the voided survey is in the CSV export' }
+    $one = Invoke-Api GET $path $null $admin.accessToken
+    if ($one.Status -ne 404) { return "opening the voided survey: HTTP $($one.Status)" }
+    $removed = Invoke-Api GET '/sync/removed' $null $recorder.accessToken
+    if (@($removed.Json.voided) -notcontains $extraSurveyId) { return "the phone is not told: $($removed.Text)" }
+    $restore = Invoke-Api POST "$path/restore" $null $admin.accessToken
+    $ok = Expect $restore 200; if ($ok -ne $true) { return "restoring: $ok" }
+    $back = Invoke-Api GET "$P/participants/$participantId" $null $admin.accessToken
+    if (@($back.Json.surveys).Count -ne 2 -or @($back.Json.voided).Count -ne 0) { return "after restoring: $($back.Text)" }
+    $true
+  }
+
+  Step 'Erase permanently: needs the participant code and the password; the audio file goes; a phone sending it again is told to drop it' {
+    # An interview with audio, to erase with the survey above.
+    $sync = Invoke-Api GET '/sync/forms' $null $recorder.accessToken
+    $guideVersion = @($sync.Json.versions | Where-Object { $_.formId -eq $script:guideFormId })[0]
+    if (-not $guideVersion) { return "no guide version: $($sync.Text)" }
+    $audio = [Text.Encoding]::ASCII.GetBytes('fake-audio: to be erased ' + [guid]::NewGuid().ToString('N'))
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $hash = -join ($sha.ComputeHash($audio) | ForEach-Object { $_.ToString('x2') })
+    $doomedId = [guid]::NewGuid().ToString(); $doomedRecording = [guid]::NewGuid().ToString()
+    $doomed = @{
+      id = $doomedId; participantId = $participantId; formVersionId = $guideVersion.id
+      startedAt = '2026-11-25T09:00:00.000Z'; endedAt = '2026-11-25T09:10:00.000Z'
+      entries = @(@{ key = 'q1'; questionId = 'arrival'; parentKey = $null; prompt = $null; notes = 'Erase me'; startMs = 0 })
+      recordings = @(@{ id = $doomedRecording; entryKey = 'q1'; startMs = 0; mimeType = 'audio/mp4'; durationMs = 1000; byteSize = $audio.Length; sha256 = $hash })
+    }
+    $sent = Invoke-Api POST '/sync/interviews' @{ interviews = @($doomed) } $recorder.accessToken
+    if (@($sent.Json.results)[0].status -ne 'created') { return "interview: $($sent.Text)" }
+    $put = Invoke-RawPut "/sync/recordings/$doomedRecording" $audio 'audio/mp4' $recorder.accessToken
+    if ($put -ne 200) { return "upload: HTTP $put" }
+    $file = Join-Path (Join-Path $logDir 'recordings') $doomedRecording
+    if (-not (Test-Path $file)) { return "the audio file is not where expected: $file" }
+
+    $path = "$P/interviews/$doomedId"
+    $byWorker = Invoke-Api POST "$path/erase" @{ confirmCode = 'FR-001'; password = $recorderPassword } $recorder.accessToken
+    if ($byWorker.Status -ne 403) { return "a field worker erasing: HTTP $($byWorker.Status)" }
+    $wrongCode = Invoke-Api POST "$path/erase" @{ confirmCode = 'FR-002'; password = $adminPassword } $admin.accessToken
+    if ($wrongCode.Status -ne 400) { return "wrong code: HTTP $($wrongCode.Status)" }
+    $wrongPassword = Invoke-Api POST "$path/erase" @{ confirmCode = 'FR-001'; password = 'not-the-password' } $admin.accessToken
+    if ($wrongPassword.Status -ne 400) { return "wrong password: HTTP $($wrongPassword.Status)" }
+    $erase = Invoke-Api POST "$path/erase" @{ confirmCode = 'fr-001'; password = $adminPassword } $admin.accessToken
+    $ok = Expect $erase 200; if ($ok -ne $true) { return "erasing the interview: $ok" }
+    $eraseSurvey = Invoke-Api POST "$P/submissions/$extraSurveyId/erase" @{ confirmCode = 'FR-001'; password = $adminPassword } $admin.accessToken
+    $ok = Expect $eraseSurvey 200; if ($ok -ne $true) { return "erasing the survey: $ok" }
+    if (Test-Path $file) { return 'the audio file is still on disk' }
+    $again = Invoke-Api POST "$path/erase" @{ confirmCode = 'FR-001'; password = $adminPassword } $admin.accessToken
+    if ($again.Status -ne 404) { return "erasing twice: HTTP $($again.Status)" }
+
+    # The rest of FR-001 is untouched.
+    $detail = Invoke-Api GET "$P/participants/$participantId" $null $admin.accessToken
+    if (@($detail.Json.surveys).Count -ne 1 -or @($detail.Json.interviews).Count -ne 1 -or @($detail.Json.interviews)[0].id -ne $interviewId) { return "FR-001 now: $($detail.Text)" }
+    # A phone that still holds them: told to drop them, and they are not stored again.
+    $removed = Invoke-Api GET '/sync/removed' $null $recorder.accessToken
+    if (@($removed.Json.erased) -notcontains $doomedId -or @($removed.Json.erased) -notcontains $extraSurveyId) { return "the phone is not told: $($removed.Text)" }
+    $resent = Invoke-Api POST '/sync/submissions' @{ submissions = @($extraSurvey) } $recorder.accessToken
+    if (@(@($resent.Json.results)[0].errors)[0].code -ne 'erased') { return "the survey sent again: $($resent.Text)" }
+    $resentInterview = Invoke-Api POST '/sync/interviews' @{ interviews = @($doomed) } $recorder.accessToken
+    if (@(@($resentInterview.Json.results)[0].errors)[0].code -ne 'erased') { return "the interview sent again: $($resentInterview.Text)" }
+    $true
+  }
+
   # --- The web dashboard (signs in the way a browser does) ------------------
 
   Step 'Web: a signed-out visitor is sent to the login page' {
@@ -881,7 +964,7 @@ try {
   }
 
   if (-not $SkipBrowser) {
-    Step 'Web: in a real browser (Playwright + Edge): forms, data, users, preferences, the AI switches, undoing and locking an email change' {
+    Step 'Web: in a real browser (Playwright + Edge): forms, data, users, preferences, the AI switches, undoing and locking an email change, voiding and restoring' {
       # Two accounts that changed their address (one just now; the other 25 hours ago,
       # so it can be locked), straight into the throwaway database (email is off, so no real change can be made). Same password as the admin.
       $undoToken = 'U' * 43
@@ -917,7 +1000,7 @@ FROM people, LATERAL (SELECT CASE WHEN "email" LIKE 'lock%' THEN now() - interva
         return "the browser test failed (see $browserLog): $tail"
       }
       # A skipped test also exits 0: make sure all really ran.
-      if (-not (Select-String -Path $browserLog -Pattern '\b11 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
+      if (-not (Select-String -Path $browserLog -Pattern '\b12 passed\b' -Quiet) -or (Select-String -Path $browserLog -Pattern '\bskipped\b' -Quiet)) {
         return "the browser tests did not all run (see $browserLog)"
       }
       $true

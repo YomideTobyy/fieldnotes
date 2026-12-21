@@ -256,4 +256,21 @@ apps/mobile/DESIGN.md). Migration 20261217120000_recording_start (one column).
   `pnpm --filter @fieldnotes/mobile screens` photographs every screen
   (made-up server, e2e/fake-server.ts); look at them after changing the UI.
 - Not testable here: real calls, locked screen, killed app (README checklist).
-- No Phase 12 is planned: ask the user.
+Phase 11b complete: void and erase surveys and interviews (README "Voiding and
+erasing data", "Voiding and erasing (Phase 11b)"). Migration
+20261221120000_void_and_erase.
+- Void (voidedAt/voidedById/voidReason, reason 1-200) and Restore; Erase
+  permanently (participant code or survey reference + password, 20/hour).
+  Research leads of the project only (field workers 403, others 404).
+- Append-only triggers allow an UPDATE of only the three void columns, and a
+  DELETE only inside erase_collected_item() (transaction-local
+  fieldnotes.erasing = the item's id). Only RemovalService calls it.
+- Every read of Submission/Interview uses notVoided (packages/db/removal.ts)
+  or a `// voided-ok: <why>` comment; void-filter.e2e.test.ts enforces it.
+- ErasedItem tombstones (no content): sync answers `erased`, GET
+  /sync/removed tells phones; the app forgets only sent work. FileToDelete +
+  worker job delete-files (hourly too) remove audio after the commit.
+- Analyses that may have read a changed item get outdatedAt; erase strips
+  quotes (quotesRemoved). RemovalRecord logs who/what/when, never content.
+- Mutation checks: 183 entries.
+No Phase 12 is planned: ask the user.

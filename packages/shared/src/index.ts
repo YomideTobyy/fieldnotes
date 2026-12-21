@@ -13,6 +13,7 @@ export * from './timeline.js';
 export * from './preferences.js';
 export * from './projects.js';
 export * from './redaction.js';
+export * from './removal.js';
 export * from './submissions.js';
 export * from './sync.js';
 export * from './version-compatibility.js';

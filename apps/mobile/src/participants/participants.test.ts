@@ -46,6 +46,7 @@ import {
   type RecordedEntry,
 } from './recorded-interview-store';
 import { uploadParticipants, uploadRecordedInterviews, uploadRecordingFiles } from './upload-fieldwork';
+import { forgetRemoved } from './removed';
 
 const SERVER = 'http://192.168.1.20:3002';
 const TAIWO = randomUUID();
@@ -408,6 +409,96 @@ describe('recorded interviews on the phone', () => {
     expect(await forgetOldRecorded(db, new Date('2026-10-15T10:00:00Z'))).toEqual([]);
     expect(await forgetOldRecorded(db, new Date('2026-11-24T10:00:00Z'))).toEqual([t.uri]);
     expect(await getRecordedInterview(db, interview.id)).toBeNull();
+  });
+});
+
+describe('work removed on the server by a research lead (Phase 11b)', () => {
+  /** A server answer refusing every item as erased. */
+  const erasedAnswer = (items: unknown[]) =>
+    ({
+      results: items.map((_, index) => ({ index, status: 'rejected' as const, errors: [{ questionId: null, code: 'erased', message: 'Erased.' }] })),
+    }) as unknown as SyncSubmissionsResponseParsed;
+
+  async function survey(ctx: Awaited<ReturnType<typeof setup>>, participantId: string) {
+    const s = await startInterview(ctx.db, { userId: TAIWO, version: ctx.survey, participantId, newId: randomUUID });
+    await saveAnswers(ctx.db, s.id, { age: 30 });
+    await finishInterview(ctx.db, s.id, surveyDefinition, { newId: randomUUID });
+    return s.id;
+  }
+  async function recorded(ctx: Awaited<ReturnType<typeof setup>>, participantId: string) {
+    const interview = await startRecordedInterview(ctx.db, { userId: TAIWO, participantId, guide: ctx.guide, newId: randomUUID });
+    const file = await addRecording(ctx.db, {
+      id: randomUUID(),
+      interviewId: interview.id,
+      entryKey: interview.entries[0]!.key,
+      startMs: 0,
+      uri: `file:///recordings/${randomUUID()}.m4a`,
+      mimeType: 'audio/mp4',
+      durationMs: 1000,
+      byteSize: 1000,
+      sha256: 'a'.repeat(64),
+    });
+    await finishRecordedInterview(ctx.db, interview.id);
+    return { id: interview.id, uri: file.uri };
+  }
+  const surveyRow = (ctx: Awaited<ReturnType<typeof setup>>, id: string) =>
+    ctx.db.getFirstAsync<{ status: string }>('SELECT status FROM interviews WHERE id = ?', id);
+
+  it('a survey sent again after it was erased is removed from the phone, not marked as a problem', async () => {
+    const ctx = await setup();
+    const p = await ctx.add();
+    const id = await survey(ctx, p.id);
+    const result = await uploadQueued(ctx.db, TAIWO, async (items) => erasedAnswer(items));
+    expect(result).toMatchObject({ sent: 0, rejected: 0, dropped: 1, remaining: 0 });
+    expect(await surveyRow(ctx, id)).toBeNull();
+  });
+
+  it('a recorded interview sent again after it was erased goes with its audio, and is not sent again', async () => {
+    const ctx = await setup();
+    const p = await ctx.add();
+    const r = await recorded(ctx, p.id);
+    const result = await uploadRecordedInterviews(ctx.db, TAIWO, async (items) => erasedAnswer(items));
+    expect(result.dropFiles).toEqual([r.uri]);
+    expect(await getRecordedInterview(ctx.db, r.id)).toBeNull();
+    let asked = 0;
+    await uploadRecordedInterviews(ctx.db, TAIWO, async (items) => {
+      asked += items.length;
+      return accepted(items);
+    });
+    expect(asked).toBe(0);
+  });
+
+  it('only sent work is forgotten; what is not sent yet is never touched by the server', async () => {
+    const ctx = await setup();
+    const p = await ctx.add();
+    const sentSurvey = await survey(ctx, p.id);
+    await uploadQueued(ctx.db, TAIWO, async (items) => accepted(items));
+    const unsentSurvey = await survey(ctx, p.id);
+    const sentInterview = await recorded(ctx, p.id);
+    await uploadRecordedInterviews(ctx.db, TAIWO, async (items) => accepted(items));
+    await uploadRecordingFiles(ctx.db, TAIWO, async () => 'uploaded');
+    const unsentInterview = await recorded(ctx, p.id);
+
+    const all = [sentSurvey, unsentSurvey, sentInterview.id, unsentInterview.id];
+    // Another account's list changes nothing of Taiwo's.
+    expect(await forgetRemoved(ctx.db, SADE, { voided: all, erased: [] })).toEqual({ forgotten: 0, uris: [] });
+    const result = await forgetRemoved(ctx.db, TAIWO, { voided: [sentSurvey], erased: [unsentSurvey, sentInterview.id, unsentInterview.id] });
+    expect(result).toEqual({ forgotten: 2, uris: [sentInterview.uri] });
+    expect(await surveyRow(ctx, sentSurvey)).toBeNull();
+    expect(await surveyRow(ctx, unsentSurvey)).toMatchObject({ status: 'queued' });
+    expect(await getRecordedInterview(ctx.db, sentInterview.id)).toBeNull();
+    expect(await getRecordedInterview(ctx.db, unsentInterview.id)).not.toBeNull();
+  });
+
+  it('a voided interview stays until all its audio has reached the server (it may be restored)', async () => {
+    const ctx = await setup();
+    const p = await ctx.add();
+    const r = await recorded(ctx, p.id);
+    await uploadRecordedInterviews(ctx.db, TAIWO, async (items) => accepted(items));
+    expect(await forgetRemoved(ctx.db, TAIWO, { voided: [r.id], erased: [] })).toEqual({ forgotten: 0, uris: [] });
+    expect(await getRecordedInterview(ctx.db, r.id)).not.toBeNull();
+    await uploadRecordingFiles(ctx.db, TAIWO, async () => 'uploaded');
+    expect(await forgetRemoved(ctx.db, TAIWO, { voided: [r.id], erased: [] })).toEqual({ forgotten: 1, uris: [r.uri] });
   });
 });
 

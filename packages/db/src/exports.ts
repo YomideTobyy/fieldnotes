@@ -5,6 +5,7 @@ import {
   type Question,
 } from '@fieldnotes/shared';
 import type { Prisma, PrismaClient } from './generated/prisma/client.js';
+import { notVoided } from './removal.js';
 
 // Reading a form's submissions for a CSV export. Used by the API (direct
 // download) and the worker (export job), so both produce the same file.
@@ -75,6 +76,7 @@ export async function* csvExportLines(
     const cursor: { collectedAt: Date; id: string } | null = after;
     const batch: ExportRowData[] = await db.submission.findMany({
       where: {
+        ...notVoided,
         formVersion: { formId },
         ...(cursor && {
           OR: [

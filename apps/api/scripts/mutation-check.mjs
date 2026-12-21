@@ -17,6 +17,7 @@ const absolute = (file) => resolve(apiDir, file);
 const isolation = ['test/isolation.e2e.test.ts'];
 const projects = ['test/projects.e2e.test.ts'];
 const account = ['test/account.e2e.test.ts'];
+const removal = ['test/removal.e2e.test.ts'];
 
 /** [what is removed, file, text to find (must occur once), replacement, test files] */
 const mutations = [
@@ -127,8 +128,8 @@ const mutations = [
     ['participants: any prefix accepted', 'src/participants/participants.service.ts', 'if (!membership.participantPrefix || code?.prefix !== membership.participantPrefix) {', 'if (false) {'],
     ['surveys: another field worker\'s participant accepted', 'src/sync/sync.service.ts', '          (participant.createdById === enumeratorId || leads.has(participant.projectId));', '          true;'],
     ['interview guides: closed questions allowed', 'src/forms/forms.service.ts', "      if (check.success && form.kind === 'INTERVIEW_GUIDE') {", '      if (false) {'],
-    ['recording zips: not limited to the project', 'src/participants/participants.service.ts', "        id,\n        participant: { projectId: membership.projectId },\n        ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n      },\n      include: {\n        participant: { select: { id: true, code: true } },", "        id,\n        ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n      },\n      include: {\n        participant: { select: { id: true, code: true } },"],
-    ['transcripts: not limited to the project', 'src/participants/participants.service.ts', "      id,\n      participant: { projectId: membership.projectId },\n      ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n    };", "      id,\n      ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n    };"],
+    ['recording zips: not limited to the project', 'src/participants/participants.service.ts', "        id,\n        ...notVoided,\n        participant: { projectId: membership.projectId },\n        ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n      },\n      include: {\n        participant: { select: { id: true, code: true } },", "        id,\n        ...notVoided,\n        ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n      },\n      include: {\n        participant: { select: { id: true, code: true } },"],
+    ['transcripts: not limited to the project', 'src/participants/participants.service.ts', "      id,\n      ...notVoided,\n      participant: { projectId: membership.projectId },\n      ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n    };", "      id,\n      ...notVoided,\n      ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n    };"],
     ['transcripts: field workers can edit anyone\'s', 'src/participants/participants.service.ts', "      participant: { projectId: membership.projectId },\n      ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n    };", "      participant: { projectId: membership.projectId },\n    };"],
     ['transcripts: a save from an old version overwrites a newer one', 'src/participants/participants.service.ts', 'where: { interviewId, updatedAt: base },\n        data: { text,', 'where: { interviewId },\n        data: { text,'],
     ['recording zips: field workers can download anyone\'s', 'src/participants/participants.service.ts', "        participant: { projectId: membership.projectId },\n        ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),\n      },\n      include: {\n        participant: { select: { id: true, code: true } },", "        participant: { projectId: membership.projectId },\n      },\n      include: {\n        participant: { select: { id: true, code: true } },"],
@@ -202,6 +203,53 @@ const mutations = [
   ['slow requests: everything may take an hour', 'src/slow-requests.ts', '    if (!isAudioUpload(req)) cutOffAfter(usualLimitMs);\n', '', ['test/slow-requests.e2e.test.ts']],
   ['slow requests: a refused upload keeps its connection', 'src/slow-requests.ts', '      if (!req.complete) cutOffAfter(afterAnswerMs);\n', '', ['test/slow-requests.e2e.test.ts']],
   ['migration: a deactivated admin can become platform owner', '../../packages/db/prisma/migrations/20261124180000_projects/migration.sql', 'ORDER BY u."isActive" DESC, u."createdAt", u."id"', 'ORDER BY u."createdAt", u."id"', ['test/projects-migration.e2e.test.ts']],
+  // Phase 11b: voiding and erasing surveys and interviews.
+  ['removal: field workers may void and erase', 'src/removal/removal.controller.ts',
+    "@ProjectRoles('OWNER')\nexport class RemovalController", "@ProjectRoles('OWNER', 'COLLECTOR')\nexport class RemovalController", [...isolation, ...removal]],
+  ['removal: survey not looked up in the project', 'src/removal/removal.service.ts', ' AND f."projectId" = ${projectId}::uuid', '', [...isolation, ...removal]],
+  ['removal: interview not looked up in the project', 'src/removal/removal.service.ts', ' AND p."projectId" = ${projectId}::uuid', '', [...isolation, ...removal]],
+  ['erase: password not checked', 'src/removal/removal.service.ts',
+    "    if (!(await this.passwords.verify(user.passwordHash, input.password))) throw fieldProblem('password', 'That is not your password.');\n", '', removal],
+  ['erase: participant code not checked', 'src/removal/removal.service.ts', 'if (!confirmCodeMatches(input.confirmCode, expected)) {', 'if (false) {', removal],
+  ['erase: not rate limited', 'src/removal/removal.service.ts',
+    "    this.limiter.consume(`erase-user:${userId}`, ERASES_PER_HOUR, HOUR_MS, 'Too many erase attempts. Try again later.');\n", '', removal],
+  ['erase: audio files left on disk', 'src/removal/removal.service.ts', '    if (files.length > 0) await this.deleteFiles(files);\n', '', removal],
+  ['erase: no tombstone left', 'src/removal/removal.service.ts',
+    '      await tx.erasedItem.create({ data: { projectId, kind, itemId: id, collectorId: item.collectorId, erasedById: userId } });\n', '', removal],
+  ['sync: an erased survey is not answered "erased"', 'src/sync/sync.service.ts', '      if (erased.has(item.id)) {', '      if (false) {', removal],
+  ['sync: an erased interview is not answered "erased"', 'src/participants/participants.service.ts', '    if (erased) {\n      return reject(', '    if (false) {\n      return reject(', removal],
+  ['void: participant page shows voided surveys', 'src/participants/participants.service.ts',
+    'where: { ...notVoided, ...(mine ? { enumeratorId: membership.userId } : {}) },', 'where: { ...(mine ? { enumeratorId: membership.userId } : {}) },', removal],
+  ['void: a voided survey can still be opened', 'src/submissions/submissions.service.ts',
+    '    ...notVoided,\n    formVersion: { form: { projectId: membership.projectId } },', '    formVersion: { form: { projectId: membership.projectId } },', removal],
+  ['void: field workers see the voided list', 'src/participants/participants.service.ts',
+    "const voided = membership.role === 'OWNER' ? await this.voidedOf(p.id) : [];", 'const voided = await this.voidedOf(p.id);', removal],
+  ["void: a voided interview's audio still plays", 'src/participants/participants.service.ts',
+    '        interview: {\n          ...notVoided,\n          participant: { projectId: membership.projectId },', '        interview: {\n          participant: { projectId: membership.projectId },', removal],
+  ['sync/removed: erased items of others listed', 'src/removal/removal.service.ts',
+    'where: { collectorId: userId, erasedAt: { gte: since } },', 'where: { erasedAt: { gte: since } },', removal],
+  // After the independent security review of Phase 11b.
+  ['removal: a lead made a field worker meanwhile can still change data', 'src/removal/removal.service.ts',
+    "    if (member.role !== 'OWNER') throw new ForbiddenException('Only research leads of this project can do this.');\n", '', removal],
+  ['sync: an erased survey id answered "erased" to another project', 'src/sync/sync.service.ts', 'erased.get(item.id) === version.form.projectId ?', 'true ?', removal],
+  ['sync: an erased interview id answered "erased" to another project', 'src/participants/participants.service.ts',
+    '        erased.projectId === version.form.projectId\n', '        true\n', removal],
+  ['sync: a recording id waiting for deletion can be used again', 'src/participants/participants.service.ts', '      if (waiting) return reject(', '      if (false) return reject(', removal],
+  ['migration: a survey deleted without a tombstone', '../../packages/db/prisma/migrations/20261221120000_void_and_erase/migration.sql',
+    `       AND EXISTS (SELECT 1 FROM "ErasedItem" WHERE "kind" = 'SURVEY' AND "itemId" = OLD."id") THEN`, '       THEN', removal],
+  ['migration: recordings deleted without a tombstone', '../../packages/db/prisma/migrations/20261221120000_void_and_erase/migration.sql',
+    `       AND EXISTS (SELECT 1 FROM "ErasedItem" WHERE "kind" = 'INTERVIEW' AND "itemId" = OLD."interviewId") THEN`, '       THEN', removal],
+  ['migration: a void can be rewritten', '../../packages/db/prisma/migrations/20261221120000_void_and_erase/migration.sql',
+    `    RAISE EXCEPTION 'Submission % is append-only (%): only voiding or restoring it is allowed', OLD."id", TG_OP;`,
+    `    IF (to_jsonb(NEW) - ARRAY['voidedAt', 'voidedById', 'voidReason']) IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['voidedAt', 'voidedById', 'voidReason']) THEN RAISE EXCEPTION 'Submission % is append-only (%): only voiding or restoring it is allowed', OLD."id", TG_OP; END IF;`, removal],
+  ['migration: the record can be truncated', '../../packages/db/prisma/migrations/20261221120000_void_and_erase/migration.sql',
+    'BEFORE TRUNCATE ON "RemovalRecord"', 'BEFORE UPDATE ON "RemovalRecord"', removal],
+  ['migration: a recording id waiting for deletion can be used again', '../../packages/db/prisma/migrations/20261221120000_void_and_erase/migration.sql',
+    `  IF EXISTS (SELECT 1 FROM "FileToDelete" WHERE "name" = NEW."id"::text) THEN`, '  IF false THEN', removal],
+  ['migration: an erased survey id blocks an interview with the same id', '../../packages/db/prisma/migrations/20261221120000_void_and_erase/migration.sql',
+    `               AND "kind" = CASE TG_TABLE_NAME WHEN 'Submission' THEN 'SURVEY' ELSE 'INTERVIEW' END::"CollectedKind") THEN`, '               ) THEN', removal],
+  ['worker: an erase recorded around the snapshot keeps its quotes', '../worker/src/jobs/theme-analysis.ts',
+    "since.some((r) => r.action === 'ERASED')", 'false', ['../worker/test/removal.test.ts']],
 ];
 
 // --check: change nothing; confirm every check's original code is in place

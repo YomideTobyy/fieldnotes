@@ -54,6 +54,8 @@ export const submissionViewSchema = z.object({
   answers: z.record(z.string(), z.unknown()),
   collectedAt: z.iso.datetime(),
   receivedAt: z.iso.datetime(),
+  /** Phase 6: the participant it was filled in for (null: none). */
+  participant: z.object({ id: z.uuid(), code: z.string() }).nullable().default(null),
 });
 export type SubmissionView = z.infer<typeof submissionViewSchema>;
 

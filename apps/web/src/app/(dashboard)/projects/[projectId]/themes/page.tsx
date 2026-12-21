@@ -115,6 +115,7 @@ export default async function ThemesPage({ params }: { params: Promise<{ project
                   <td>{t.when(a.createdAt)}</td>
                   <td>
                     <StatusBadge status={a.status} />
+                    {a.outdatedAt && <span className="badge failed">{` ${t('removal.outOfDate')}`}</span>}
                   </td>
                   <td>{a.result ? a.result.themes.length : '-'}</td>
                   <td>

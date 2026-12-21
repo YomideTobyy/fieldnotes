@@ -1,6 +1,7 @@
 import { MAX_SYNC_BATCH, MAX_SYNC_REQUEST_BYTES, type SyncSubmissionsResponseParsed } from '@fieldnotes/shared';
 import { ServerError } from '../api/client';
 import type { SqlDb } from '../db/sql';
+import { isErased } from '../participants/removed';
 
 // Sending finished interviews to the server (POST /sync/submissions).
 //
@@ -27,6 +28,8 @@ export type SendBatch = (items: UploadItem[]) => Promise<SyncSubmissionsResponse
 export interface UploadResult {
   sent: number;
   rejected: number;
+  /** Erased on the server by a research lead (Phase 11b): removed from this phone. */
+  dropped?: number;
   /** Still waiting (e.g. the session ended mid-way). */
   remaining: number;
   sessionEnded: boolean;
@@ -103,6 +106,7 @@ export async function uploadQueued(db: SqlDb, userId: string, send: SendBatch, n
   const items = await queued(db, userId);
   let sent = 0;
   let rejected = 0;
+  let dropped = 0;
   let done = 0;
   // Batches still to send, next first.
   const pending = batches(items);
@@ -133,7 +137,7 @@ export async function uploadQueued(db: SqlDb, userId: string, send: SendBatch, n
       throw error;
     }
     if (!response) {
-      return { sent, rejected, remaining: items.length - done, sessionEnded: true };
+      return { sent, rejected, ...(dropped ? { dropped } : {}), remaining: items.length - done, sessionEnded: true };
     }
     await db.withTransactionAsync(async () => {
       for (const result of response.results) {
@@ -146,6 +150,10 @@ export async function uploadQueued(db: SqlDb, userId: string, send: SendBatch, n
             item.id,
           );
           sent += 1;
+        } else if (isErased(result.errors)) {
+          // A research lead erased it for good: the phone's copy goes too.
+          await db.runAsync("DELETE FROM interviews WHERE id = ? AND status = 'queued'", item.id);
+          dropped += 1;
         } else {
           await db.runAsync(
             "UPDATE interviews SET status = 'rejected', problems = ? WHERE id = ? AND status = 'queued'",
@@ -158,5 +166,5 @@ export async function uploadQueued(db: SqlDb, userId: string, send: SendBatch, n
     });
     done += batch.length;
   }
-  return { sent, rejected, remaining: items.length - sent - rejected, sessionEnded: false };
+  return { sent, rejected, ...(dropped ? { dropped } : {}), remaining: items.length - sent - rejected - dropped, sessionEnded: false };
 }

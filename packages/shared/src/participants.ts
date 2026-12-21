@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { stableIdSchema } from './form-definition.js';
 import { transcriptViewSchema } from './transcripts.js';
+import { voidedItemSchema } from './removal.js';
 
 // Participants and recorded interviews (Phase 6).
 //
@@ -268,6 +269,8 @@ export const participantDetailSchema = participantSummarySchema.extend({
     }),
   ),
   interviews: z.array(interviewViewSchema),
+  /** Phase 11b: their voided surveys and interviews (research leads only; empty for field workers). */
+  voided: z.array(voidedItemSchema).default([]),
 });
 export type ParticipantDetail = z.infer<typeof participantDetailSchema>;
 

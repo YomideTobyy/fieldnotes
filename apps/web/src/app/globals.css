@@ -895,3 +895,106 @@ details.card > summary {
 details.card[open] > summary {
   margin-bottom: 0.75rem;
 }
+
+/* Phase 11b: the "More" menu on a survey or interview, and its dialogs. */
+.button.danger {
+  background: var(--danger-text);
+  border-color: var(--danger-text);
+  color: var(--surface);
+}
+
+.item-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.item-row h1,
+.item-row h4 {
+  margin-right: auto;
+}
+
+.item-menu {
+  position: relative;
+}
+
+.item-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.item-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.item-menu-list {
+  position: absolute;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 12rem;
+  margin-top: 0.3rem;
+  padding: 0.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 15%);
+}
+
+.confirm-dialog {
+  max-width: 34rem;
+  width: calc(100% - 2rem);
+  padding: 1.25rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.confirm-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.confirm-dialog h2 {
+  margin-top: 0;
+}
+
+.confirm-dialog label {
+  display: block;
+  margin-top: 0.75rem;
+  font-weight: 600;
+}
+
+.confirm-dialog input {
+  width: 100%;
+}
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.erase-facts {
+  padding-left: 1.2rem;
+}
+
+.erase-facts li + li {
+  margin-top: 0.35rem;
+}
+
+.voided-list {
+  list-style: none;
+  padding: 0;
+}
+
+.voided-list li + li {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}

@@ -45,6 +45,7 @@ async function main() {
     handlers: buildHandlers({
       db,
       exportsDir: env.EXPORTS_DIR,
+      recordingsDir: env.RECORDINGS_DIR,
       retentionDays: env.EXPORT_RETENTION_DAYS,
       themeModel,
       ai,

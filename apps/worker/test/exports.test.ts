@@ -353,8 +353,11 @@ describe('export jobs (real Postgres test database + Redis)', () => {
       const system = new Queue(QUEUES.system, { connection, prefix });
       queues.push(system);
       const schedulers = await system.getJobSchedulers();
-      expect(schedulers).toHaveLength(1);
-      expect(schedulers[0]).toMatchObject({ key: 'expire-exports-hourly', every: 3_600_000 });
+      // Expiring exports, and (Phase 11b) deleting the audio of erased interviews.
+      expect(schedulers.map((s) => [s.key, s.every]).sort()).toEqual([
+        ['delete-files-hourly', 3_600_000],
+        ['expire-exports-hourly', 3_600_000],
+      ]);
     });
   });
 });

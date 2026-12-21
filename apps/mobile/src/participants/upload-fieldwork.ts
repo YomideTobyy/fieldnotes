@@ -1,6 +1,7 @@
 import { MAX_SYNC_INTERVIEWS, MAX_SYNC_PARTICIPANTS, type SyncSubmissionsResponseParsed } from '@fieldnotes/shared';
 import type { SqlDb } from '../db/sql';
 import { markParticipant, queuedParticipants } from './participant-store';
+import { dropRecorded, isErased } from './removed';
 import { markRecordedInterview, markRecording, pendingRecordings, queuedRecordedInterviews, type LocalRecording } from './recorded-interview-store';
 
 // Sending participants, recorded interviews and their audio (Phase 6).
@@ -17,6 +18,8 @@ export interface FieldworkResult {
   sent: number;
   rejected: number;
   sessionEnded: boolean;
+  /** Phase 11b: audio files of interviews erased on the server, to delete from the phone. */
+  dropFiles?: string[];
 }
 
 function chunks<T>(items: T[], size: number): T[][] {
@@ -66,7 +69,10 @@ export async function uploadParticipants(db: SqlDb, userId: string, send: Send):
   return count;
 }
 
-/** Finished recorded interviews (their details; the audio follows). */
+/**
+ * Finished recorded interviews (their details; the audio follows). One a
+ * research lead erased on the server is removed from the phone (Phase 11b).
+ */
 export async function uploadRecordedInterviews(db: SqlDb, userId: string, send: Send): Promise<FieldworkResult> {
   const count: FieldworkResult = { sent: 0, rejected: 0, sessionEnded: false };
   const queued = await queuedRecordedInterviews(db, userId);
@@ -74,7 +80,15 @@ export async function uploadRecordedInterviews(db: SqlDb, userId: string, send: 
   for (const batch of chunks(queued, Math.min(5, MAX_SYNC_INTERVIEWS))) {
     const response = await send(batch);
     if (!response) return { ...count, sessionEnded: true };
-    await applyResults(response, batch.map((i) => i.id), (id, r) => markRecordedInterview(db, id, r), count);
+    await applyResults(
+      response,
+      batch.map((i) => i.id),
+      async (id, r) => {
+        if (r.status === 'rejected' && isErased(r.problems)) count.dropFiles = [...(count.dropFiles ?? []), ...(await dropRecorded(db, id))];
+        else await markRecordedInterview(db, id, r);
+      },
+      count,
+    );
   }
   return count;
 }

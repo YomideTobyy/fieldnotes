@@ -47,6 +47,12 @@ export default async function AnalysisPage({ params }: { params: Promise<{ proje
           {analysis.error ? ` ${t('themes.lastTryError', { error: analysis.error })}` : ''}
         </p>
       )}
+      {analysis.outdatedAt && (
+        <p className="notice error" role="status" data-testid="analysis-outdated">
+          {t('removal.analysisOutdated', { when: t.when(analysis.outdatedAt) })}
+          {analysis.quotesRemoved ? ` ${t('removal.quotesRemoved')}` : ''}
+        </p>
+      )}
       {analysis.status === 'FAILED' && (
         <p className="notice error" role="alert">
           {analysis.error ?? t('themes.analysisFailed')}
