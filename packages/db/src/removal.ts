@@ -113,15 +113,18 @@ const RECORDING_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * Returns how many are still listed.
  */
 export async function deleteErasedFiles(db: Db, recordingsDir: string, names?: string[]): Promise<{ deleted: number; left: number }> {
-  // A missing folder (the storage volume not mounted, another RECORDINGS_DIR)
-  // would make every file look deleted: refuse, and keep the list.
-  const folder = await stat(recordingsDir).catch(() => null);
-  if (!folder?.isDirectory()) throw new Error(`The recordings folder ${recordingsDir} is not there: no file was deleted`);
   const listed = await db.fileToDelete.findMany({
     where: names ? { name: { in: names } } : {},
     orderBy: { createdAt: 'asc' },
     take: 1000,
   });
+  if (listed.length === 0) return { deleted: 0, left: await db.fileToDelete.count() };
+  // A missing folder (the storage volume not mounted, another RECORDINGS_DIR)
+  // would make every file look deleted: refuse, and keep the list. (Only
+  // checked when there is something to delete: the folder appears with the
+  // first audio upload.)
+  const folder = await stat(recordingsDir).catch(() => null);
+  if (!folder?.isDirectory()) throw new Error(`The recordings folder ${recordingsDir} is not there: no file was deleted`);
   let deleted = 0;
   for (const { name } of listed) {
     // The database only allows recording ids; checked again before touching the disk.

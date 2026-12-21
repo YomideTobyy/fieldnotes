@@ -118,6 +118,8 @@ describe('voiding and erasing, in the worker (real Postgres test database)', () 
   });
 
   it('a missing recordings folder (storage not mounted) deletes nothing and keeps the list', async () => {
+    // Nothing to delete: fine without the folder (it appears with the first upload).
+    expect(await deleteFilesJob({ db, recordingsDir: join(dir, 'not-yet') }).run({}, context)).toEqual({ deleted: 0 });
     const name = randomUUID();
     await db.fileToDelete.create({ data: { name } });
     await expect(deleteFilesJob({ db, recordingsDir: join(dir, 'not-mounted') }).run({}, context)).rejects.toThrow(/is not there/);
