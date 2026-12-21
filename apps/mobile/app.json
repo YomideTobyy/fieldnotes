@@ -44,6 +44,12 @@
     ],
     "experiments": {
       "typedRoutes": false
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "b6e22140-bac6-4bd4-83df-2ec62fc4792f"
+      }
+    },
+    "owner": "yomide"
   }
 }
