@@ -1,5 +1,6 @@
 // pnpm brand:build              every PNG, ICO and SVG of the FieldNotes identity, from branding/*.svg
 // pnpm brand:build --check      the same, but only says whether the committed files are up to date
+//                                (SVGs byte for byte, pictures by their pixels: see difference())
 // pnpm brand:use <name>         makes branding/alternatives/<name>.svg the mark, then builds
 //
 // Sources (the only files to edit by hand): branding/mark.svg, branding/icon-background.svg,
@@ -270,17 +271,60 @@ async function preview() {
 
 // --- Write (or compare) ------------------------------------------------------
 
+/** The PNG images inside a file: the file itself, or each entry of an .ico. */
+function pngsIn(path, data) {
+  if (!path.endsWith('.ico')) return [data];
+  const count = data.readUInt16LE(4);
+  return Array.from({ length: count }, (_, i) => {
+    const size = data.readUInt32LE(6 + 16 * i + 8);
+    const offset = data.readUInt32LE(6 + 16 * i + 12);
+    return data.subarray(offset, offset + size);
+  });
+}
+
+/**
+ * Whether a committed picture shows what the build would make. SVGs must match
+ * byte for byte. PNG bytes differ slightly between operating systems (the
+ * image library rounds and picks palettes its own way), so pictures are
+ * compared by their pixels: same size, and at most 1 % of pixels differing by
+ * more than a faint edge (24 of 255 in a channel). Returns null when the same,
+ * or why not.
+ */
+async function difference(path, committed, made) {
+  if (committed.equals(made)) return null;
+  if (!/\.(png|ico)$/.test(path)) return 'different content';
+  const a = pngsIn(path, committed);
+  const b = pngsIn(path, made);
+  if (a.length !== b.length) return `${a.length} images instead of ${b.length}`;
+  for (let i = 0; i < a.length; i++) {
+    const [x, y] = await Promise.all([a[i], b[i]].map((png) => sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true })));
+    if (x.info.width !== y.info.width || x.info.height !== y.info.height) {
+      return `${x.info.width}x${x.info.height} instead of ${y.info.width}x${y.info.height}`;
+    }
+    let off = 0;
+    for (let p = 0; p < x.data.length; p += 4) {
+      const far = [0, 1, 2, 3].some((c) => Math.abs(x.data[p + c] - y.data[p + c]) > 24);
+      if (far) off += 1;
+    }
+    const share = off / (x.data.length / 4);
+    if (share > 0.01) return `${(share * 100).toFixed(2)} % of pixels differ`;
+    if (off > 0) console.log(`  ${path}: ${(share * 100).toFixed(3)} % of pixels differ slightly (allowed)`);
+  }
+  return null;
+}
+
 let stale = 0;
 for (const [path, data] of outputs) {
   const target = join(root, path);
-  const same = existsSync(target) && readFileSync(target).equals(data);
   if (checkOnly) {
-    if (!same) {
+    const why = existsSync(target) ? await difference(path, readFileSync(target), data) : 'missing';
+    if (why) {
       stale += 1;
-      console.log(`out of date: ${path}`);
+      console.log(`out of date: ${path} (${why})`);
     }
     continue;
   }
+  const same = existsSync(target) && readFileSync(target).equals(data);
   if (!same) {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, data);

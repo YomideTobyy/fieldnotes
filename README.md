@@ -612,7 +612,7 @@ Windows, San Francisco on Apple devices), beside the mark.
 
 ```powershell
 pnpm brand:build            # makes every PNG, ICO and SVG from them (sharp, no network)
-pnpm brand:build --check    # only says whether the committed pictures are up to date
+pnpm brand:build --check    # only says whether the committed pictures are up to date (CI runs it)
 ```
 
 It writes the phone app's icon, Android adaptive and themed (one-colour) icon
@@ -622,7 +622,9 @@ dashboard's favicons, home-screen icons and the picture shown for shared links
 `branding/out/`, and [branding/preview.png](branding/preview.png): every icon
 at 48, 72, 96 and 192 px on light, dark and coloured backgrounds, cut as
 circle, rounded square and squircle the way Android launchers do. Running it
-twice gives the same bytes. The output is committed, so building the app or
+twice on one computer gives the same bytes; `--check` (also run by CI)
+compares SVGs byte for byte and pictures by their pixels, because Linux and
+Windows write slightly different PNG bytes for the same picture. The output is committed, so building the app or
 the dashboard never needs it.
 
 **Changing your mind.** Two other marks in the same colours are ready in
