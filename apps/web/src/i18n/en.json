@@ -89,7 +89,8 @@
     "somethingWentWrong": "Something went wrong",
     "dashboardCouldNotLoadThis": "The dashboard could not load this page. Check that the API (pnpm api:dev) and Redis (pnpm infra:up) are running, then try again.",
     "tryAgain": "Try again",
-    "siteDescription": "Manage forms, submissions and users of FieldNotes."
+    "siteDescription": "Manage forms, submissions and users of FieldNotes.",
+    "appName": "FieldNotes"
   },
   "email": {
     "passwordRecoveryByEmailOff": "<b>Password recovery by email is off.</b> Someone who forgets their password needs a research lead to make them a reset link (Team page), and only field workers whose every project that lead leads can get one. Research leads, and people in projects with different leads, can't recover a forgotten password until email is on. You can't reset anyone's password yourself. To turn it on, set the SMTP_ settings and PUBLIC_WEB_URL on the server (see .env.production.example), then restart.",

@@ -1,0 +1,5 @@
+<svg role="img" aria-label="FieldNotes" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><!-- Made by pnpm brand:build from branding/mark.svg: do not edit. --><rect width="256" height="256" rx="56.32" fill="#14532D"/><g transform="translate(10.24 10.24) scale(0.92)"><g fill="#F8FAF5"><path d="M64 24H146V78Q146 86 154 86H208V216Q208 232 192 232H64Q48 232 48 216V40Q48 24 64 24Z"/>
+    <path d="M156 24L208 76H164Q156 76 156 68Z"/></g><g fill="#F59E0B"><rect x="62" y="128" width="24" height="56" rx="12"/>
+    <rect x="98" y="104" width="24" height="104" rx="12"/>
+    <rect x="134" y="118" width="24" height="76" rx="12"/>
+    <rect x="170" y="136" width="24" height="40" rx="12"/></g></g></svg>

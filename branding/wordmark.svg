@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 128" width="560" height="128">
+  <!-- The wordmark: "FieldNotes" in the system font the app and dashboard use
+       (Roboto on Android, Segoe UI on Windows, San Francisco on Apple), with
+       room on the left (the "mark-slot" box) where pnpm brand:build puts the
+       mark on its green tile (branding/out/logo.svg). Text is never turned into
+       pixels: no PNG contains it, so the build stays the same on every computer. -->
+  <style>
+    .word { fill: #14532D; font: 700 72px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; letter-spacing: -1px; }
+    @media (prefers-color-scheme: dark) { .word { fill: #F8FAF5; } }
+  </style>
+  <rect id="mark-slot" x="0" y="0" width="128" height="128" fill="none"/>
+  <text class="word" x="156" y="89">FieldNotes</text>
+</svg>

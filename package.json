@@ -1,12 +1,14 @@
 {
   "name": "fieldnotes",
   "private": true,
+  "license": "AGPL-3.0-only",
   "packageManager": "pnpm@10.12.1",
   "engines": {
     "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
   },
   "devDependencies": {
-    "concurrently": "^10.0.7"
+    "concurrently": "^10.0.7",
+    "sharp": "0.35.5"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -39,6 +41,8 @@
     "infra:ps": "docker compose ps",
     "infra:logs": "docker compose logs -f",
     "mobile:apk": "pnpm --filter @fieldnotes/mobile build:apk",
-    "mobile:apk:production": "pnpm --filter @fieldnotes/mobile build:apk:production"
+    "mobile:apk:production": "pnpm --filter @fieldnotes/mobile build:apk:production",
+    "brand:build": "node scripts/brand-build.mjs",
+    "brand:use": "node scripts/brand-build.mjs --use"
   }
 }

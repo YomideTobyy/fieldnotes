@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Alternative mark: a speech bubble (a conversation) with a sound wave in
+       it. Same rules as branding/mark.svg. -->
+  <g id="page" fill="#F8FAF5">
+    <path d="M64 44H192Q220 44 220 72V152Q220 180 192 180H112L70 220Q62 226 64 214L70 180H64Q36 180 36 152V72Q36 44 64 44Z"/>
+  </g>
+  <g id="wave" fill="#F59E0B">
+    <rect x="62" y="90" width="22" height="44" rx="11"/>
+    <rect x="95" y="70" width="22" height="84" rx="11"/>
+    <rect x="128" y="78" width="22" height="68" rx="11"/>
+    <rect x="161" y="95" width="22" height="34" rx="11"/>
+  </g>
+</svg>

@@ -1,3 +1,4 @@
+import { AuthBrand } from '../../components/brand-mark';
 import type { Metadata } from 'next';
 import { getT } from '../../i18n/server';
 import { ConfirmEmailForm } from './confirm-form';
@@ -15,6 +16,7 @@ export default async function ConfirmEmailPage() {
   return (
     <main className="login">
       <div className="card">
+        <AuthBrand name={t('common.appName')} />
         <h1>{t('emailChange.confirmTitle')}</h1>
         <ConfirmEmailForm />
       </div>

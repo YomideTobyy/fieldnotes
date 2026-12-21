@@ -12,6 +12,8 @@
   --info-bg: #e9f1ec;
   --info-text: #24543d;
   --radius: 8px;
+  /* Round the FieldNotes mark: none on light, a thin line on dark (its green is close to the dark background). */
+  --mark-ring: transparent;
   color-scheme: light;
 }
 
@@ -29,6 +31,7 @@
     --danger-text: #f3b5b5;
     --info-bg: #1d3328;
     --info-text: #b8e0c9;
+    --mark-ring: #3d4641;
     color-scheme: dark;
   }
 }
@@ -45,6 +48,7 @@
   --danger-text: #f3b5b5;
   --info-bg: #1d3328;
   --info-text: #b8e0c9;
+  --mark-ring: #3d4641;
   color-scheme: dark;
 }
 
@@ -179,8 +183,28 @@ input[type='password'] {
 }
 
 .topbar .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   font-weight: 700;
   margin-right: auto;
+}
+
+/* The FieldNotes mark (components/brand-mark.tsx); its size is set on the <img>. */
+.brand-mark {
+  display: block;
+  flex: none;
+  border-radius: 22%;
+  box-shadow: 0 0 0 1px var(--mark-ring);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin: 0 0 1rem;
+  font-weight: 700;
+  font-size: 1.125rem;
 }
 
 .topbar nav {

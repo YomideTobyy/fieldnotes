@@ -14,3 +14,7 @@ Dockerfile text eol=lf
 docker-compose*.yml text eol=lf
 .env*.example text eol=lf
 deploy/** text eol=lf
+
+# Pictures made by pnpm brand:build are compared byte for byte (--check).
+*.svg text eol=lf
+*.ico binary

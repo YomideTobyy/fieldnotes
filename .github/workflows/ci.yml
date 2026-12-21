@@ -71,6 +71,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The committed icons and logos match branding/*.svg (pnpm brand:build).
+      - name: Brand pictures are up to date
+        run: pnpm brand:build --check
+
       - name: Build
         run: pnpm build
 
@@ -142,6 +146,12 @@ jobs:
           [ "$states" = "healthy " ] || { compose logs --tail 80; exit 1; }
           curl -fsS http://127.0.0.1:3101/health
           curl -fsS -o /dev/null -w 'dashboard login page: %{http_code}\n' http://127.0.0.1:3102/login
+          # The brand pictures are served without signing in (200, not a redirect to /login).
+          for path in /favicon.ico /icon.svg /icon.png /apple-icon.png /opengraph-image.png /manifest.webmanifest /icons/icon-192.png /icons/maskable-512.png /brand/mark-tile.svg; do
+            code="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:3102$path")"
+            echo "dashboard $path: $code"
+            [ "$code" = 200 ] || exit 1
+          done
 
       # Real reads and writes through the apps' own (non-superuser) database
       # account: the first sign-up with PLATFORM_OWNER_EMAIL becomes the owner.

@@ -3,8 +3,10 @@
     "name": "FieldNotes",
     "slug": "fieldnotes",
     "scheme": "fieldnotes",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "orientation": "portrait",
+    "icon": "./assets/brand/icon.png",
+    "backgroundColor": "#14532D",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "org.fieldnotes.app",
@@ -12,7 +14,12 @@
     },
     "android": {
       "package": "org.fieldnotes.app",
-      "versionCode": 2,
+      "versionCode": 3,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/brand/adaptive-foreground.png",
+        "monochromeImage": "./assets/brand/adaptive-monochrome.png",
+        "backgroundColor": "#14532D"
+      },
       "allowBackup": false,
       "permissions": ["android.permission.VIBRATE"]
     },
@@ -25,6 +32,19 @@
       "expo-secure-store",
       "expo-status-bar",
       "expo-sqlite",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/brand/splash-icon.png",
+          "imageWidth": 240,
+          "resizeMode": "contain",
+          "backgroundColor": "#14532D",
+          "dark": {
+            "image": "./assets/brand/splash-icon.png",
+            "backgroundColor": "#14532D"
+          }
+        }
+      ],
       [
         "expo-audio",
         {

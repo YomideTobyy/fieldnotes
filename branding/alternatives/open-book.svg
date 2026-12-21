@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Alternative mark: an open notebook (two pages) with a sound wave across
+       it. Same rules as branding/mark.svg. -->
+  <g id="page" fill="#F8FAF5">
+    <path d="M124 66Q90 46 52 48Q40 49 40 61V186Q40 197 52 197Q90 196 124 214Z"/>
+    <path d="M132 66Q166 46 204 48Q216 49 216 61V186Q216 197 204 197Q166 196 132 214Z"/>
+  </g>
+  <g id="wave" fill="#F59E0B">
+    <rect x="66" y="108" width="22" height="44" rx="11"/>
+    <rect x="96" y="88" width="22" height="84" rx="11"/>
+    <rect x="138" y="96" width="22" height="68" rx="11"/>
+    <rect x="168" y="113" width="22" height="34" rx="11"/>
+  </g>
+</svg>
