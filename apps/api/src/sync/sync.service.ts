@@ -175,6 +175,20 @@ export class SyncService {
       ).map((p) => [p.id, p]),
     );
 
+    // Erased for good by a research lead (Phase 11b): never stored again, and
+    // the phone is told to drop its copy. Checked only once the survey's form
+    // is known to be in one of the user's projects; erased in another project,
+    // it is just an id in use, the answer any stored id gets. Only the id is
+    // known: no content.
+    const erased = new Map(
+      (
+        await this.prisma.erasedItem.findMany({
+          where: { kind: 'SURVEY', itemId: { in: parsed.map((p) => p.item.id) } },
+          select: { itemId: true, projectId: true },
+        })
+      ).map((e) => [e.itemId, e.projectId]),
+    );
+
     // Valid items, grouped by id (in batch order), so repeats of one id are handled together.
     const byId = new Map<string, Candidate[]>();
     for (const { index, item } of parsed) {
@@ -207,6 +221,11 @@ export class SyncService {
             message: 'This form is an interview guide: it is answered in a recorded interview, not as a survey',
           },
         ]);
+        continue;
+      }
+      if (erased.has(item.id)) {
+        // Erased in another project: just an id in use (as a stored one would be).
+        reject(index, item.id, [erased.get(item.id) === version.form.projectId ? { questionId: null, code: 'erased', message: ERASED } : idConflict(ID_TAKEN)]);
         continue;
       }
       if (item.participantId) {
@@ -323,6 +342,7 @@ export class SyncService {
     if (ids.length === 0) {
       return new Map();
     }
+    // voided-ok: a retry of a voided survey is still the same survey ("duplicate").
     const rows = await this.prisma.submission.findMany({
       where: { id: { in: ids } },
       select: { id: true, enumeratorId: true, formVersionId: true, participantId: true, answersJson: true, collectedAt: true },
@@ -418,6 +438,9 @@ function compareWithStored(
   }
   return { index, id, status: 'duplicate' };
 }
+
+/** The answer for a survey or interview a research lead erased. */
+export const ERASED = 'A research lead erased this for good on the server. It is removed from this phone too.';
 
 const ID_TAKEN =
   'is already in use. Stored submissions never change; if this is a different interview, give it a new id';

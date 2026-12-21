@@ -51,6 +51,8 @@ const viewSelect = {
   model: true,
   resultJson: true,
   error: true,
+  outdatedAt: true,
+  quotesRemoved: true,
   form: { select: { title: true } },
   requestedBy: { select: { id: true, name: true } },
 } satisfies Prisma.AnalysisSelect;
@@ -345,6 +347,8 @@ function toView(row: ViewRow, result: AnalysisView['result'], participants: Anal
     model: row.model,
     result,
     error: row.error,
+    outdatedAt: iso(row.outdatedAt),
+    quotesRemoved: row.quotesRemoved,
     participants,
   };
 }

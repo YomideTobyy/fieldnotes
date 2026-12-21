@@ -10,6 +10,7 @@ import {
   type RedactionCounts,
 } from '@fieldnotes/shared';
 import type { Prisma, PrismaClient } from './generated/prisma/client.js';
+import { notVoided } from './removal.js';
 
 // Collecting what an interview-question or whole-project theme analysis sends
 // (Phase 7), with personal details removed. Used by the API (the preview:
@@ -132,7 +133,7 @@ export async function prepareInterviewQuestionInput(
   limits = THEME_LIMITS,
 ): Promise<ThemeInput> {
   const interviews = await db.interview.findMany({
-    where: { formVersion: { formId }, participant: { projectId } },
+    where: { ...notVoided, formVersion: { formId }, participant: { projectId } },
     orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
     include: { participant: { select: { id: true, code: true } }, transcript: { select: { text: true } } },
   });
@@ -199,15 +200,16 @@ export async function prepareProjectInput(db: Db, projectId: string, limits = TH
     select: {
       id: true,
       code: true,
-      submissions: { orderBy: { collectedAt: 'asc' }, select: { id: true, answersJson: true, formVersion: survey } },
+      submissions: { where: notVoided, orderBy: { collectedAt: 'asc' }, select: { id: true, answersJson: true, formVersion: survey } },
       interviews: {
+        where: notVoided,
         orderBy: { startedAt: 'asc' },
         select: { entriesJson: true, transcript: { select: { text: true } }, formVersion: survey },
       },
     },
   });
   const anonymous = await db.submission.findMany({
-    where: { participantId: null, formVersion: { form: { projectId, kind: 'SURVEY' } } },
+    where: { ...notVoided, participantId: null, formVersion: { form: { projectId, kind: 'SURVEY' } } },
     orderBy: [{ collectedAt: 'desc' }, { id: 'desc' }],
     select: { id: true, answersJson: true, formVersion: survey },
   });

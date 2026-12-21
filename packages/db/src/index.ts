@@ -8,6 +8,7 @@ export * from './ai-switches.js';
 export * from './analysis-input.js';
 export * from './theme-input.js';
 export * from './exports.js';
+export * from './removal.js';
 
 /**
  * Options for `new PrismaClient(...)`. Prisma 7 talks to Postgres through a

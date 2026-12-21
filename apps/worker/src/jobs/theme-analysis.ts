@@ -7,6 +7,7 @@ import {
   prepareProjectInput,
   Prisma,
   type PrismaClient,
+  withoutAnyQuotes,
 } from '@fieldnotes/db';
 import {
   aiBlockMessage,
@@ -58,6 +59,13 @@ interface Prepared {
  * 3. checks the reply against what was sent (item numbers must exist,
  *    quotes must really appear in those items) and stores the result.
  */
+/**
+ * How long an erase or void may take between its start (the time its record
+ * carries) and its end: one that started this much before an analysis's
+ * snapshot may not be in it yet, and still counts as changing it.
+ */
+const REMOVAL_MARGIN_MS = 60_000;
+
 export function themeAnalysisJob({ db, themeModel, ai }: ThemeAnalysisDeps) {
   /** Why this project's answers may not be sent now, in words; null when they may. */
   async function refusal(projectId: string): Promise<string | null> {
@@ -165,23 +173,43 @@ export function themeAnalysisJob({ db, themeModel, ai }: ThemeAnalysisDeps) {
         const output = await themeModel.analyse({ kind: input.kind, questionLabel: input.label, answers: sent }, signal);
 
         // 3. Check and store.
-        const result = checkedResult(output, input.items, sent);
-        await db.analysis.update({
-          where: { id: analysisId },
-          data: {
-            status: 'SUCCEEDED',
-            finishedAt: new Date(),
-            snapshotAt,
-            answersAvailable: input.available,
-            answersAnalysed: input.items.length,
-            documentsShortened: current.scope === 'SURVEY_QUESTION' ? null : input.shortened,
-            redactions: input.redactions,
-            model: output.model,
-            resultJson: result,
-            inputTokens: output.inputTokens,
-            outputTokens: output.outputTokens,
-            error: null,
-          },
+        const checked = checkedResult(output, input.items, sent);
+        // Something it may have read was erased while it ran (Phase 11b): its
+        // quotes may come from it, so none are kept; voided or restored: the
+        // result is out of date. Read under the row's lock, so an erase can't
+        // slip in between. Two ways to know: the erase marked this analysis,
+        // or (it started while an erase was still in progress) the project's
+        // removal record has an entry from around the snapshot or later.
+        const result = await db.$transaction(async (tx) => {
+          const [now] = await tx.$queryRaw<{ quotesRemoved: boolean }[]>`
+            SELECT "quotesRemoved" FROM "Analysis" WHERE "id" = ${analysisId}::uuid FOR UPDATE`;
+          const since = await tx.removalRecord.findMany({
+            where: { projectId: current.projectId, createdAt: { gte: new Date(snapshotAt.getTime() - REMOVAL_MARGIN_MS) } },
+            select: { action: true },
+            take: 100,
+          });
+          const stripped = Boolean(now?.quotesRemoved) || since.some((r) => r.action === 'ERASED');
+          const kept = stripped ? withoutAnyQuotes(checked) : checked;
+          await tx.analysis.update({
+            where: { id: analysisId },
+            data: {
+              status: 'SUCCEEDED',
+              finishedAt: new Date(),
+              snapshotAt,
+              answersAvailable: input.available,
+              answersAnalysed: input.items.length,
+              documentsShortened: current.scope === 'SURVEY_QUESTION' ? null : input.shortened,
+              redactions: input.redactions,
+              model: output.model,
+              resultJson: kept,
+              ...(stripped ? { quotesRemoved: true } : {}),
+              ...(since.length > 0 ? { outdatedAt: new Date() } : {}),
+              inputTokens: output.inputTokens,
+              outputTokens: output.outputTokens,
+              error: null,
+            },
+          });
+          return kept;
         });
         log.info(
           `analysis ${analysisId}: ${result.themes.length} themes from ${input.items.length} items ` +

@@ -55,6 +55,23 @@ export type PingResult = z.infer<typeof pingResultSchema>;
 export const EXPIRE_EXPORTS_JOB = 'expire-exports';
 export const expireExportsJobSchema = z.strictObject({});
 
+// --- system/delete-files (Phase 11b) -----------------------------------------
+
+/**
+ * Deletes the audio files of erased interviews that are still on disk (listed
+ * in FileToDelete). The API deletes them at once; it adds this job when that
+ * fails, and the worker also runs it every hour. Fails (and is retried) while
+ * a file can't be deleted.
+ */
+export const DELETE_FILES_JOB = 'delete-files';
+export const deleteFilesJobSchema = z.strictObject({});
+export const DELETE_FILES_JOB_OPTIONS = {
+  ...DEFAULT_JOB_OPTIONS,
+  /** 1 min, 2, 4, 8... about a day in all, then the hourly run carries on. */
+  attempts: 11,
+  backoff: { type: 'exponential', delay: 60_000 },
+} as const;
+
 // --- exports/csv-export ------------------------------------------------------
 
 /**

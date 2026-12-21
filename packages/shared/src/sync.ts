@@ -140,6 +140,7 @@ export type SyncItemErrorCode =
   | 'no_recording_consent' // recordings for a participant who did not agree to be recorded
   | 'code_taken' // another participant of the project already has this code
   | 'wrong_prefix' // the code doesn't start with this user's prefix in the project
+  | 'erased' // a research lead erased this survey or interview for good: drop the phone's copy (Phase 11b)
   | 'refused_by_database'; // passed the API's checks but broke a database rule (should not happen)
 
 export interface SyncItemError {

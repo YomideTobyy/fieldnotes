@@ -40,11 +40,13 @@ import {
   type SyncParticipant,
   type SyncParticipantItem,
   type SyncSubmissionResult,
+  type VoidedItem,
 } from '@fieldnotes/shared';
-import { Prisma } from '@fieldnotes/db';
+import { notVoided, Prisma } from '@fieldnotes/db';
 import type { Membership } from '../auth/authenticated-request.js';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ERASED } from '../sync/sync.service.js';
 import type { ZipFile } from './zip.js';
 
 /** Audio files one person may be sending at the same time (the app sends one at a time). */
@@ -275,6 +277,17 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
     if (version.form.kind !== 'INTERVIEW_GUIDE') {
       return reject(error('invalid_item', 'formVersionId: this form is a survey, not an interview guide'));
     }
+    // Erased for good by a research lead (Phase 11b): the phone drops its copy.
+    // Checked only now, with the guide known to be in one of the user's
+    // projects; erased in another project, it is just an id in use.
+    const erased = await this.prisma.erasedItem.findUnique({ where: { kind_itemId: { kind: 'INTERVIEW', itemId: item.id } }, select: { projectId: true } });
+    if (erased) {
+      return reject(
+        erased.projectId === version.form.projectId
+          ? error('erased', ERASED)
+          : error('id_conflict', 'This interview (or one of its recordings) has an id that is already in use.'),
+      );
+    }
     // The participant: same project; their own, or any in a project they lead.
     const participant = await this.prisma.participant.findUnique({ where: { id: item.participantId } });
     const usable =
@@ -291,6 +304,13 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
     const unknown = item.entries.find((e) => e.questionId !== null && !questionIds.has(e.questionId));
     if (unknown) {
       return reject({ questionId: unknown.questionId, code: 'unknown_question', message: `The guide has no question "${unknown.questionId}"` });
+    }
+
+    // A recording id of an erased interview whose file is still waiting to be
+    // deleted can't be used again (that file would be deleted in its place).
+    if (item.recordings.length > 0) {
+      const waiting = await this.prisma.fileToDelete.findFirst({ where: { name: { in: item.recordings.map((r) => r.id) } }, select: { name: true } });
+      if (waiting) return reject(error('id_conflict', 'This interview (or one of its recordings) has an id that is already in use.'));
     }
 
     const entries = item.entries.map((e) => ({ ...e })) as Prisma.InputJsonArray;
@@ -316,6 +336,7 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
       if (!(e instanceof Prisma.PrismaClientKnownRequestError) || e.code !== 'P2002') throw e;
     }
     // Already stored: a retry (same content, same interviewer), or a clash.
+    // voided-ok: a retry of a voided interview is still the same interview ("duplicate").
     const stored = await this.prisma.interview.findUnique({ where: { id: item.id }, include: { recordings: true } });
     const same =
       stored &&
@@ -349,6 +370,7 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
    * file. Sending it again after it arrived is harmless.
    */
   async receiveRecording(userId: string, id: string, body: Readable): Promise<{ id: string; uploaded: true }> {
+    // voided-ok: a voided interview's audio is still kept (it can be restored).
     const recording = await this.prisma.recording.findFirst({
       where: { id, interview: { interviewerId: userId, participant: { project: { members: { some: { userId } } } } } },
     });
@@ -375,7 +397,13 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
       if (this.uploads.get(id) === upload) this.uploads.delete(id);
     }
     // Only the first upload sets it (another may have finished meanwhile: the same file).
-    await this.prisma.recording.updateMany({ where: { id, uploadedAt: null }, data: { uploadedAt: new Date() } });
+    const { count } = await this.prisma.recording.updateMany({ where: { id, uploadedAt: null }, data: { uploadedAt: new Date() } });
+    // voided-ok: whether the row still exists at all (a voided interview keeps its audio).
+    if (count === 0 && !(await this.prisma.recording.findUnique({ where: { id }, select: { id: true } }))) {
+      // Erased while it was arriving (Phase 11b): the file must not stay behind.
+      await rm(join(this.recordingsDir, id), { force: true });
+      throw new NotFoundException('Recording not found.');
+    }
     return { id, uploaded: true };
   }
 
@@ -408,6 +436,11 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
       if (signal.aborted) throw new ConflictException('This recording is being sent again.');
       throw e;
     }
+  }
+
+  /** Stops the uploads of these recordings that are arriving now (their interview is being erased). */
+  stopUploads(ids: string[]): void {
+    for (const id of ids) this.uploads.get(id)?.stop.abort();
   }
 
   /** Deletes half-received files left behind when the API was stopped in the middle of an upload. */
@@ -447,7 +480,7 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
       orderBy: [{ code: 'asc' }],
       include: {
         createdBy: { select: { id: true, name: true } },
-        _count: { select: { submissions: true, interviews: true } },
+        _count: { select: { submissions: { where: notVoided }, interviews: { where: notVoided } } },
       },
     });
     return rows.map((p) => ({
@@ -471,7 +504,7 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
       include: {
         createdBy: { select: { id: true, name: true } },
         submissions: {
-          where: mine ? { enumeratorId: membership.userId } : {},
+          where: { ...notVoided, ...(mine ? { enumeratorId: membership.userId } : {}) },
           orderBy: { collectedAt: 'asc' },
           include: {
             enumerator: { select: { name: true } },
@@ -479,7 +512,7 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
           },
         },
         interviews: {
-          where: mine ? { interviewerId: membership.userId } : {},
+          where: { ...notVoided, ...(mine ? { interviewerId: membership.userId } : {}) },
           orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
           include: {
             interviewer: { select: { id: true, name: true } },
@@ -488,11 +521,11 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
             transcript: { include: { updatedBy: { select: { id: true, name: true } } } },
           },
         },
-        _count: { select: { submissions: true, interviews: true } },
       },
     });
     if (!p) throw new NotFoundException('Participant not found.');
     const numbers = await this.interviewNumbers(p.id);
+    const voided = membership.role === 'OWNER' ? await this.voidedOf(p.id) : [];
     return {
       id: p.id,
       code: p.code,
@@ -551,7 +584,45 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
           })),
         };
       }),
+      voided,
     };
+  }
+
+  /**
+   * A participant's voided surveys and interviews (Phase 11b), newest voided
+   * first: what, when, by whom and why. Never their content. Research leads only.
+   */
+  private async voidedOf(participantId: string): Promise<VoidedItem[]> {
+    const by = { voidedBy: { select: { id: true, name: true } } } as const;
+    const [surveys, interviews] = await Promise.all([
+      // voided-ok: this lists the voided ones.
+      this.prisma.submission.findMany({
+        where: { participantId, voidedAt: { not: null } },
+        select: { id: true, collectedAt: true, voidedAt: true, voidReason: true, ...by, formVersion: { select: { form: { select: { title: true } } } } },
+      }),
+      // voided-ok: this lists the voided ones.
+      this.prisma.interview.findMany({
+        where: { participantId, voidedAt: { not: null } },
+        select: { id: true, startedAt: true, voidedAt: true, voidReason: true, ...by, formVersion: { select: { form: { select: { title: true } } } } },
+      }),
+    ]);
+    const item = (
+      kind: VoidedItem['kind'],
+      row: { id: string; voidedAt: Date | null; voidReason: string | null; voidedBy: { id: string; name: string } | null; formVersion: { form: { title: string } } },
+      collectedAt: Date,
+    ): VoidedItem => ({
+      kind,
+      id: row.id,
+      title: row.formVersion.form.title,
+      collectedAt: collectedAt.toISOString(),
+      voidedAt: row.voidedAt!.toISOString(),
+      voidedBy: row.voidedBy!,
+      reason: row.voidReason ?? '',
+    });
+    return [
+      ...surveys.map((s) => item('SURVEY', s, s.collectedAt)),
+      ...interviews.map((i) => item('INTERVIEW', i, i.startedAt)),
+    ].sort((a, b) => b.voidedAt.localeCompare(a.voidedAt));
   }
 
   /**
@@ -561,6 +632,7 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
   private visibleInterview(membership: Membership, id: string): Prisma.InterviewWhereInput {
     return {
       id,
+      ...notVoided,
       participant: { projectId: membership.projectId },
       ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),
     };
@@ -579,7 +651,7 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
     const base = input.baseUpdatedAt ? new Date(input.baseUpdatedAt) : null;
     const changedMeanwhile = async () => {
       const now = await this.prisma.transcript.findUnique({
-        where: { interviewId },
+        where: { interviewId, interview: notVoided },
         include: { updatedBy: { select: { name: true } } },
       });
       return new ConflictException(
@@ -611,7 +683,7 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
       if (count === 0) throw await changedMeanwhile();
     }
     const saved = await this.prisma.transcript.findUniqueOrThrow({
-      where: { interviewId },
+      where: { interviewId, interview: notVoided },
       include: { updatedBy: { select: { id: true, name: true } } },
     });
     return toTranscriptView(saved);
@@ -634,6 +706,7 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
 
   /** 1, 2, 3... for a participant's interviews, oldest first (all of them, so names never change with who asks). */
   private async interviewNumbers(participantId: string): Promise<Map<string, number>> {
+    // voided-ok: numbers never change when one is voided or restored.
     const all = await this.prisma.interview.findMany({
       where: { participantId },
       orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
@@ -651,6 +724,7 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
     const interview = await this.prisma.interview.findFirst({
       where: {
         id,
+        ...notVoided,
         participant: { projectId: membership.projectId },
         ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),
       },
@@ -695,6 +769,7 @@ export class ParticipantsService implements OnModuleInit, OnModuleDestroy {
       where: {
         id,
         interview: {
+          ...notVoided,
           participant: { projectId: membership.projectId },
           ...(membership.role === 'COLLECTOR' ? { interviewerId: membership.userId } : {}),
         },

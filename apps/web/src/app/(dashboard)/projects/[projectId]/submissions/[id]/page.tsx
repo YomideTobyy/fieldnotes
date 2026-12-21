@@ -1,7 +1,8 @@
-import { formatAnswer, type FormDetail, type Question, type SubmissionView, type SyncFormsResponse } from '@fieldnotes/shared';
+import { formatAnswer, surveyReference, type FormDetail, type Question, type SubmissionView, type SyncFormsResponse } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
+import { ItemActions } from '../../../../../../components/item-actions';
 import { load, requireProject } from '../../../../../../lib/server';
 import { getT } from '../../../../../../i18n/server';
 
@@ -43,7 +44,19 @@ export default async function SubmissionPage({ params }: { params: Promise<{ pro
       <p>
         <Link href={`${base}/submissions?formId=${submission.formId}`}>{t('submissions.submissionsFormtitle', { formTitle: submission.formTitle })}</Link>
       </p>
-      <h1>{t('submissions.submission')}</h1>
+      <div className="item-row">
+        <h1>{t('submissions.submission')}</h1>
+        {project.role === 'OWNER' && (
+          <ItemActions
+            projectId={project.id}
+            kind="SURVEY"
+            id={submission.id}
+            name={`${submission.formTitle} (v${submission.version})`}
+            code={submission.participant ? { value: submission.participant.code, isParticipant: true } : { value: surveyReference(submission.id), isParticipant: false }}
+            leaveTo={submission.participant ? `${base}/participants/${submission.participant.id}` : `${base}/submissions?formId=${submission.formId}`}
+          />
+        )}
+      </div>
       <dl className="facts card">
         <dt>{t('submissions.form2')}</dt>
         <dd>{`${submission.formTitle} (v${submission.version})`}</dd>
@@ -53,6 +66,16 @@ export default async function SubmissionPage({ params }: { params: Promise<{ pro
         <dd>{t.when(submission.collectedAt)}</dd>
         <dt>{t('submissions.received')}</dt>
         <dd>{t.when(submission.receivedAt)}</dd>
+        {submission.participant && (
+          <>
+            <dt>{t('submissions.participant')}</dt>
+            <dd>
+              <Link href={`${base}/participants/${submission.participant.id}`}>{submission.participant.code}</Link>
+            </dd>
+          </>
+        )}
+        <dt>{t('submissions.reference')}</dt>
+        <dd className="mono">{surveyReference(submission.id)}</dd>
         <dt>{t('submissions.id')}</dt>
         <dd className="mono">{submission.id}</dd>
       </dl>

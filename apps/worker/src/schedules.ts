@@ -1,4 +1,4 @@
-import { DEFAULT_JOB_OPTIONS, EXPIRE_EXPORTS_JOB, QUEUES } from '@fieldnotes/shared';
+import { DEFAULT_JOB_OPTIONS, DELETE_FILES_JOB, EXPIRE_EXPORTS_JOB, QUEUES } from '@fieldnotes/shared';
 import { Queue, type ConnectionOptions } from 'bullmq';
 
 /**
@@ -13,6 +13,12 @@ export async function scheduleRecurringJobs(connection: ConnectionOptions, prefi
       'expire-exports-hourly',
       { every: 60 * 60 * 1000 },
       { name: EXPIRE_EXPORTS_JOB, data: {}, opts: DEFAULT_JOB_OPTIONS },
+    );
+    // Phase 11b: audio files of erased interviews the API could not delete.
+    await system.upsertJobScheduler(
+      'delete-files-hourly',
+      { every: 60 * 60 * 1000 },
+      { name: DELETE_FILES_JOB, data: {}, opts: { ...DEFAULT_JOB_OPTIONS, attempts: 1 } },
     );
   } finally {
     await system.close();

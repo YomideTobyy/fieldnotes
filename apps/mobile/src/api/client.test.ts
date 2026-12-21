@@ -34,3 +34,18 @@ describe('uploading a recording', () => {
     expect(await upload({ status: 401, body: '' })).toBeNull();
   });
 });
+
+describe('asking which sent work was removed on the server (Phase 11b)', () => {
+  const ask = (status: number, body: unknown = {}) =>
+    createApiClient('http://server.test', (async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })) as typeof fetch, 1000).removedItems('token');
+
+  it('reads the lists, and an older server (404) means nothing was removed', async () => {
+    const voided = [randomUUID()];
+    expect(await ask(200, { voided, erased: [] })).toEqual({ voided, erased: [] });
+    expect(await ask(404)).toEqual({ voided: [], erased: [] });
+    expect(await ask(401)).toBeNull();
+    await expect(ask(403, { message: 'No.' })).rejects.toThrow(ServerError);
+    // A busy or broken server: tried again at the next send.
+    await expect(ask(500, { message: 'broken' })).rejects.toThrow(OfflineError);
+  });
+});

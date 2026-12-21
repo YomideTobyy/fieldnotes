@@ -104,6 +104,7 @@ COPY --from=build /repo/packages/shared/dist packages/shared/dist
 COPY --from=build /repo/packages/db/dist packages/db/dist
 COPY --from=build /repo/apps/worker/dist apps/worker/dist
 ENV EXPORTS_DIR=/data/storage/exports \
+    RECORDINGS_DIR=/data/storage/recordings \
     WORKER_HEARTBEAT_FILE=/tmp/worker-heartbeat
 USER node
 WORKDIR /app/apps/worker

@@ -67,6 +67,7 @@ function fakeServer() {
     submit: async () => null,
     sendParticipants: async () => null,
     myParticipants: async () => null,
+    removedItems: async () => ({ voided: [], erased: [] }),
     sendInterviews: async () => null,
     uploadRecording: async () => null,
     renameMe: async (_token, name) => ({ ok: true, value: { ...auth(1).user, name } }),

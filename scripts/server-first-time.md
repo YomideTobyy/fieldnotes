@@ -326,6 +326,28 @@ install it over the old one (version 0.2.0). Sign-ins and unsent work stay on
 the phone; still, send everything first. Then do the five checks under "Try
 this once on a real phone" in the README ("The Android app").
 
+### Updating to Phase 11b (voiding and erasing)
+
+No new setting, and nothing to change in aaPanel or Nginx. **The server first,
+then the phones:**
+
+```bash
+cd /opt/fieldnotes
+./scripts/deploy.sh
+```
+
+It backs up, applies one migration (`20261221120000_void_and_erase`: new empty
+columns and tables, and new versions of the database's append-only rules) and
+restarts. The migration reads the surveys and interviews tables once to check
+the new rules; with a few thousand rows that takes well under a second, and
+while it runs uploads wait a moment. Afterwards, build the new app with
+`pnpm mobile:apk:production` and install it over the old one: it hides what was
+voided or erased. Older apps keep working without that.
+
+Remember what erasing cannot reach: your nightly backups keep an erased item
+until they are deleted (`BACKUP_KEEP_DAYS`, 14 days by default). If you ever
+restore an older backup, erased items come back; erase them again.
+
 ## If you forget your own password (platform owner)
 
 Nobody can reset the platform owner's password from the dashboard, so there

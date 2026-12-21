@@ -30,6 +30,15 @@ export const workerEnvSchema = z.looseObject({
     .string()
     .default('storage/exports')
     .transform((value) => resolve(repoRoot, value)),
+  /**
+   * Interview recordings, shared with the API (Phase 11b: the worker deletes
+   * the files of erased interviews that the API could not). Relative = from
+   * the repository root.
+   */
+  RECORDINGS_DIR: z
+    .string()
+    .default('storage/recordings')
+    .transform((value) => resolve(repoRoot, value)),
   /** Days an export file is kept before it is deleted (it holds personal data). */
   EXPORT_RETENTION_DAYS: z.preprocess(
     (value) => (value === '' || value === undefined ? undefined : value),

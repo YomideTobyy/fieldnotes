@@ -1,8 +1,11 @@
-import type { InterviewView, ParticipantDetail } from '@fieldnotes/shared';
+import type { InterviewView, ParticipantDetail, VoidedItem } from '@fieldnotes/shared';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
+import { ActionButton } from '../../../../../../components/action-button';
+import { ItemActions } from '../../../../../../components/item-actions';
 import { load, requireProject } from '../../../../../../lib/server';
+import { restoreAction } from '../../removal-actions';
 import { InterviewPlayer } from './interview-player';
 import { TranscriptEditor } from './transcript-editor';
 import { getT } from '../../../../../../i18n/server';
@@ -15,6 +18,9 @@ export default async function ParticipantPage({ params }: { params: Promise<{ pr
   const { accessToken, project } = await requireProject(projectId);
   const base = `/projects/${project.id}`;
   const p = await load<ParticipantDetail>(`${base}/participants/${id}`, accessToken);
+  // Research leads may void or erase what was collected (the API checks again).
+  const lead = project.role === 'OWNER';
+  const code = { value: p.code, isParticipant: true };
 
   return (
     <>
@@ -43,16 +49,25 @@ export default async function ParticipantPage({ params }: { params: Promise<{ pr
       ) : (
         <ul>
           {p.surveys.map((s) => (
-            <li key={s.id} data-testid="participant-survey">
-              <Link href={`${base}/submissions/${s.id}`}>{`${s.formTitle} (v${s.version})`}</Link>
-              <span className="muted">{` ${t('participants.byEnumeratornameCollectedat', { enumeratorName: s.enumeratorName, collectedAt: t.when(s.collectedAt) })}`}</span>
+            <li key={s.id} data-testid="participant-survey" className="item-row">
+              <span>
+                <Link href={`${base}/submissions/${s.id}`}>{`${s.formTitle} (v${s.version})`}</Link>
+                <span className="muted">{` ${t('participants.byEnumeratornameCollectedat', { enumeratorName: s.enumeratorName, collectedAt: t.when(s.collectedAt) })}`}</span>
+              </span>
+              {lead && <ItemActions projectId={project.id} kind="SURVEY" id={s.id} name={`${s.formTitle} (v${s.version})`} code={code} />}
             </li>
           ))}
         </ul>
       )}
 
       <h3>{t('participants.interviews')}</h3>
-      {p.interviews.length === 0 ? <p className="muted">{t('participants.noInterviewYet')}</p> : p.interviews.map((i) => <Interview key={i.id} base={base} projectId={project.id} participantId={p.id} interview={i} />)}
+      {p.interviews.length === 0 ? (
+        <p className="muted">{t('participants.noInterviewYet')}</p>
+      ) : (
+        p.interviews.map((i) => <Interview key={i.id} base={base} projectId={project.id} participantId={p.id} interview={i} lead={lead} code={p.code} />)
+      )}
+
+      {lead && p.voided.length > 0 && <Voided projectId={project.id} items={p.voided} />}
     </>
   );
 }
@@ -62,13 +77,18 @@ async function Interview({
   projectId,
   participantId,
   interview,
+  lead,
+  code,
 }: {
   base: string;
   projectId: string;
   participantId: string;
   interview: InterviewView;
+  lead: boolean;
+  code: string;
 }) {
   const t = await getT();
+  const name = t('participants.interviewNumberGuidetitleVVersion', { number: interview.number, guideTitle: interview.guideTitle, version: interview.version });
   const minutes = Math.round((Date.parse(interview.endedAt) - Date.parse(interview.startedAt)) / 60_000);
   const uploaded = interview.recordings.filter((r) => r.uploaded);
   const audio = (id: string) => `${base}/recordings/${id}/audio`;
@@ -81,7 +101,10 @@ async function Interview({
       : null;
   return (
     <section className="card" data-testid="interview">
-      <h4>{t('participants.interviewNumberGuidetitleVVersion', { number: interview.number, guideTitle: interview.guideTitle, version: interview.version })}</h4>
+      <div className="item-row">
+        <h4>{name}</h4>
+        {lead && <ItemActions projectId={projectId} kind="INTERVIEW" id={interview.id} name={name} code={{ value: code, isParticipant: true }} />}
+      </div>
       <p className="muted">{t('participants.byInterviewernameStartedatMinutes', { interviewerName: interview.interviewer.name, startedAt: t.when(interview.startedAt), minutes })}</p>
       <InterviewPlayer
         parts={interview.recordings.map((r) => ({ id: r.id, src: audio(r.id), fileName: r.fileName, durationMs: r.durationMs, uploaded: r.uploaded }))}
@@ -105,5 +128,31 @@ async function Interview({
         />
       </InterviewPlayer>
     </section>
+  );
+}
+
+/** Phase 11b: what research leads voided here, closed until opened: what, who, when, why, and Restore. */
+async function Voided({ projectId, items }: { projectId: string; items: VoidedItem[] }) {
+  const t = await getT();
+  return (
+    <details className="card" data-testid="voided">
+      <summary>{t('removal.voidedCount', { count: items.length })}</summary>
+      <p className="muted">{t('removal.voidedExplain')}</p>
+      <ul className="voided-list">
+        {items.map((item) => (
+          <li key={item.id} data-testid="voided-item" className="item-row">
+            <span>
+              <strong>{item.kind === 'SURVEY' ? t('removal.surveyTitle', { title: item.title }) : t('removal.interviewTitle', { title: item.title })}</strong>
+              <span className="muted">{` ${t('removal.collectedAt', { when: t.when(item.collectedAt) })}`}</span>
+              <br />
+              {t('removal.voidedByWhen', { name: item.voidedBy.name, when: t.when(item.voidedAt) })}
+              <br />
+              <q>{item.reason}</q>
+            </span>
+            <ActionButton label={t('removal.restore')} busyLabel={t('removal.restoring')} secondary run={restoreAction.bind(null, projectId, item.kind, item.id)} />
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

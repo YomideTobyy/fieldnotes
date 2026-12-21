@@ -86,6 +86,7 @@ export default async function AnalysesPage({ params }: { params: Promise<{ proje
                   <td>{t.when(a.createdAt)}</td>
                   <td>
                     <StatusBadge status={a.status} />
+                    {a.outdatedAt && <span className="badge failed">{` ${t('removal.outOfDate')}`}</span>}
                   </td>
                   <td>{a.result ? a.result.themes.length : '-'}</td>
                   <td>

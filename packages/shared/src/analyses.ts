@@ -117,6 +117,10 @@ export const analysisViewSchema = z.strictObject({
   model: z.string().nullable(),
   result: analysisResultSchema.nullable(),
   error: z.string().nullable(),
+  /** Phase 11b: something it read was voided, restored or erased since (null: up to date). */
+  outdatedAt: z.iso.datetime().nullable().default(null),
+  /** Phase 11b: its quotes were removed, because an erased item may be quoted. */
+  quotesRemoved: z.boolean().default(false),
   /** The codes of the participants the themes refer to, for showing and linking them. */
   participants: z.array(z.strictObject({ id: z.uuid(), code: z.string() })),
 });

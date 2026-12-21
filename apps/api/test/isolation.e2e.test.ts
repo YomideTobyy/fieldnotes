@@ -75,6 +75,11 @@ describe('project isolation (e2e)', () => {
     return JSON.stringify({
       forms,
       submissions: await prisma.submission.count({ where: { formVersion: { form: { projectId: projectB } } } }),
+      // Phase 11b: nothing of B voided or erased.
+      voidedSubmissions: await prisma.submission.count({ where: { formVersion: { form: { projectId: projectB } }, voidedAt: { not: null } } }),
+      interviews: await prisma.interview.count({ where: { participant: { projectId: projectB } } }),
+      voidedInterviews: await prisma.interview.count({ where: { participant: { projectId: projectB }, voidedAt: { not: null } } }),
+      erased: await prisma.erasedItem.count({ where: { projectId: projectB } }),
       exports: await prisma.export.count({ where: { form: { projectId: projectB } } }),
       analyses: await prisma.analysis.count({ where: { projectId: projectB } }),
       transcripts: await prisma.transcript.findMany({ where: { interview: { participant: { projectId: projectB } } } }),
@@ -211,6 +216,13 @@ describe('project isolation (e2e)', () => {
     ['get', '/ai'],
     ['put', '/ai', { enabled: false }],
     ['put', '/ai', { enabled: true, provider: 'openai', confirmed: true }],
+    // Phase 11b: voiding, restoring and erasing a survey or an interview.
+    ['post', `/submissions/${b.submissionId}/void`, { reason: 'Planted' }],
+    ['post', `/submissions/${b.submissionId}/restore`],
+    ['post', `/submissions/${b.submissionId}/erase`, { confirmCode: 'X', password: 'test-password-123' }],
+    ['post', `/interviews/${b.interviewId}/void`, { reason: 'Planted' }],
+    ['post', `/interviews/${b.interviewId}/restore`],
+    ['post', `/interviews/${b.interviewId}/erase`, { confirmCode: 'X', password: 'test-password-123' }],
   ];
 
   describe("through B's own URL, every route answers 404 to A's people (as if B did not exist)", () => {
@@ -244,7 +256,7 @@ describe('project isolation (e2e)', () => {
       );
 
     it("A's research lead gets 404 for each of B's forms, versions, submissions, exports and analyses", async () => {
-      expect(byId()).toHaveLength(18);
+      expect(byId()).toHaveLength(24);
       const before = await snapshotB();
       for (const [method, path, body] of byId()) {
         const res = await api()[method as 'post'](`/projects/${projectA}${path}`).set(as(ownerA)).send(body ?? {});
@@ -372,6 +384,13 @@ describe('project isolation (e2e)', () => {
         ['post', '/analyses/project'],
         ['put', '/ai', { enabled: false }],
         ['put', '/ai', { enabled: true, provider: 'openai', confirmed: true }],
+        // Phase 11b (refused before anything is looked up, so any id will do).
+        ['post', `/submissions/${randomUUID()}/void`, { reason: 'X' }],
+        ['post', `/submissions/${randomUUID()}/restore`],
+        ['post', `/submissions/${randomUUID()}/erase`, { confirmCode: 'X', password: 'test-password-123' }],
+        ['post', `/interviews/${randomUUID()}/void`, { reason: 'X' }],
+        ['post', `/interviews/${randomUUID()}/restore`],
+        ['post', `/interviews/${randomUUID()}/erase`, { confirmCode: 'X', password: 'test-password-123' }],
       ];
       for (const [method, path, body] of leadOnly) {
         const res = await api()[method as 'post'](`${base}${path}`).set(as(workerA)).send(body ?? {});
