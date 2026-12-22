@@ -1,3 +1,4 @@
+import { AuthBrand } from '../../components/brand-mark';
 import { services } from '../../lib/server';
 import { ForgotForm } from './forgot-form';
 import { getT } from '../../i18n/server';
@@ -13,6 +14,7 @@ export default async function ForgotPasswordPage() {
   return (
     <main className="login">
       <div className="card">
+        <AuthBrand name={t('common.appName')} />
         <h1>{t('forgotPassword.forgotYourPassword')}</h1>
         {options.email ? (
           <>

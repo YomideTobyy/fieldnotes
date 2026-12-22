@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 128" width="560" height="128">
+  <!-- Made by pnpm brand:build from branding/mark.svg: do not edit. -->
+  <style>
+    .word { fill: #F8FAF5; font: 700 72px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; letter-spacing: -1px; }
+  </style>
+  <g><rect width="128" height="128" rx="28.16" fill="#14532D"/><g transform="translate(5.12 5.12) scale(0.46)"><g fill="#F8FAF5"><path d="M64 24H146V78Q146 86 154 86H208V216Q208 232 192 232H64Q48 232 48 216V40Q48 24 64 24Z"/>
+    <path d="M156 24L208 76H164Q156 76 156 68Z"/></g><g fill="#F59E0B"><rect x="62" y="128" width="24" height="56" rx="12"/>
+    <rect x="98" y="104" width="24" height="104" rx="12"/>
+    <rect x="134" y="118" width="24" height="76" rx="12"/>
+    <rect x="170" y="136" width="24" height="40" rx="12"/></g></g></g>
+  <text class="word" x="156" y="89">FieldNotes</text>
+</svg>

@@ -17,6 +17,9 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except the login, sign-up, password recovery, email confirmation and email undo pages, the auth handlers and Next's own files.
-  matcher: ['/((?!login|signup|reset-password|forgot-password|confirm-email|undo-email-change|auth/|_next/static|_next/image|favicon.ico).*)'],
+  // Everything except the login, sign-up, password recovery, email confirmation and email undo pages, the auth handlers, Next's own files
+  // and the brand pictures (icons, manifest, the picture for shared links: a browser or a chat app fetches them without signing in).
+  matcher: [
+    '/((?!login|signup|reset-password|forgot-password|confirm-email|undo-email-change|auth/|_next/static|_next/image|favicon\\.ico|icon\\.svg|icon\\.png|apple-icon\\.png|opengraph-image\\.png|manifest\\.webmanifest|brand/|icons/).*)',
+  ],
 };

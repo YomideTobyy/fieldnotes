@@ -1,3 +1,4 @@
+import { AuthBrand } from '../../components/brand-mark';
 import type { Metadata } from 'next';
 import { ResetForm } from './reset-form';
 import { getT } from '../../i18n/server';
@@ -16,6 +17,7 @@ export default async function ResetPasswordPage() {
   return (
     <main className="login">
       <div className="card">
+        <AuthBrand name={t('common.appName')} />
         <h1>{t('resetPassword.chooseNewPassword')}</h1>
         <ResetForm />
         <p className="muted">

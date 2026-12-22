@@ -1,8 +1,36 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branding/out/logo-dark.svg">
+  <img src="branding/out/logo.svg" alt="FieldNotes" width="280" height="64">
+</picture>
+
 # FieldNotes
 
 [![CI](https://github.com/YomideTobyy/fieldnotes/actions/workflows/ci.yml/badge.svg)](https://github.com/YomideTobyy/fieldnotes/actions/workflows/ci.yml)
 
 Offline-first survey and fieldwork collection platform.
+
+## How this was built
+
+FieldNotes was built with Claude Code (Anthropic's coding assistant) from
+prompts and design decisions written by the project's author, in small phases.
+
+- **Tests:** every phase added automated tests (unit and end-to-end). Browser
+  tests came in Phase 3, and in Phase 5 a mutation check: it removes each
+  security check in turn and confirms a test fails.
+- **Independent security reviews** (a separate reviewer, read only, after the
+  build) were done on the phases that changed security-sensitive code:
+  Phase 2 (refresh tokens, rate limiting, deactivation, CSV export), 5
+  (project isolation), 8 (production setup), 9 (sign-in and password
+  recovery, and again for 9g), 10 (email change, then its undo link and the
+  24-hour wait), 11 (audio uploads), 11b (voiding and erasing) and 11c (app
+  identity). Every finding was fixed, or recorded as accepted with the reason.
+  Phases 1, 3, 4, 6 and 7 had no separate review.
+- **Real phones:** the Android app is also tried by hand on a real phone. What
+  a computer can't test (a real call, a locked screen, a killed app) is on a
+  checklist under "The Android app".
+
+The decisions, and what each review found, are recorded below under
+"Decisions".
 
 | Part | Path | Status |
 |---|---|---|
@@ -367,7 +395,7 @@ The later rule that a change can be locked only from 24 hours after the previous
 
 One migration, `20261217120000_recording_start`: one empty column; nothing that exists is changed. Back up first, then run the same three commands as above. No new setting, and nothing to change in Nginx.
 
-**Update the server first, then the phones.** The older app keeps working with the new server; the new app sends start times that an older server doesn't know. Before installing the new app over the old one, finish and send open interviews (the phone's data stays either way). The Android app is version 0.2.0 (`versionCode` 2).
+**Update the server first, then the phones.** The older app keeps working with the new server; the new app sends start times that an older server doesn't know. Before installing the new app over the old one, finish and send open interviews (the phone's data stays either way). The Android app was version 0.2.0 (`versionCode` 2) for Phase 11, and is 0.2.1 (`versionCode` 3) since Phase 11c (new icon and launch screen).
 
 ### Upgrading to voiding and erasing (Phase 11b)
 
@@ -577,6 +605,74 @@ Some rules live in hand-written SQL in the migrations, not in `schema.prisma`:
   ```
 - **An analysis fails with `Set OPENAI_API_KEY`, `refused the credentials` or `no credit left`**: add your key to `.env` (see `.env.example`), or add API credit at platform.openai.com. Then restart the worker, run `pnpm ai:check`, and request the analysis again. A ChatGPT subscription doesn't include API use.
 - **Prisma suggests updating to 8.x**: ignore it for now. Prisma 8 is a pre-release; this project pins the stable 7.10.1.
+
+## Brand
+
+The FieldNotes mark is a notebook page with a folded corner and a short sound
+wave: field notes and recorded interviews. Flat shapes, no text in the icon.
+
+| Colour | Use |
+|---|---|
+| `#14532D` deep green | background of every icon, the launch screen |
+| `#F8FAF5` off-white | the page |
+| `#F59E0B` amber | the sound wave |
+
+The word "FieldNotes" is never drawn into a picture: it is written in the
+system font the app and dashboard already use (Roboto on Android, Segoe UI on
+Windows, San Francisco on Apple devices), beside the mark.
+
+**One source, every size.** Edit only the SVG files in [branding/](branding/)
+(`mark.svg`, `icon-background.svg`, `wordmark.svg`), then:
+
+```powershell
+pnpm brand:build            # makes every PNG, ICO and SVG from them (sharp, no network)
+pnpm brand:build --check    # only says whether the committed pictures are up to date (CI runs it)
+```
+
+It writes the phone app's icon, Android adaptive and themed (one-colour) icon
+layers and launch-screen picture (`apps/mobile/assets/brand/`), the
+dashboard's favicons, home-screen icons and the picture shown for shared links
+(`apps/web/src/app/`, `apps/web/public/`), the logo files in
+`branding/out/`, and [branding/preview.png](branding/preview.png): every icon
+at 48, 72, 96 and 192 px on light, dark and coloured backgrounds, cut as
+circle, rounded square and squircle the way Android launchers do. Running it
+twice on one computer gives the same bytes; `--check` (also run by CI)
+compares SVGs byte for byte and pictures by their pixels, because Linux and
+Windows write slightly different PNG bytes for the same picture. The output is committed, so building the app or
+the dashboard never needs it.
+
+**Changing your mind.** Two other marks in the same colours are ready in
+[branding/alternatives/](branding/alternatives/): `open-book` and
+`speech-page` (`notebook-page` is the current one). One command swaps and
+rebuilds everything:
+
+```powershell
+pnpm brand:use open-book    # or speech-page, or notebook-page to go back
+```
+
+Then build a new APK (the icon is inside the app) and deploy the dashboard.
+Keep the Android package name and signing key: the new app then installs over
+the old one.
+
+**Contrast** (WCAG 2.2; 3:1 is the minimum for graphics, 4.5:1 for text):
+
+| Pair | Ratio |
+|---|---|
+| off-white page on green | 8.67:1 |
+| amber wave on green | 4.24:1 |
+| amber wave on the off-white page | 2.04:1 (below 3:1; a logo is exempt, and the page shape carries the mark. A darker amber, `#B45309`, would give 4.78:1) |
+| green tile on white / on the dashboard's light background / the app's light background | 9.11:1 / 8.48:1 / 8.38:1 |
+| green tile on the dashboard's / the app's dark background | 1.97:1 / 2.02:1 (the page inside is 17.05:1 / 17.52:1; the dashboard adds a thin ring in dark mode) |
+| "FieldNotes" in green on white (light README logo) | 9.11:1 |
+| "FieldNotes" in off-white on GitHub's dark background | 18.01:1 |
+
+**Emails** stay plain text, with no pictures: nothing is loaded from a
+server when they are opened (no tracking, no broken images), and they are
+signed with the word "FieldNotes".
+
+**Licence.** The artwork (everything in `branding/` and the pictures made from
+it) is part of the project and under the same licence as the code: the GNU
+Affero General Public License v3.0 only ([LICENSE](LICENSE)).
 
 ## Decisions
 

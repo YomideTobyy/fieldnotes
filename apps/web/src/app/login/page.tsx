@@ -1,3 +1,4 @@
+import { AuthBrand } from '../../components/brand-mark';
 import { loginMessage, safeNextPath } from '../../lib/auth-flow';
 import { getT } from '../../i18n/server';
 
@@ -19,6 +20,7 @@ export default async function LoginPage({
   return (
     <main className="login">
       <div className="card">
+        <AuthBrand />
         <h1>{t('login.fieldnotes')}</h1>
         <p className="muted">{t('login.signYourResearchProjects')}</p>
         {message && (

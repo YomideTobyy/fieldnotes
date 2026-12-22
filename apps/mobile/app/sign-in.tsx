@@ -1,21 +1,20 @@
 import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { Image, Text, View } from 'react-native';
 import { signInMessage } from '../src/auth/session';
 import { useSession, useSessionState } from '../src/auth/session-context';
 import { ServerField } from '../src/config/server-field';
 import { useServerAddress } from '../src/config/use-server-address';
 import { t } from '../src/i18n';
 import { Field, ProblemBox, type Problem } from '../src/ui/field';
-import { Button, Icon, Screen } from '../src/ui/kit';
-import { usePalette, useStyles } from '../src/ui/theme';
+import { Button, Screen } from '../src/ui/kit';
+import { useStyles } from '../src/ui/theme';
 import { space } from '../src/ui/tokens';
 
 export default function SignIn() {
   const session = useSession();
   const state = useSessionState();
   const styles = useStyles();
-  const palette = usePalette();
   const [server, setServer] = useServerAddress();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -39,9 +38,13 @@ export default function SignIn() {
   return (
     <Screen>
       <View style={{ alignItems: 'center', gap: space.s, paddingVertical: space.xl }}>
-        <View style={{ width: 64, height: 64, borderRadius: 16, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="edit-note" size={40} color={palette.accentText} />
-        </View>
+        {/* The FieldNotes mark (branding/), decorative: the name is the heading below. */}
+        <Image
+          source={require('../assets/brand/mark-tile.png')}
+          style={{ width: 64, height: 64 }}
+          accessible={false}
+          accessibilityIgnoresInvertColors
+        />
         <Text style={styles.title} accessibilityRole="header">
           {t('signIn.fieldnotes')}
         </Text>

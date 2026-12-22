@@ -1,3 +1,4 @@
+import { AuthBrand } from '../../components/brand-mark';
 import type { Metadata } from 'next';
 import { getT } from '../../i18n/server';
 import { UndoEmailForm } from './undo-form';
@@ -15,6 +16,7 @@ export default async function UndoEmailChangePage() {
   return (
     <main className="login">
       <div className="card">
+        <AuthBrand name={t('common.appName')} />
         <h1>{t('emailUndo.title')}</h1>
         <UndoEmailForm />
       </div>

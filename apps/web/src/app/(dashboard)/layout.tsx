@@ -1,5 +1,6 @@
 import type { ProjectSummary } from '@fieldnotes/shared';
 import type { ReactNode } from 'react';
+import { BrandMark } from '../../components/brand-mark';
 import { ProjectSwitcher } from '../../components/project-switcher';
 import { load, requireUser } from '../../lib/server';
 import { getT } from '../../i18n/server';
@@ -14,7 +15,10 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   return (
     <>
       <header className="topbar">
-        <span className="brand">{t('home.fieldnotes')}</span>
+        <span className="brand">
+          <BrandMark size={28} />
+          {t('home.fieldnotes')}
+        </span>
         <nav aria-label={t('home.sections')}>
           <a href="/">{t('home.projects')}</a>
           {user.isPlatformOwner && <a href="/users">{t('home.accounts')}</a>}

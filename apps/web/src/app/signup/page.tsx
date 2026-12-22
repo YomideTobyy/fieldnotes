@@ -1,3 +1,4 @@
+import { AuthBrand } from '../../components/brand-mark';
 import { loginMessage } from '../../lib/auth-flow';
 import { getT } from '../../i18n/server';
 
@@ -15,6 +16,7 @@ export default async function SignUpPage({
   return (
     <main className="login">
       <div className="card">
+        <AuthBrand name={t('common.appName')} />
         <h1>{t('signup.createAccount')}</h1>
         <p className="muted">
           {t('signup.oneAccountEveryProjectYou')}

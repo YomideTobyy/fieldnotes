@@ -273,4 +273,19 @@ erasing data", "Voiding and erasing (Phase 11b)"). Migration
 - Analyses that may have read a changed item get outdatedAt; erase strips
   quotes (quotesRemoved). RemovalRecord logs who/what/when, never content.
 - Mutation checks: 183 entries.
+Phase 11c complete: app identity (README "Brand"). Edit only branding/*.svg;
+`pnpm brand:build` (sharp, no network, deterministic; --check) writes every
+PNG/ICO/SVG (apps/mobile/assets/brand, apps/web/src/app icons + OG image,
+apps/web/public/icons and /brand, branding/out, branding/preview.png: look at
+it after a change). `pnpm brand:use <name>` swaps in branding/alternatives/.
+No text in any generated picture; the wordmark is live text in the system font.
+- App: icon, adaptive icon (+ monochrome), splash (expo-splash-screen) all on
+  #14532D; app/_layout.tsx keeps the splash until the session is known (5 s
+  limit), fades, and sets the window background to the theme (expo-system-ui).
+  Version 0.2.1 / versionCode 3; package org.fieldnotes.app unchanged.
+- Dashboard: BrandMark (alt="", fixed size) in the header and on the signed-out
+  pages; manifest.ts; metadataBase from PUBLIC_WEB_URL; proxy.ts lets the icon
+  paths through without a session (CI checks each one); Dockerfile copies
+  apps/web/public. Emails stay plain text (no images).
+- Licence: AGPL-3.0-only (LICENSE), code and artwork.
 No Phase 12 is planned: ask the user.

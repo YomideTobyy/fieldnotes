@@ -119,6 +119,8 @@ FROM runtime AS web
 # The standalone output already contains the few node_modules the server needs.
 COPY --from=build /repo/apps/web/.next/standalone ./
 COPY --from=build /repo/apps/web/.next/static ./apps/web/.next/static
+# Files served as they are: the icons (icons/) and the logo (brand/), from pnpm brand:build.
+COPY --from=build /repo/apps/web/public ./apps/web/public
 ENV PORT=3001 \
     HOSTNAME=0.0.0.0
 # Next.js writes its page cache here; the rest of the image stays read-only.
