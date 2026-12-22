@@ -13,10 +13,24 @@ Offline-first survey and fieldwork collection platform.
 
 FieldNotes was built with Claude Code (Anthropic's coding assistant) from
 prompts and design decisions written by the project's author, in small phases.
-Every phase came with automated tests (unit, end-to-end, browser and a
-mutation check that the tests notice broken security checks), an independent
-security review of its changes, and testing of the Android app on a real phone.
-The decisions and their reasons are recorded below under "Decisions".
+
+- **Tests:** every phase added automated tests (unit and end-to-end). Browser
+  tests came in Phase 3, and in Phase 5 a mutation check: it removes each
+  security check in turn and confirms a test fails.
+- **Independent security reviews** (a separate reviewer, read only, after the
+  build) were done on the phases that changed security-sensitive code:
+  Phase 2 (refresh tokens, rate limiting, deactivation, CSV export), 5
+  (project isolation), 8 (production setup), 9 (sign-in and password
+  recovery, and again for 9g), 10 (email change, then its undo link and the
+  24-hour wait), 11 (audio uploads), 11b (voiding and erasing) and 11c (app
+  identity). Every finding was fixed, or recorded as accepted with the reason.
+  Phases 1, 3, 4, 6 and 7 had no separate review.
+- **Real phones:** the Android app is also tried by hand on a real phone. What
+  a computer can't test (a real call, a locked screen, a killed app) is on a
+  checklist under "The Android app".
+
+The decisions, and what each review found, are recorded below under
+"Decisions".
 
 | Part | Path | Status |
 |---|---|---|
